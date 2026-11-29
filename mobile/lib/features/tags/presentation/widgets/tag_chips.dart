@@ -72,48 +72,46 @@ class SuggestionTagChip extends StatelessWidget {
     final border = isSelected
         ? AppColors.primary
         : (isDark ? AppColors.borderDarkElevated : AppColors.borderLight);
+    final labelColor = isSelected
+        ? AppColors.primary
+        : (isDark ? AppColors.textSecondaryDark : AppColors.textPrimaryLight);
+    final countColor =
+        isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
 
     return GestureDetector(
       onTap: disabled ? null : onTap,
-      child: Opacity(
-        opacity: disabled ? 0.5 : 1,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: border),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        decoration: BoxDecoration(
+          color: disabled ? bg.withValues(alpha: 0.5) : bg,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: disabled ? border.withValues(alpha: 0.5) : border,
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '#${tag.name}',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: disabled ? labelColor.withValues(alpha: 0.5) : labelColor,
+              ),
+            ),
+            if (tag.usageCount > 0) ...[
+              const SizedBox(width: 6),
               Text(
-                '#${tag.name}',
+                _compactUsage(tag.usageCount),
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: 11,
                   fontWeight: FontWeight.w600,
-                  color: isSelected
-                      ? AppColors.primary
-                      : (isDark
-                          ? AppColors.textSecondaryDark
-                          : AppColors.textPrimaryLight),
+                  color: disabled ? countColor.withValues(alpha: 0.5) : countColor,
                 ),
               ),
-              if (tag.usageCount > 0) ...[
-                const SizedBox(width: 6),
-                Text(
-                  _compactUsage(tag.usageCount),
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: isDark
-                        ? AppColors.textMutedDark
-                        : AppColors.textMutedLight,
-                  ),
-                ),
-              ],
             ],
-          ),
+          ],
         ),
       ),
     );

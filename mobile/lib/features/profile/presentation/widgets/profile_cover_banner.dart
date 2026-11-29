@@ -58,8 +58,10 @@ class ProfileCoverBanner extends StatelessWidget {
             ),
           )
         else
-          CustomPaint(
-            painter: _TechWavePainter(),
+          RepaintBoundary(
+            child: CustomPaint(
+              painter: _TechWavePainter(),
+            ),
           ),
 
         // Subtle tilted </> glass badge on the right

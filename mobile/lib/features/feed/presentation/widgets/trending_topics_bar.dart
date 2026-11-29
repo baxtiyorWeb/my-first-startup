@@ -63,9 +63,9 @@ class _TrendingTopicsBarState extends State<TrendingTopicsBar> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return ListenableBuilder(
-      listenable: _controller,
-      builder: (context, _) {
+    return ValueListenableBuilder<int>(
+      valueListenable: _controller.trendingListenable,
+      builder: (context, _, _) {
         final tags = _controller.trendingTags;
 
         if (tags.isEmpty && _controller.isLoadingTrending) {

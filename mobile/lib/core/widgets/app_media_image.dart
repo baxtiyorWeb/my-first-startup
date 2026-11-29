@@ -50,6 +50,10 @@ class AppMediaImage extends StatelessWidget {
     );
 
     if (_isNetwork) {
+      final knownDim = _resolveCacheDim(width, dpr) ?? _resolveCacheDim(height, dpr);
+      if (knownDim != null) {
+        return _buildNetworkImage(knownDim, placeholderColor, fallback);
+      }
       return LayoutBuilder(
         builder: (context, constraints) {
           final targetW = width ??
@@ -60,38 +64,12 @@ class AppMediaImage extends StatelessWidget {
               _resolveCacheDim(targetW, dpr) ??
               _resolveCacheDim(targetH, dpr) ??
               960;
-
-          return Image.network(
-            source,
-            width: width,
-            height: height,
-            fit: fit,
-            cacheWidth: cacheW,
-            filterQuality: FilterQuality.medium,
-            gaplessPlayback: true,
-            errorBuilder: (_, _, _) => fallback,
-            frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-              if (wasSynchronouslyLoaded) return child;
-              return AnimatedOpacity(
-                opacity: frame == null ? 0.0 : 1.0,
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOut,
-                child: child,
-              );
-            },
-            loadingBuilder: (context, child, progress) {
-              if (progress == null) return child;
-              return ColoredBox(
-                color: placeholderColor,
-                child: child,
-              );
-            },
-          );
+          return _buildNetworkImage(cacheW, placeholderColor, fallback);
         },
       );
     }
 
-    final fileCacheW = _resolveCacheDim(width, dpr) ?? 960;
+    final fileCacheW = _resolveCacheDim(width, dpr) ?? _resolveCacheDim(height, dpr) ?? 960;
     return Image.file(
       File(source),
       width: width,
@@ -101,6 +79,23 @@ class AppMediaImage extends StatelessWidget {
       filterQuality: FilterQuality.medium,
       gaplessPlayback: true,
       errorBuilder: (_, _, _) => fallback,
+    );
+  }
+
+  Widget _buildNetworkImage(int cacheW, Color placeholderColor, Widget fallback) {
+    return Image.network(
+      source,
+      width: width,
+      height: height,
+      fit: fit,
+      cacheWidth: cacheW,
+      filterQuality: FilterQuality.medium,
+      gaplessPlayback: true,
+      errorBuilder: (_, _, _) => fallback,
+      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+        if (wasSynchronouslyLoaded || frame != null) return child;
+        return ColoredBox(color: placeholderColor, child: child);
+      },
     );
   }
 }

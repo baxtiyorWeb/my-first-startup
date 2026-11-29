@@ -73,20 +73,31 @@ export async function POST(req: NextRequest) {
 
       const tokenPayload = await googleRes.json();
 
-      // Check audience (client ID)
+      // Check audience (client ID).
+      // Mobile Google Sign-In with serverClientId produces an ID token with:
+      //   aud = serverClientId (web client ID)
+      //   azp = mobileClientId (Android / iOS client ID)
+      // We check both aud and azp against our allowed client IDs.
       const allowedClientIds = [
         process.env.GOOGLE_AUTH_CLIENT_ID,
         process.env.GOOGLE_AUTH_MOBILE_CLIENT_ID,
         process.env.GOOGLE_AUTH_MOBILE_WEB_CLIENT_ID,
         process.env.GOOGLE_CLIENT_ID,
-      ].filter(Boolean);
+      ].filter(Boolean) as string[];
 
       if (allowedClientIds.length === 0) {
         console.error("[AUTH GOOGLE VERIFY] No GOOGLE_AUTH_* client ID configured");
         throw AppError.internal("Google autentifikatsiyasi sozlanmagan");
       }
 
-      if (!allowedClientIds.includes(tokenPayload.aud)) {
+      const tokenAudiences = [tokenPayload.aud, tokenPayload.azp].filter(Boolean) as string[];
+      const isAudienceValid = tokenAudiences.some((aud) => allowedClientIds.includes(aud));
+
+      if (!isAudienceValid) {
+        console.error(
+          `[AUTH GOOGLE VERIFY] Audience mismatch. Received aud: "${tokenPayload.aud}", azp: "${tokenPayload.azp}". Allowed client IDs:`,
+          allowedClientIds
+        );
         throw AppError.unauthorized("Google token auditoriyasi mos kelmadi");
       }
 

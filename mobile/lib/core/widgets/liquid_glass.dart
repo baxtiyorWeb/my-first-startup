@@ -66,7 +66,7 @@ class LiquidGlassContainer extends StatelessWidget {
     Widget interactive = Material(
       color: resolvedBg,
       shape: shape,
-      clipBehavior: Clip.antiAlias,
+      clipBehavior: Clip.none,
       child: InkWell(
         onTap: onTap,
         customBorder: shape,

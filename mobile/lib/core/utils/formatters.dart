@@ -13,11 +13,21 @@ abstract class NumberFormatter {
 }
 
 abstract class ContentUtils {
+  static final RegExp _brRegex = RegExp(r'<br\s*/?>', caseSensitive: false);
+  static final RegExp _pEndRegex = RegExp(r'</p>', caseSensitive: false);
+  static final RegExp _htmlTagRegex = RegExp(r'<[^>]*>');
+  static final RegExp _whitespaceRegex = RegExp(r'\s+');
+  static final RegExp _hashtagRegex =
+      RegExp(r'#[a-zA-Z0-9_\u0400-\u04FF\u0100-\u024F]+');
+
   static String stripHtml(String raw) {
+    if (!raw.contains('<') && !raw.contains('&')) {
+      return raw.trim();
+    }
     return raw
-        .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
-        .replaceAll(RegExp(r'</p>', caseSensitive: false), '\n')
-        .replaceAll(RegExp(r'<[^>]*>'), '')
+        .replaceAll(_brRegex, '\n')
+        .replaceAll(_pEndRegex, '\n')
+        .replaceAll(_htmlTagRegex, '')
         .replaceAll('&nbsp;', ' ')
         .replaceAll('&amp;', '&')
         .replaceAll('&lt;', '<')
@@ -26,7 +36,7 @@ abstract class ContentUtils {
   }
 
   static String excerpt(String raw, {int maxLength = 120}) {
-    final clean = stripHtml(raw).replaceAll(RegExp(r'\s+'), ' ');
+    final clean = stripHtml(raw).replaceAll(_whitespaceRegex, ' ');
     if (clean.length <= maxLength) return clean;
     return '${clean.substring(0, maxLength)}...';
   }
@@ -44,8 +54,7 @@ abstract class ContentUtils {
       }
     }
     if (tags.isEmpty) {
-      final matches = RegExp(r'#[a-zA-Z0-9_\u0400-\u04FF\u0100-\u024F]+')
-          .allMatches(content);
+      final matches = _hashtagRegex.allMatches(content);
       for (final m in matches) {
         if (m.group(0) != null) tags.add(m.group(0)!);
         if (tags.length >= 4) break;

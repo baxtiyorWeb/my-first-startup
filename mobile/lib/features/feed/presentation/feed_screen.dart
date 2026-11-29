@@ -181,7 +181,6 @@ class _FeedScreenState extends State<FeedScreen> {
         listenable: Listenable.merge([
           widget.feedController,
           widget.authController,
-          if (widget.tagsController != null) widget.tagsController!,
         ]),
         builder: (context, _) {
           final posts = widget.feedController.visiblePosts;
@@ -218,19 +217,23 @@ class _FeedScreenState extends State<FeedScreen> {
                       ),
                     ),
                   SliverToBoxAdapter(
-                    child: TrendingTopicsBar(
-                      tagsController: widget.tagsController,
-                      selectedTopic: widget.feedController.selectedTopicFilter,
-                      onTagSelected: widget.feedController.setTopicFilter,
+                    child: RepaintBoundary(
+                      child: TrendingTopicsBar(
+                        tagsController: widget.tagsController,
+                        selectedTopic: widget.feedController.selectedTopicFilter,
+                        onTagSelected: widget.feedController.setTopicFilter,
+                      ),
                     ),
                   ),
                   SliverToBoxAdapter(
-                    child: CreatePostComposerBar(
-                      userName: currentUser.name,
-                      userAvatarUrl: currentUser.avatarUrl,
-                      onTap: () => _openCreateScreen(),
-                      onMediaTap: () => _openCreateScreen(openImageField: true),
-                      onVideoTap: () => _openCreateScreen(openVideoField: true),
+                    child: RepaintBoundary(
+                      child: CreatePostComposerBar(
+                        userName: currentUser.name,
+                        userAvatarUrl: currentUser.avatarUrl,
+                        onTap: () => _openCreateScreen(),
+                        onMediaTap: () => _openCreateScreen(openImageField: true),
+                        onVideoTap: () => _openCreateScreen(openVideoField: true),
+                      ),
                     ),
                   ),
                   SliverToBoxAdapter(

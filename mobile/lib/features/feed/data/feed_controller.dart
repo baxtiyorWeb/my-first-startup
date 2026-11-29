@@ -19,6 +19,9 @@ class FeedController extends ChangeNotifier {
   List<Post> _rawPosts = [];
   List<Post> _rawShorts = [];
   List<Post> _rawBookmarks = [];
+  List<Post>? _cachedResolvedPosts;
+  List<Post>? _cachedVisiblePosts;
+  String? _cachedVisibleTopic;
   String? _postsNextCursor;
   String? _shortsNextCursor;
 
@@ -60,7 +63,8 @@ class FeedController extends ChangeNotifier {
 
   FeedRepository get repository => _repository;
   LocalCacheStore get cacheStore => _cacheStore;
-  List<Post> get posts => _rawPosts.map(actionController.resolvePost).toList();
+  List<Post> get posts =>
+      _cachedResolvedPosts ??= _rawPosts.map(actionController.resolvePost).toList();
   List<Post> get shorts => _rawShorts.map(actionController.resolvePost).toList();
   bool get isLoading => _isLoading;
   bool get isLoadingMore => _isLoadingMore;
@@ -90,7 +94,14 @@ class FeedController extends ChangeNotifier {
     return null;
   }
 
-  List<Post> get visiblePosts => FeedCacheHelper.filterByTopic(posts, _selectedTopicFilter);
+  List<Post> get visiblePosts {
+    if (_cachedVisiblePosts != null && _cachedVisibleTopic == _selectedTopicFilter) {
+      return _cachedVisiblePosts!;
+    }
+    _cachedVisibleTopic = _selectedTopicFilter;
+    return _cachedVisiblePosts =
+        FeedCacheHelper.filterByTopic(posts, _selectedTopicFilter);
+  }
 
   List<Post> get bookmarkedPosts => FeedCacheHelper.collectBookmarked(
         sources: [
@@ -418,6 +429,14 @@ class FeedController extends ChangeNotifier {
     _rawShorts = FeedCacheHelper.updateViews(_rawShorts, postId, views);
     actionController.updateViewsCount(postId, views);
     notifyListeners();
+  }
+
+  @override
+  void notifyListeners() {
+    _cachedResolvedPosts = null;
+    _cachedVisiblePosts = null;
+    _cachedVisibleTopic = null;
+    super.notifyListeners();
   }
 
   @override

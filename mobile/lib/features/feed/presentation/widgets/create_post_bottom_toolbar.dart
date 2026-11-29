@@ -25,63 +25,98 @@ class CreatePostBottomToolbar extends StatelessWidget {
   Widget build(BuildContext context) {
     final iconColor =
         isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight;
-    final hasKeyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
 
-    return Container(
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
-        border: Border(
-          top: BorderSide(
-            color: isDark ? AppColors.borderDark : AppColors.borderLight,
+    return RepaintBoundary(
+      child: Container(
+        decoration: BoxDecoration(
+          color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+          border: Border(
+            top: BorderSide(
+              color: isDark ? AppColors.borderDark : AppColors.borderLight,
+            ),
           ),
         ),
-      ),
-      child: SafeArea(
-        top: false,
-        child: SizedBox(
-          height: 50,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              IconButton(
-                onPressed: isSubmitting ? null : onPickGallery,
-                icon: const Icon(Icons.image_outlined, size: 22),
-                color: iconColor,
-                tooltip: 'Rasm tanlash',
-              ),
-              IconButton(
-                onPressed: isSubmitting ? null : onPickCamera,
-                icon: const Icon(Icons.photo_camera_outlined, size: 22),
-                color: iconColor,
-                tooltip: 'Kamera',
-              ),
-              IconButton(
-                onPressed: isSubmitting ? null : onPickVideo,
-                icon: const Icon(Icons.video_library_outlined, size: 22),
-                color: iconColor,
-                tooltip: 'Video tanlash',
-              ),
-              IconButton(
-                onPressed: isSubmitting ? null : onAddCustomTopic,
-                icon: const Icon(Icons.tag_rounded, size: 22),
-                color: iconColor,
-                tooltip: 'Teglar',
-              ),
-              IconButton(
-                onPressed: hasKeyboard ? onDismissKeyboard : null,
-                icon: Icon(
-                  Icons.keyboard_hide_rounded,
-                  size: 21,
-                  color: hasKeyboard
-                      ? iconColor
-                      : iconColor.withAlpha(80),
+        child: SafeArea(
+          top: false,
+          child: SizedBox(
+            height: 50,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                IconButton(
+                  onPressed: isSubmitting ? null : onPickGallery,
+                  icon: const Icon(Icons.image_outlined, size: 22),
+                  color: iconColor,
+                  tooltip: 'Rasm tanlash',
                 ),
-                tooltip: 'Klaviaturani yopish',
-              ),
-            ],
+                IconButton(
+                  onPressed: isSubmitting ? null : onPickCamera,
+                  icon: const Icon(Icons.photo_camera_outlined, size: 22),
+                  color: iconColor,
+                  tooltip: 'Kamera',
+                ),
+                IconButton(
+                  onPressed: isSubmitting ? null : onPickVideo,
+                  icon: const Icon(Icons.video_library_outlined, size: 22),
+                  color: iconColor,
+                  tooltip: 'Video tanlash',
+                ),
+                IconButton(
+                  onPressed: isSubmitting ? null : onAddCustomTopic,
+                  icon: const Icon(Icons.tag_rounded, size: 22),
+                  color: iconColor,
+                  tooltip: 'Teglar',
+                ),
+                _KeyboardDismissButton(
+                  iconColor: iconColor,
+                  onDismissKeyboard: onDismissKeyboard,
+                ),
+              ],
+            ),
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Subscribes to `viewInsets.bottom` without rebuilding sibling toolbar buttons
+/// and skips rebuilds across intermediate keyboard animation pixel steps.
+class _KeyboardDismissButton extends StatefulWidget {
+  final Color iconColor;
+  final VoidCallback onDismissKeyboard;
+
+  const _KeyboardDismissButton({
+    required this.iconColor,
+    required this.onDismissKeyboard,
+  });
+
+  @override
+  State<_KeyboardDismissButton> createState() => _KeyboardDismissButtonState();
+}
+
+class _KeyboardDismissButtonState extends State<_KeyboardDismissButton> {
+  bool _hasKeyboard = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final hasKeyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
+    if (hasKeyboard != _hasKeyboard) {
+      _hasKeyboard = hasKeyboard;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      onPressed: _hasKeyboard ? widget.onDismissKeyboard : null,
+      icon: Icon(
+        Icons.keyboard_hide_rounded,
+        size: 21,
+        color: _hasKeyboard ? widget.iconColor : widget.iconColor.withAlpha(80),
+      ),
+      tooltip: 'Klaviaturani yopish',
     );
   }
 }

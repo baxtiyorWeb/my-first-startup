@@ -187,7 +187,7 @@ Future<void> submitCreateOrEditPost({
   );
 }
 
-class CreatePostSubmitButton extends StatelessWidget {
+class CreatePostSubmitButton extends StatefulWidget {
   final TextEditingController controller;
   final bool isEditing;
   final bool isSubmitting;
@@ -202,52 +202,85 @@ class CreatePostSubmitButton extends StatelessWidget {
   });
 
   @override
+  State<CreatePostSubmitButton> createState() => _CreatePostSubmitButtonState();
+}
+
+class _CreatePostSubmitButtonState extends State<CreatePostSubmitButton> {
+  late bool _isReady;
+
+  bool _computeReady() => widget.controller.text.trim().length >= 5;
+
+  void _onTextChanged() {
+    final next = _computeReady();
+    if (next != _isReady) {
+      setState(() => _isReady = next);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _isReady = _computeReady();
+    widget.controller.addListener(_onTextChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant CreatePostSubmitButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onTextChanged);
+      _isReady = _computeReady();
+      widget.controller.addListener(_onTextChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onTextChanged);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<TextEditingValue>(
-      valueListenable: controller,
-      builder: (context, value, _) {
-        final ready = value.text.trim().length >= 5;
-        return AnimatedOpacity(
-          opacity: ready || isSubmitting ? 1.0 : 0.72,
-          duration: const Duration(milliseconds: 140),
-          child: LiquidGlassContainer(
-            borderRadius: AppTheme.radiusFull,
-            tintColor: AppColors.primary,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            onTap: isSubmitting ? null : onSubmit,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (isSubmitting)
-                  const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(
-                      color: AppColors.onPrimary,
-                      strokeWidth: 2,
-                    ),
-                  )
-                else ...[
-                  Icon(
-                    isEditing ? Icons.check_rounded : Icons.send_outlined,
-                    size: 15,
-                    color: AppColors.onPrimary,
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    isEditing ? 'Saqlash' : 'Chop etish',
-                    style: const TextStyle(
-                      color: AppColors.onPrimary,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ],
+    final active = _isReady || widget.isSubmitting;
+    final tint = active ? AppColors.primary : AppColors.primary.withAlpha(170);
+    final fg = active ? AppColors.onPrimary : AppColors.onPrimary.withAlpha(210);
+
+    return LiquidGlassContainer(
+      borderRadius: AppTheme.radiusFull,
+      tintColor: tint,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      onTap: widget.isSubmitting ? null : widget.onSubmit,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (widget.isSubmitting)
+            const SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(
+                color: AppColors.onPrimary,
+                strokeWidth: 2,
+              ),
+            )
+          else ...[
+            Icon(
+              widget.isEditing ? Icons.check_rounded : Icons.send_outlined,
+              size: 15,
+              color: fg,
             ),
-          ),
-        );
-      },
+            const SizedBox(width: 6),
+            Text(
+              widget.isEditing ? 'Saqlash' : 'Chop etish',
+              style: TextStyle(
+                color: fg,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

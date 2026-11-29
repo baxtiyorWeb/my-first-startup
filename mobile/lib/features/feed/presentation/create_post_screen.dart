@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/network/upload_service.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/widgets/keyboard_inset_padding.dart';
 import '../../auth/data/auth_controller.dart';
 import '../../tags/data/tags_controller.dart';
 import '../../tags/data/tags_repository.dart';
@@ -73,14 +74,19 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   late final TagsController _tagsController;
   late final bool _ownsTagsController;
 
-  final List<DraftMediaItem> _mediaItems = [];
-  final List<TagItem> _selectedTags = [];
-  PostVisibilityOption _selectedVisibility = AppConstants.postVisibilities.first;
-  bool _isSubmitting = false;
+  final ValueNotifier<List<DraftMediaItem>> _mediaItemsNotifier =
+      ValueNotifier<List<DraftMediaItem>>(const []);
+  final ValueNotifier<List<TagItem>> _selectedTagsNotifier =
+      ValueNotifier<List<TagItem>>(const []);
+  final ValueNotifier<PostVisibilityOption> _visibilityNotifier =
+      ValueNotifier<PostVisibilityOption>(AppConstants.postVisibilities.first);
+  final ValueNotifier<bool> _isSubmittingNotifier = ValueNotifier<bool>(false);
   bool _focusScheduled = false;
-  Animation<double>? _routeAnimation;
 
   bool get _isEditing => widget.editingPost != null;
+  List<DraftMediaItem> get _mediaItems => _mediaItemsNotifier.value;
+  List<TagItem> get _selectedTags => _selectedTagsNotifier.value;
+  bool get _isSubmitting => _isSubmittingNotifier.value;
 
   @override
   void initState() {
@@ -98,8 +104,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     final edit = widget.editingPost;
     if (edit != null) {
       _contentController.text = edit.content;
-      _selectedTags.addAll(initialTagsForPost(edit));
-      _mediaItems.addAll(
+      _selectedTagsNotifier.value = List<TagItem>.unmodifiable(initialTagsForPost(edit));
+      _mediaItemsNotifier.value = List<DraftMediaItem>.unmodifiable(
         edit.mediaUrls.take(AppConstants.maxPostMediaCount).map((u) => DraftMediaItem(source: u)),
       );
     } else if (widget.openImagePickerOnStart || widget.openVideoPickerOnStart) {
@@ -117,31 +123,20 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       return;
     }
     _focusScheduled = true;
-    final anim = ModalRoute.of(context)?.animation;
-    if (anim != null && anim.status != AnimationStatus.completed) {
-      _routeAnimation = anim;
-      anim.addStatusListener(_onRouteAnimationStatus);
-    } else {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_isSubmitting) _contentFocusNode.requestFocus();
-      });
-    }
-  }
-
-  void _onRouteAnimationStatus(AnimationStatus status) {
-    if (status == AnimationStatus.completed) {
-      _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
-      _routeAnimation = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && !_isSubmitting) _contentFocusNode.requestFocus();
-    }
+    });
   }
 
   @override
   void dispose() {
-    _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
     _contentController.dispose();
     _contentFocusNode.dispose();
     _tagFocusNode.dispose();
+    _mediaItemsNotifier.dispose();
+    _selectedTagsNotifier.dispose();
+    _visibilityNotifier.dispose();
+    _isSubmittingNotifier.dispose();
     if (_ownsTagsController) _tagsController.dispose();
     super.dispose();
   }
@@ -185,9 +180,10 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       if (video == null || !mounted) return;
       await _uploadService.validateVideo(video);
       if (!mounted) return;
-      setState(() {
-        _mediaItems.add(DraftMediaItem(source: video.path, pendingFile: video, isVideo: true));
-      });
+      _mediaItemsNotifier.value = [
+        ..._mediaItems,
+        DraftMediaItem(source: video.path, pendingFile: video, isVideo: true),
+      ];
     } on UploadException catch (e) {
       _showSnack(e.message);
     } catch (_) {
@@ -197,11 +193,15 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
   Future<void> _stageSelectedFiles(List<XFile> files) async {
     try {
+      final added = <DraftMediaItem>[];
       for (final file in files) {
-        if (_mediaItems.length >= AppConstants.maxPostMediaCount) break;
+        if (_mediaItems.length + added.length >= AppConstants.maxPostMediaCount) break;
         await _uploadService.validateImage(file);
         if (!mounted) return;
-        setState(() => _mediaItems.add(DraftMediaItem(source: file.path, pendingFile: file)));
+        added.add(DraftMediaItem(source: file.path, pendingFile: file));
+      }
+      if (added.isNotEmpty) {
+        _mediaItemsNotifier.value = [..._mediaItems, ...added];
       }
     } on UploadException catch (e) {
       _showSnack(e.message);
@@ -245,7 +245,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     }
     _contentFocusNode.unfocus();
     _tagFocusNode.unfocus();
-    setState(() => _isSubmitting = true);
+    _isSubmittingNotifier.value = true;
     try {
       await submitCreateOrEditPost(
         feedController: widget.feedController,
@@ -269,7 +269,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     } catch (e) {
       _showSnack(e.toString());
     } finally {
-      if (mounted) setState(() => _isSubmitting = false);
+      if (mounted) _isSubmittingNotifier.value = false;
     }
   }
 
@@ -279,6 +279,9 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     final currentUser = widget.authController.currentUser;
 
     return Scaffold(
+      // Let KeyboardInsetPadding adjust only the bottom toolbar so Scaffold/AppBar
+      // do not rebuild on every frame of the IME open/close animation.
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
         leading: IconButton(
           onPressed: () {
@@ -294,9 +297,16 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           Padding(
             padding: const EdgeInsets.only(right: 16),
             child: Center(
-              child: CreatePostSubmitButton(
-                controller: _contentController, isEditing: _isEditing,
-                isSubmitting: _isSubmitting, onSubmit: _handleSubmit,
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _isSubmittingNotifier,
+                builder: (context, isSubmitting, _) {
+                  return CreatePostSubmitButton(
+                    controller: _contentController,
+                    isEditing: _isEditing,
+                    isSubmitting: isSubmitting,
+                    onSubmit: _handleSubmit,
+                  );
+                },
               ),
             ),
           ),
@@ -305,74 +315,166 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       body: Column(
         children: [
           Expanded(
-            child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: CustomScrollView(
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               physics: const BouncingScrollPhysics(),
-              children: [
-                const SizedBox(height: 8),
-                CreatePostAuthorRow(
-                  userName: currentUser.name, userAvatarUrl: currentUser.avatarUrl,
-                  userHandle: currentUser.handle, selectedVisibility: _selectedVisibility,
-                  isDark: isDark, onVisibilityChanged: (opt) => setState(() => _selectedVisibility = opt),
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  key: const ValueKey('create_post_content_field'),
-                  controller: _contentController, focusNode: _contentFocusNode,
-                  maxLines: null, minLines: 7, maxLength: AppConstants.maxPostContentLength,
-                  cursorColor: AppColors.primary,
-                  style: TextStyle(fontSize: 16, height: 1.5, color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight),
-                  decoration: InputDecoration(
-                    hintText: 'Nima haqida ulashmoqchisiz? (fikrlar, yangiliklar, g\'oyalar...)',
-                    hintStyle: TextStyle(fontSize: 16, color: isDark ? AppColors.textMutedDark : AppColors.textMutedLight),
-                    filled: false, border: InputBorder.none, enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none, contentPadding: EdgeInsets.zero, counterText: '',
-                  ),
-                ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 6, bottom: 12),
-                    child: ValueListenableBuilder<TextEditingValue>(
-                      valueListenable: _contentController,
-                      builder: (context, value, _) {
-                        final count = value.text.length;
-                        final atLimit = count >= AppConstants.maxPostContentLength;
-                        return Text(
-                          '$count / ${AppConstants.maxPostContentLength}',
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  sliver: SliverList.list(
+                    children: [
+                      const SizedBox(height: 8),
+                      RepaintBoundary(
+                        child: ValueListenableBuilder<PostVisibilityOption>(
+                          valueListenable: _visibilityNotifier,
+                          builder: (context, visibility, _) {
+                            return CreatePostAuthorRow(
+                              userName: currentUser.name,
+                              userAvatarUrl: currentUser.avatarUrl,
+                              userHandle: currentUser.handle,
+                              selectedVisibility: visibility,
+                              isDark: isDark,
+                              onVisibilityChanged: (opt) =>
+                                  _visibilityNotifier.value = opt,
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      RepaintBoundary(
+                        child: TextField(
+                          key: const ValueKey('create_post_content_field'),
+                          controller: _contentController,
+                          focusNode: _contentFocusNode,
+                          maxLines: null,
+                          minLines: 7,
+                          maxLength: AppConstants.maxPostContentLength,
+                          cursorColor: AppColors.primary,
                           style: TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w500,
-                            color: atLimit ? AppColors.danger : (isDark ? AppColors.textMutedDark : AppColors.textMutedLight),
+                            fontSize: 16,
+                            height: 1.5,
+                            color: isDark
+                                ? AppColors.textPrimaryDark
+                                : AppColors.textPrimaryLight,
                           ),
-                        );
-                      },
-                    ),
+                          decoration: InputDecoration(
+                            hintText:
+                                'Nima haqida ulashmoqchisiz? (fikrlar, yangiliklar, g\'oyalar...)',
+                            hintStyle: TextStyle(
+                              fontSize: 16,
+                              color: isDark
+                                  ? AppColors.textMutedDark
+                                  : AppColors.textMutedLight,
+                            ),
+                            filled: false,
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            contentPadding: EdgeInsets.zero,
+                            counterText: '',
+                          ),
+                        ),
+                      ),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 6, bottom: 12),
+                          child: ValueListenableBuilder<TextEditingValue>(
+                            valueListenable: _contentController,
+                            builder: (context, value, _) {
+                              final count = value.text.length;
+                              final atLimit =
+                                  count >= AppConstants.maxPostContentLength;
+                              return Text(
+                                '$count / ${AppConstants.maxPostContentLength}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: atLimit
+                                      ? AppColors.danger
+                                      : (isDark
+                                          ? AppColors.textMutedDark
+                                          : AppColors.textMutedLight),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                      Divider(
+                        color:
+                            isDark ? AppColors.borderDark : AppColors.borderLight,
+                        height: 1,
+                      ),
+                      const SizedBox(height: 18),
+                      if (!_isEditing) ...[
+                        RepaintBoundary(
+                          child: ValueListenableBuilder<List<DraftMediaItem>>(
+                            valueListenable: _mediaItemsNotifier,
+                            builder: (context, mediaItems, _) {
+                              return ValueListenableBuilder<bool>(
+                                valueListenable: _isSubmittingNotifier,
+                                builder: (context, isSubmitting, _) {
+                                  return CreatePostMediaSection(
+                                    mediaItems: mediaItems,
+                                    isSubmitting: isSubmitting,
+                                    isDark: isDark,
+                                    onPickGallery: _pickFromGallery,
+                                    onPickCamera: _pickFromCamera,
+                                    onPickVideo: _pickVideo,
+                                    onRemoveAt: (idx) {
+                                      final next =
+                                          List<DraftMediaItem>.from(mediaItems)
+                                            ..removeAt(idx);
+                                      _mediaItemsNotifier.value = next;
+                                    },
+                                  );
+                                },
+                              );
+                            },
+                          ),
+                        ),
+                        const SizedBox(height: 24),
+                      ],
+                      RepaintBoundary(
+                        child: ValueListenableBuilder<List<TagItem>>(
+                          valueListenable: _selectedTagsNotifier,
+                          builder: (context, selectedTags, _) {
+                            return DynamicTagSelector(
+                              controller: _tagsController,
+                              selectedTags: selectedTags,
+                              focusNode: _tagFocusNode,
+                              onChanged: (next) =>
+                                  _selectedTagsNotifier.value = List.of(next),
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                    ],
                   ),
                 ),
-                Divider(color: isDark ? AppColors.borderDark : AppColors.borderLight, height: 1),
-                const SizedBox(height: 18),
-                if (!_isEditing) ...[
-                  CreatePostMediaSection(
-                    mediaItems: _mediaItems, isSubmitting: _isSubmitting, isDark: isDark,
-                    onPickGallery: _pickFromGallery, onPickCamera: _pickFromCamera,
-                    onPickVideo: _pickVideo, onRemoveAt: (idx) => setState(() => _mediaItems.removeAt(idx)),
-                  ),
-                  const SizedBox(height: 24),
-                ],
-                DynamicTagSelector(
-                  controller: _tagsController, selectedTags: _selectedTags, focusNode: _tagFocusNode,
-                  onChanged: (next) => setState(() => _selectedTags..clear()..addAll(next)),
-                ),
-                const SizedBox(height: 24),
               ],
             ),
           ),
-          CreatePostBottomToolbar(
-            isDark: isDark, isSubmitting: _isSubmitting,
-            onPickGallery: _pickFromGallery, onPickCamera: _pickFromCamera, onPickVideo: _pickVideo,
-            onAddCustomTopic: () => _tagFocusNode.requestFocus(),
-            onDismissKeyboard: () { _contentFocusNode.unfocus(); _tagFocusNode.unfocus(); },
+          KeyboardInsetPadding(
+            child: ValueListenableBuilder<bool>(
+              valueListenable: _isSubmittingNotifier,
+              builder: (context, isSubmitting, _) {
+                return CreatePostBottomToolbar(
+                  isDark: isDark,
+                  isSubmitting: isSubmitting,
+                  onPickGallery: _pickFromGallery,
+                  onPickCamera: _pickFromCamera,
+                  onPickVideo: _pickVideo,
+                  onAddCustomTopic: () => _tagFocusNode.requestFocus(),
+                  onDismissKeyboard: () {
+                    _contentFocusNode.unfocus();
+                    _tagFocusNode.unfocus();
+                  },
+                );
+              },
+            ),
           ),
         ],
       ),

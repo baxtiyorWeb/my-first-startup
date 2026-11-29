@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import '../../../core/constants/api_constants.dart';
 import '../../../core/theme/app_colors.dart';
@@ -5,6 +6,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_avatar.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/empty_state.dart';
+import '../../../core/widgets/keyboard_inset_padding.dart';
 import '../../../core/widgets/liquid_glass.dart';
 import '../../../core/widgets/verified_badge.dart';
 import '../../auth/data/auth_controller.dart';
@@ -32,6 +34,8 @@ class ExploreScreen extends StatefulWidget {
 
 class _ExploreScreenState extends State<ExploreScreen> {
   final TextEditingController _searchController = TextEditingController();
+  final ValueNotifier<String> _queryNotifier = ValueNotifier<String>('');
+  Timer? _searchDebounce;
   String _category = 'all';
   List<Author> _recommendedAuthors = const [];
   final Map<String, bool> _followOverrides = {};
@@ -47,6 +51,20 @@ class _ExploreScreenState extends State<ExploreScreen> {
   void initState() {
     super.initState();
     _loadRecommendedAuthors();
+  }
+
+  void _onSearchChanged(String raw) {
+    _searchDebounce?.cancel();
+    final trimmed = raw.trim().toLowerCase();
+    if (trimmed.isEmpty) {
+      if (_queryNotifier.value.isNotEmpty) _queryNotifier.value = '';
+      return;
+    }
+    _searchDebounce = Timer(const Duration(milliseconds: 120), () {
+      if (mounted && _queryNotifier.value != trimmed) {
+        _queryNotifier.value = trimmed;
+      }
+    });
   }
 
   Future<void> _loadRecommendedAuthors() async {
@@ -111,6 +129,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
+    _queryNotifier.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -121,6 +141,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
     final activePillColor = isDark ? AppColors.primary : AppColors.slateAccent;
 
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(title: const Text('Kashf et')),
       body: Column(
         children: [
@@ -140,6 +161,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
                   Expanded(
                     child: TextField(
                       controller: _searchController,
+                      onChanged: _onSearchChanged,
                       textInputAction: TextInputAction.search,
                       style: TextStyle(
                         fontSize: 13.5,
@@ -169,7 +191,10 @@ class _ExploreScreenState extends State<ExploreScreen> {
                     builder: (context, value, _) {
                       if (value.text.isEmpty) return const SizedBox.shrink();
                       return IconButton(
-                        onPressed: () => _searchController.clear(),
+                        onPressed: () {
+                          _searchController.clear();
+                          _onSearchChanged('');
+                        },
                         icon: const Icon(Icons.close_rounded, size: 18),
                         visualDensity: VisualDensity.compact,
                       );
@@ -218,10 +243,18 @@ class _ExploreScreenState extends State<ExploreScreen> {
           Expanded(
             child: ListenableBuilder(
               listenable:
-                  Listenable.merge([widget.feedController, _searchController]),
+                  Listenable.merge([widget.feedController, _queryNotifier]),
               builder: (context, _) {
-                final query = _searchController.text.trim().toLowerCase();
+                final query = _queryNotifier.value;
                 final allPosts = widget.feedController.posts;
+                final followedHandles = <String>{};
+                for (final p in allPosts) {
+                  if (p.author.isFollowing) {
+                    followedHandles.add(
+                      p.author.handle.replaceFirst('@', '').toLowerCase(),
+                    );
+                  }
+                }
                 final filtered = allPosts.where((p) {
                   if (query.isNotEmpty) {
                     final matchesQuery = p.content.toLowerCase().contains(query) ||
@@ -299,20 +332,15 @@ class _ExploreScreenState extends State<ExploreScreen> {
                                   .toLowerCase();
                               final isFollowing = _followOverrides[cleanHandle] ??
                                   author.isFollowing ||
-                                      allPosts.any(
-                                        (p) =>
-                                            p.author.handle
-                                                    .replaceFirst('@', '')
-                                                    .toLowerCase() ==
-                                                cleanHandle &&
-                                            p.author.isFollowing,
-                                      );
-                              return _RecommendedAuthorCard(
-                                author: author,
-                                isFollowing: isFollowing,
-                                isDark: isDark,
-                                onTap: () => widget.onAuthorTap(author),
-                                onToggleFollow: () => _handleToggleFollow(author),
+                                      followedHandles.contains(cleanHandle);
+                              return RepaintBoundary(
+                                child: _RecommendedAuthorCard(
+                                  author: author,
+                                  isFollowing: isFollowing,
+                                  isDark: isDark,
+                                  onTap: () => widget.onAuthorTap(author),
+                                  onToggleFollow: () => _handleToggleFollow(author),
+                                ),
                               );
                             },
                           ),
@@ -332,7 +360,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
                       )
                     else
                       SliverPadding(
-                        padding: const EdgeInsets.only(bottom: 96),
+                        padding: const EdgeInsets.only(bottom: 24),
                         sliver: SliverList(
                           delegate: SliverChildBuilderDelegate(
                             (context, index) {
@@ -350,6 +378,11 @@ class _ExploreScreenState extends State<ExploreScreen> {
                           ),
                         ),
                       ),
+                    const SliverToBoxAdapter(
+                      child: KeyboardInsetPadding(
+                        child: SizedBox(height: 84),
+                      ),
+                    ),
                   ],
                 );
               },

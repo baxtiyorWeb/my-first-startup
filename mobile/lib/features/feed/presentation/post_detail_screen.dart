@@ -134,6 +134,7 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
         }
 
         return Scaffold(
+          resizeToAvoidBottomInset: false,
           appBar: AppBar(
             title: const Text('Muhokama'),
             actions: [
@@ -158,7 +159,8 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
           body: Column(
             children: [
               Expanded(
-                child: ListView(
+                child: RepaintBoundary(
+                  child: ListView(
                   padding: const EdgeInsets.all(16),
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
@@ -247,16 +249,19 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
                       ),
                   ],
                 ),
+                ),
               ),
-              PostDetailCommentComposer(
-                controller: _commentController,
-                focusNode: _focusNode,
-                currentUserName: currentUser.name,
-                currentUserAvatarUrl: currentUser.avatarUrl,
-                replyingTo: _replyingTo,
-                isSending: _isSending,
-                onCancelReply: () => setState(() => _replyingTo = null),
-                onSend: _handleSend,
+              RepaintBoundary(
+                child: PostDetailCommentComposer(
+                  controller: _commentController,
+                  focusNode: _focusNode,
+                  currentUserName: currentUser.name,
+                  currentUserAvatarUrl: currentUser.avatarUrl,
+                  replyingTo: _replyingTo,
+                  isSending: _isSending,
+                  onCancelReply: () => setState(() => _replyingTo = null),
+                  onSend: _handleSend,
+                ),
               ),
             ],
           ),

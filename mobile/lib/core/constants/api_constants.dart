@@ -7,7 +7,7 @@ abstract class ApiConstants {
   static const String _configuredBaseUrl =
       String.fromEnvironment('API_BASE_URL');
 
-  static const String _developmentBaseUrl = 'http://127.0.0.1:3000/api';
+  static const String _developmentBaseUrl = 'https://www.geters.uz/api';
 
   /// Debug build konfiguratsiyasiz lokal API'dan foydalanadi.
   static const String baseUrl =

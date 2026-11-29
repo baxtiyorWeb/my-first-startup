@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/empty_state.dart';
+import '../../../core/widgets/keyboard_inset_padding.dart';
 import '../../auth/data/auth_controller.dart';
 import '../../feed/data/feed_controller.dart';
 import '../../feed/models/author.dart';
@@ -36,6 +38,8 @@ class SearchScreen extends StatefulWidget {
 
 class _SearchScreenState extends State<SearchScreen> {
   final TextEditingController _searchController = TextEditingController();
+  final ValueNotifier<String> _queryNotifier = ValueNotifier<String>('');
+  Timer? _searchDebounce;
   late final TagsController _tagsController;
   late final bool _ownsTagsController;
 
@@ -54,12 +58,30 @@ class _SearchScreenState extends State<SearchScreen> {
     final initial = widget.initialQuery?.trim() ?? '';
     if (initial.isNotEmpty) {
       _searchController.text = initial;
+      _queryNotifier.value = initial;
       _tagsController.updateSearchQuery(initial);
     }
   }
 
+  void _onQueryInput(String raw) {
+    _tagsController.updateSearchQuery(raw);
+    _searchDebounce?.cancel();
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      if (_queryNotifier.value.isNotEmpty) _queryNotifier.value = '';
+      return;
+    }
+    _searchDebounce = Timer(const Duration(milliseconds: 120), () {
+      if (mounted && _queryNotifier.value != trimmed) {
+        _queryNotifier.value = trimmed;
+      }
+    });
+  }
+
   @override
   void dispose() {
+    _searchDebounce?.cancel();
+    _queryNotifier.dispose();
     _searchController.dispose();
     if (_ownsTagsController) {
       _tagsController.dispose();
@@ -70,8 +92,10 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   void _selectTagFilter(String tagName) {
+    _searchDebounce?.cancel();
     _searchController.text = tagName;
     _searchController.selection = TextSelection.collapsed(offset: tagName.length);
+    _queryNotifier.value = tagName.trim();
     _tagsController.updateSearchQuery(tagName);
   }
 
@@ -93,6 +117,7 @@ class _SearchScreenState extends State<SearchScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
         title: Container(
           height: 42,
@@ -107,7 +132,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 child: TextField(
                   controller: _searchController,
                   textInputAction: TextInputAction.search,
-                  onChanged: _tagsController.updateSearchQuery,
+                  onChanged: _onQueryInput,
                   style: TextStyle(
                     fontSize: 13.5,
                     color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
@@ -133,7 +158,9 @@ class _SearchScreenState extends State<SearchScreen> {
                   if (value.text.isEmpty) return const SizedBox.shrink();
                   return IconButton(
                     onPressed: () {
+                      _searchDebounce?.cancel();
                       _searchController.clear();
+                      _queryNotifier.value = '';
                       _tagsController.clearSearch();
                     },
                     icon: const Icon(Icons.close_rounded, size: 18),
@@ -148,11 +175,11 @@ class _SearchScreenState extends State<SearchScreen> {
       body: ListenableBuilder(
         listenable: Listenable.merge([
           widget.feedController,
-          _searchController,
+          _queryNotifier,
           _tagsController,
         ]),
         builder: (context, _) {
-          final query = _searchController.text.trim();
+          final query = _queryNotifier.value;
           final allPosts = widget.feedController.posts;
           final searchResults = query.isEmpty
               ? allPosts
@@ -178,12 +205,17 @@ class _SearchScreenState extends State<SearchScreen> {
             );
           }
 
+          final contentCount =
+              searchResults.length + (matchingTags.isNotEmpty ? 1 : 0);
           return ListView.builder(
             padding: const EdgeInsets.symmetric(vertical: 8),
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             physics: const BouncingScrollPhysics(),
-            itemCount: searchResults.length + (matchingTags.isNotEmpty ? 1 : 0),
+            itemCount: contentCount + 1,
             itemBuilder: (context, index) {
+              if (index == contentCount) {
+                return const KeyboardInsetPadding(child: SizedBox(height: 16));
+              }
               if (matchingTags.isNotEmpty && index == 0) {
                 return _buildTagSuggestionsStrip(matchingTags, isDark);
               }

@@ -5,6 +5,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/date_formatter.dart';
 import '../../../core/widgets/app_avatar.dart';
+import '../../../core/widgets/keyboard_inset_padding.dart';
 import '../../../core/widgets/report_bottom_sheet.dart';
 import '../../../core/widgets/verified_badge.dart';
 import '../models/conversation.dart';
@@ -34,7 +35,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
   Timer? _pollTimer;
   bool _showJumpToLatest = false;
-  bool _inputFocused = false;
+  bool _scrollQueued = false;
+  double _lastViewInsetBottom = 0;
+
+  List<DirectMessage>? _cachedSourceMessages;
+  int _cachedMessageCount = -1;
+  String? _cachedLastMessageId;
+  List<_ChatItem> _cachedChatItems = const [];
 
   /// Message bookkeeping so a new message can pull the list down only when the
   /// reader is already looking at the newest one.
@@ -45,7 +52,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _inputFocus.addListener(_onFocusChanged);
     _scrollController.addListener(_onScroll);
     widget.controller.addListener(_onControllerChanged);
 
@@ -75,7 +81,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   @override
   void dispose() {
     _pollTimer?.cancel();
-    _inputFocus.removeListener(_onFocusChanged);
     _scrollController.removeListener(_onScroll);
     widget.controller.removeListener(_onControllerChanged);
     WidgetsBinding.instance.removeObserver(this);
@@ -108,11 +113,16 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   }
 
   void _queueScrollToLatest({bool animate = true}) {
+    if (!animate && _scrollQueued) return;
+    if (!animate) _scrollQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scrollQueued = false;
       if (!mounted || !_scrollController.hasClients) return;
       final target = _scrollController.position.maxScrollExtent;
       if (!animate) {
-        _scrollController.jumpTo(target);
+        if ((target - _scrollController.position.pixels).abs() >= 2) {
+          _scrollController.jumpTo(target);
+        }
         return;
       }
       if ((target - _scrollController.position.pixels).abs() < 4) return;
@@ -149,11 +159,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     }
   }
 
-  void _onFocusChanged() {
-    if (_inputFocused == _inputFocus.hasFocus) return;
-    setState(() => _inputFocused = _inputFocus.hasFocus);
-  }
-
   void _jumpToLatest() {
     setState(() => _showJumpToLatest = false);
     _queueScrollToLatest();
@@ -161,6 +166,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
   @override
   void didChangeMetrics() {
+    final views = WidgetsBinding.instance.platformDispatcher.views;
+    final bottom = views.isNotEmpty
+        ? views.first.viewInsets.bottom / views.first.devicePixelRatio
+        : 0.0;
+    if ((bottom - _lastViewInsetBottom).abs() < 1.0) return;
+    _lastViewInsetBottom = bottom;
     // Keyboard opened or closed: keep the newest message above the composer.
     if (_isNearBottom) _queueScrollToLatest(animate: false);
   }
@@ -196,6 +207,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     final maxBubbleWidth = MediaQuery.sizeOf(context).width * 0.76;
 
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
         titleSpacing: 0,
         title: ListenableBuilder(
@@ -251,57 +263,61 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
             height: 1,
           ),
           Expanded(
-            child: ListenableBuilder(
-              listenable: widget.controller,
-              builder: (context, _) {
-                final messages =
-                    widget.controller.messagesFor(widget.conversation.id);
-                if (messages.isEmpty) {
-                  return _EmptyChat(
-                    peerName: widget.conversation.peer.name,
-                    isDark: isDark,
-                  );
-                }
+            child: RepaintBoundary(
+              child: ListenableBuilder(
+                listenable: widget.controller,
+                builder: (context, _) {
+                  final messages =
+                      widget.controller.messagesFor(widget.conversation.id);
+                  if (messages.isEmpty) {
+                    return _EmptyChat(
+                      peerName: widget.conversation.peer.name,
+                      isDark: isDark,
+                    );
+                  }
 
-                final items = _itemsFor(messages);
-                return Stack(
-                  children: [
-                    ListView.builder(
-                      controller: _scrollController,
-                      padding: const EdgeInsets.fromLTRB(14, 10, 14, 16),
-                      keyboardDismissBehavior:
-                          ScrollViewKeyboardDismissBehavior.onDrag,
-                      physics: const BouncingScrollPhysics(
-                        parent: AlwaysScrollableScrollPhysics(),
-                      ),
-                      itemCount: items.length,
-                      itemBuilder: (context, index) {
-                        final item = items[index];
-                        return switch (item) {
-                          _DayItem(:final day) =>
-                            _DaySeparator(day: day, isDark: isDark),
-                          _MessageItem() => RepaintBoundary(
-                              child: _buildBubble(
-                                item,
-                                widget.controller.isMine(item.message),
-                                isDark,
-                                maxWidth: maxBubbleWidth,
+                  final items = _itemsFor(messages);
+                  return Stack(
+                    children: [
+                      ListView.builder(
+                        controller: _scrollController,
+                        padding: const EdgeInsets.fromLTRB(14, 10, 14, 16),
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        physics: const BouncingScrollPhysics(
+                          parent: AlwaysScrollableScrollPhysics(),
+                        ),
+                        itemCount: items.length,
+                        itemBuilder: (context, index) {
+                          final item = items[index];
+                          return switch (item) {
+                            _DayItem(:final day) =>
+                              _DaySeparator(day: day, isDark: isDark),
+                            _MessageItem() => RepaintBoundary(
+                                child: _buildBubble(
+                                  item,
+                                  widget.controller.isMine(item.message),
+                                  isDark,
+                                  maxWidth: maxBubbleWidth,
+                                ),
                               ),
-                            ),
-                        };
-                      },
-                    ),
-                    Positioned(
-                      right: 12,
-                      bottom: 14,
-                      child: _buildJumpToLatest(isDark),
-                    ),
-                  ],
-                );
-              },
+                          };
+                        },
+                      ),
+                      Positioned(
+                        right: 12,
+                        bottom: 14,
+                        child: _buildJumpToLatest(isDark),
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
           ),
-          _buildComposer(isDark),
+          KeyboardInsetPadding(
+            child: RepaintBoundary(child: _buildComposer(isDark)),
+          ),
         ],
       ),
     );
@@ -427,20 +443,27 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             Expanded(
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOut,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                decoration: BoxDecoration(
-                  color: fieldFill,
-                  borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-                  border: Border.all(
-                    color: _inputFocused
-                        ? AppColors.primary
-                        : (isDark ? AppColors.borderDark : AppColors.borderLight),
-                    width: _inputFocused ? 1.4 : 1,
-                  ),
-                ),
+              child: ListenableBuilder(
+                listenable: _inputFocus,
+                builder: (context, child) {
+                  final focused = _inputFocus.hasFocus;
+                  return AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOut,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: fieldFill,
+                      borderRadius: BorderRadius.circular(AppTheme.radiusXl),
+                      border: Border.all(
+                        color: focused
+                            ? AppColors.primary
+                            : (isDark ? AppColors.borderDark : AppColors.borderLight),
+                        width: focused ? 1.4 : 1,
+                      ),
+                    ),
+                    child: child,
+                  );
+                },
                 child: TextField(
                   controller: _textController,
                   focusNode: _inputFocus,
@@ -516,6 +539,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   // ---------------------------------------------------------------- bubbles
 
   List<_ChatItem> _itemsFor(List<DirectMessage> messages) {
+    final lastId = messages.isEmpty ? null : messages.last.id;
+    if (identical(_cachedSourceMessages, messages) &&
+        _cachedMessageCount == messages.length &&
+        _cachedLastMessageId == lastId) {
+      return _cachedChatItems;
+    }
+
     final items = <_ChatItem>[];
     DateTime? previousDay;
 
@@ -536,6 +566,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         isLastInRun: !_sameRun(messages, i, i + 1),
       ));
     }
+    _cachedSourceMessages = messages;
+    _cachedMessageCount = messages.length;
+    _cachedLastMessageId = lastId;
+    _cachedChatItems = items;
     return items;
   }
 

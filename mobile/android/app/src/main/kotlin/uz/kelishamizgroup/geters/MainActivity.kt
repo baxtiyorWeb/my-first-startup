@@ -16,7 +16,6 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
-    private val channelName = "com.geters.mobile/video_thumbnail"
     private val thumbnailChannelName = "com.geters.mobile/video_thumbnail"
     private val shareChannelName = "com.geters.mobile/share"
     private val thumbnailExecutor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -24,7 +23,6 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, thumbnailChannelName)
             .setMethodCallHandler { call, result ->
                 if (call.method == "getThumbnail") {

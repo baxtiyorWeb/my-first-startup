@@ -10,6 +10,7 @@ import '../../../core/constants/api_constants.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_avatar.dart';
 import '../../../core/widgets/confirm_dialog.dart';
+import '../../../core/widgets/keyboard_inset_padding.dart';
 import '../../../core/widgets/report_bottom_sheet.dart';
 import '../data/community_repository.dart';
 
@@ -816,6 +817,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
     final overview = _overview;
 
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       backgroundColor:
           isDark ? AppColors.backgroundDark : AppColors.backgroundLight,
       appBar: AppBar(
@@ -1022,7 +1024,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
                                         ),
                                       ),
                                     ),
-                                  _buildMessage(message, isDark),
+                                  RepaintBoundary(
+                                    child: _buildMessage(message, isDark),
+                                  ),
                                 ],
                               );
                             },
@@ -1044,7 +1048,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 ),
               ),
             ),
-          _buildComposer(isDark),
+          KeyboardInsetPadding(
+            child: RepaintBoundary(child: _buildComposer(isDark)),
+          ),
         ],
       ),
     );
@@ -1341,6 +1347,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
             borderRadius: BorderRadius.circular(10),
             child: Image.network(
               attachment.url,
+              cacheWidth: 720,
               fit: BoxFit.cover,
               loadingBuilder: (context, child, progress) {
                 if (progress == null) return child;

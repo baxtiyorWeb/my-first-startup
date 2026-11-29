@@ -195,4 +195,51 @@ void main() {
     await tester.pump();
     expect(find.byType(EmptyStateWidget), findsNothing);
   });
+
+  testWidgets('CreatePostScreen isolates Scaffold from keyboard viewInsets frames', (WidgetTester tester) async {
+    final mockHttp = MockClient((_) async => http.Response('{"success":true,"data":[]}', 200));
+    final apiClient = ApiClient(client: mockHttp, baseUrl: 'http://localhost:3000/api');
+    final auth = AuthController(apiClient: apiClient, initialAuthenticated: true);
+    final feed = FeedController(
+      FeedRepositoryImpl(apiClient: apiClient),
+      autoLoad: false,
+    );
+    addTearDown(() {
+      auth.dispose();
+      feed.dispose();
+    });
+
+    double insetBottom = 0;
+    late StateSetter setInsetState;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setState) {
+            setInsetState = setState;
+            return MediaQuery(
+              data: MediaQueryData(
+                size: const Size(390, 720),
+                viewInsets: EdgeInsets.only(bottom: insetBottom),
+              ),
+              child: CreatePostScreen(
+                feedController: feed,
+                authController: auth,
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+    expect(scaffold.resizeToAvoidBottomInset, isFalse);
+
+    for (final nextInset in [80.0, 200.0, 320.0, 0.0]) {
+      setInsetState(() => insetBottom = nextInset);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    }
+  });
 }

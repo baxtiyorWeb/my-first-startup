@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 import '../../../core/cache/local_cache_store.dart';
 import '../../../core/network/api_client.dart';
 import '../models/tag_item.dart';
@@ -37,12 +37,14 @@ class TagsController extends ChangeNotifier {
   bool _isCreating = false;
   String? _createError;
   bool _disposed = false;
+  final ValueNotifier<int> _trendingRevision = ValueNotifier<int>(0);
 
   TagsController({
     TagsRepository? repository,
     this._cacheStore,
   })  : _repository = repository ?? TagsRepositoryImpl();
 
+  ValueListenable<int> get trendingListenable => _trendingRevision;
   List<TagItem> get trendingTags => _trending;
   bool get isLoadingTrending => _isLoadingTrending;
   String? get trendingError => _trendingError;
@@ -73,13 +75,13 @@ class TagsController extends ChangeNotifier {
       final cachedList = _decodeCachedTags(cached?.data);
       if (cachedList.isNotEmpty) {
         _trending = cachedList;
-        notifyListeners();
+        _notifyTrending();
         if (cached != null && !cached.isStale) return;
       }
     }
 
     _isLoadingTrending = true;
-    notifyListeners();
+    _notifyTrending();
 
     try {
       final fresh = await _repository.getTrendingTags(limit: 12);
@@ -105,9 +107,15 @@ class TagsController extends ChangeNotifier {
     } finally {
       if (!_disposed) {
         _isLoadingTrending = false;
-        notifyListeners();
+        _notifyTrending();
       }
     }
+  }
+
+  void _notifyTrending() {
+    if (_disposed) return;
+    _trendingRevision.value++;
+    notifyListeners();
   }
 
   void updateSearchQuery(String rawQuery) {
@@ -243,6 +251,7 @@ class TagsController extends ChangeNotifier {
       updated.insert(0, tag);
     }
     _trending = updated;
+    _trendingRevision.value++;
   }
 
   void _putQueryCache(String key, TagSuggestResponse response) {
@@ -269,6 +278,7 @@ class TagsController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _debounceTimer?.cancel();
+    _trendingRevision.dispose();
     super.dispose();
   }
 }

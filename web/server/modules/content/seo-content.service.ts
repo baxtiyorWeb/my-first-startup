@@ -201,7 +201,6 @@ export async function getPublishedContentList(options: {
       isNull(posts.deletedAt),
       eq(posts.status, "published"),
       eq(posts.isIndexable, true),
-      eq(users.isPrivate, false),
       eq(users.isDeactivated, false),
     ];
 
@@ -280,7 +279,6 @@ export async function getPublishedContentCategories(
       isNull(posts.deletedAt),
       eq(posts.status, "published"),
       eq(posts.isIndexable, true),
-      eq(users.isPrivate, false),
       eq(users.isDeactivated, false),
     ];
 
@@ -342,7 +340,6 @@ export async function getPublishedContentBySlugOrId(
           matchCondition,
           isNull(posts.deletedAt),
           eq(posts.status, "published"),
-          eq(users.isPrivate, false),
           eq(users.isDeactivated, false)
         )
       )
@@ -536,7 +533,6 @@ export async function getIndexableSitemapRecords() {
           isNull(posts.deletedAt),
           eq(posts.status, "published"),
           eq(posts.isIndexable, true),
-          eq(users.isPrivate, false),
           eq(users.isDeactivated, false),
           or(
             eq(posts.contentKind, "article"),

@@ -53,6 +53,8 @@ class _DashedRectPainter extends CustomPainter {
   final double dashLength;
   final double dashGap;
 
+  static final Map<Object, Path> _pathCache = {};
+
   _DashedRectPainter({
     required this.color,
     required this.borderRadius,
@@ -61,18 +63,15 @@ class _DashedRectPainter extends CustomPainter {
     required this.dashGap,
   });
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = strokeWidth
-      ..style = PaintingStyle.stroke;
+  Path _resolveDashedPath(Size size) {
+    final key = (size, borderRadius, dashLength, dashGap);
+    final cached = _pathCache[key];
+    if (cached != null) return cached;
 
     final rrect = RRect.fromRectAndRadius(
       Offset.zero & size,
       Radius.circular(borderRadius),
     );
-
     final path = Path()..addRRect(rrect);
     final dashedPath = Path();
 
@@ -88,13 +87,29 @@ class _DashedRectPainter extends CustomPainter {
       }
     }
 
-    canvas.drawPath(dashedPath, paint);
+    if (_pathCache.length >= 16) {
+      _pathCache.clear();
+    }
+    _pathCache[key] = dashedPath;
+    return dashedPath;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = strokeWidth
+      ..style = PaintingStyle.stroke;
+
+    canvas.drawPath(_resolveDashedPath(size), paint);
   }
 
   @override
   bool shouldRepaint(covariant _DashedRectPainter oldDelegate) {
     return oldDelegate.color != color ||
         oldDelegate.borderRadius != borderRadius ||
-        oldDelegate.strokeWidth != strokeWidth;
+        oldDelegate.strokeWidth != strokeWidth ||
+        oldDelegate.dashLength != dashLength ||
+        oldDelegate.dashGap != dashGap;
   }
 }

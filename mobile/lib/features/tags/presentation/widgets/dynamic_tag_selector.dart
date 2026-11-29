@@ -292,11 +292,12 @@ class _DynamicTagSelectorState extends State<DynamicTagSelector> {
                 ),
               ),
               const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: suggestions
-                    .map((tag) {
+              RepaintBoundary(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: suggestions
+                      .map((tag) {
                       final isSelected = widget.selectedTags.contains(tag);
                       return SuggestionTagChip(
                         tag: tag,
@@ -310,9 +311,10 @@ class _DynamicTagSelectorState extends State<DynamicTagSelector> {
                             ctrl.clearSearch();
                           }
                         },
-                      );
-                    })
-                    .toList(),
+                        );
+                      })
+                      .toList(),
+                ),
               ),
             ] else if (ctrl.isLoadingTrending && isEmptySearch) ...[
               const SizedBox(height: 12),

@@ -239,63 +239,70 @@ class _MainShellScreenState extends State<MainShellScreen> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && _currentIndex == 2) _exitShorts();
       },
-      child: Scaffold(
-        key: _scaffoldKey,
-        extendBody: false,
-        endDrawer: MainShellDrawer(
-          currentIndex: _currentIndex,
-          isDark: isDark,
-          authController: widget.authController,
-          feedController: widget.feedController,
-          themeController: widget.themeController,
-          messagesController: widget.messagesController,
-          onSelectTab: _onTabSelected,
-          onOpenMessages: _openMessages,
-          onOpenCommunity: _openCommunity,
-          onOpenPricing: _openPricing,
-          onOpenPostDetail: _openPostDetail,
-          onOpenAuthorProfile: _openAuthorProfile,
-        ),
-        body: Stack(
-          fit: StackFit.expand,
-          children: List.generate(4, (i) {
-            if (!_visitedTabs.contains(i)) {
-              return const SizedBox.shrink();
-            }
-            final isActive = i == _currentIndex;
-            final isOffstage = !isActive && i != _settledIndex;
-            return Offstage(
-              offstage: isOffstage,
-              child: IgnorePointer(
-                ignoring: !isActive,
-                child: TickerMode(
-                  enabled: isActive,
-                  child: AnimatedOpacity(
-                    duration: const Duration(milliseconds: 160),
-                    curve: Curves.easeOut,
-                    opacity: isActive ? 1.0 : 0.0,
-                    onEnd: () {
-                      if (isActive && _settledIndex != _currentIndex && mounted) {
-                        setState(() => _settledIndex = _currentIndex);
-                      }
-                    },
-                    child: _buildTabScreen(i),
+      child: MediaQuery.removeViewInsets(
+        removeBottom: true,
+        context: context,
+        child: Scaffold(
+          key: _scaffoldKey,
+          resizeToAvoidBottomInset: false,
+          extendBody: false,
+          endDrawer: MainShellDrawer(
+            currentIndex: _currentIndex,
+            isDark: isDark,
+            authController: widget.authController,
+            feedController: widget.feedController,
+            themeController: widget.themeController,
+            messagesController: widget.messagesController,
+            onSelectTab: _onTabSelected,
+            onOpenMessages: _openMessages,
+            onOpenCommunity: _openCommunity,
+            onOpenPricing: _openPricing,
+            onOpenPostDetail: _openPostDetail,
+            onOpenAuthorProfile: _openAuthorProfile,
+          ),
+          body: Stack(
+            fit: StackFit.expand,
+            children: List.generate(4, (i) {
+              if (!_visitedTabs.contains(i)) {
+                return const SizedBox.shrink();
+              }
+              final isActive = i == _currentIndex;
+              final isOffstage = !isActive && i != _settledIndex;
+              return Offstage(
+                offstage: isOffstage,
+                child: IgnorePointer(
+                  ignoring: !isActive,
+                  child: TickerMode(
+                    enabled: isActive,
+                    child: AnimatedOpacity(
+                      duration: const Duration(milliseconds: 160),
+                      curve: Curves.easeOut,
+                      opacity: isActive ? 1.0 : 0.0,
+                      onEnd: () {
+                        if (isActive && _settledIndex != _currentIndex && mounted) {
+                          setState(() => _settledIndex = _currentIndex);
+                        }
+                      },
+                      child: _buildTabScreen(i),
+                    ),
                   ),
                 ),
-              ),
-            );
-          }),
+              );
+            }),
+          ),
+          bottomNavigationBar: isShortsTab
+              ? null
+              : RepaintBoundary(
+                  child: MainBottomNav(
+                    currentIndex: _currentIndex,
+                    isDark: isDark,
+                    bottomPadding: bottomPadding,
+                    authController: widget.authController,
+                    onSelectTab: _onTabSelected,
+                    onCreateTap: _openCreateScreen,
+                  ),
+                ),
         ),
-        bottomNavigationBar: isShortsTab
-            ? null
-            : MainBottomNav(
-                currentIndex: _currentIndex,
-                isDark: isDark,
-                bottomPadding: bottomPadding,
-                authController: widget.authController,
-                onSelectTab: _onTabSelected,
-                onCreateTap: _openCreateScreen,
-              ),
       ),
     );
   }
