@@ -7,6 +7,7 @@ import '../../../../core/utils/formatters.dart';
 import '../../../../core/utils/intent_mapper.dart';
 import '../../../../core/widgets/app_avatar.dart';
 import '../../../../core/widgets/app_media_image.dart';
+import '../../../../core/widgets/app_rich_content_view.dart';
 import '../../../../core/widgets/app_video_player.dart';
 import '../../../../core/widgets/badge_chip.dart';
 import '../../../../core/widgets/media_lightbox.dart';
@@ -154,15 +155,9 @@ class PostDetailContentCard extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 10),
-          SelectableText(
-            ContentUtils.stripHtml(post.content),
-            style: TextStyle(
-              fontSize: 14.5,
-              height: 1.6,
-              color: isDark
-                  ? AppColors.textSecondaryDark
-                  : AppColors.textSecondaryLight,
-            ),
+          AppRichContentView(
+            content: post.content,
+            isDark: isDark,
           ),
           if (post.isProject) _DetailProjectBanner(post: post, isDark: isDark),
           if (post.videoUrl != null && post.videoUrl!.isNotEmpty) ...[

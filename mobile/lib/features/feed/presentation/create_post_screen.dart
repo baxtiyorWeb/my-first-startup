@@ -13,8 +13,10 @@ import '../../tags/presentation/widgets/dynamic_tag_selector.dart';
 import '../data/feed_controller.dart';
 import '../models/post.dart';
 import 'widgets/create_post_bottom_toolbar.dart';
+import 'widgets/create_post_format_toolbar.dart';
 import 'widgets/create_post_header_bar.dart';
 import 'widgets/create_post_media_section.dart';
+import 'widgets/formatted_text_editing_controller.dart';
 
 class CreatePostScreen extends StatefulWidget {
   final FeedController feedController;
@@ -67,7 +69,8 @@ class CreatePostScreen extends StatefulWidget {
 }
 
 class _CreatePostScreenState extends State<CreatePostScreen> {
-  final TextEditingController _contentController = TextEditingController();
+  final FormattedTextEditingController _contentController =
+      FormattedTextEditingController();
   final FocusNode _contentFocusNode = FocusNode();
   final FocusNode _tagFocusNode = FocusNode();
   final ImagePicker _picker = ImagePicker();
@@ -458,22 +461,31 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
             ),
           ),
           KeyboardInsetPadding(
-            child: ValueListenableBuilder<bool>(
-              valueListenable: _isSubmittingNotifier,
-              builder: (context, isSubmitting, _) {
-                return CreatePostBottomToolbar(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CreatePostFormatToolbar(
+                  controller: _contentController,
                   isDark: isDark,
-                  isSubmitting: isSubmitting,
-                  onPickGallery: _pickFromGallery,
-                  onPickCamera: _pickFromCamera,
-                  onPickVideo: _pickVideo,
-                  onAddCustomTopic: () => _tagFocusNode.requestFocus(),
-                  onDismissKeyboard: () {
-                    _contentFocusNode.unfocus();
-                    _tagFocusNode.unfocus();
+                ),
+                ValueListenableBuilder<bool>(
+                  valueListenable: _isSubmittingNotifier,
+                  builder: (context, isSubmitting, _) {
+                    return CreatePostBottomToolbar(
+                      isDark: isDark,
+                      isSubmitting: isSubmitting,
+                      onPickGallery: _pickFromGallery,
+                      onPickCamera: _pickFromCamera,
+                      onPickVideo: _pickVideo,
+                      onAddCustomTopic: () => _tagFocusNode.requestFocus(),
+                      onDismissKeyboard: () {
+                        _contentFocusNode.unfocus();
+                        _tagFocusNode.unfocus();
+                      },
+                    );
                   },
-                );
-              },
+                ),
+              ],
             ),
           ),
         ],

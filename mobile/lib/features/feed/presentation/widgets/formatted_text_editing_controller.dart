@@ -1,0 +1,348 @@
+import 'package:material_ui/material_ui.dart';
+import '../../../../core/theme/app_colors.dart';
+
+class FormattedTextEditingController extends TextEditingController {
+  bool isDark;
+
+  FormattedTextEditingController({
+    super.text,
+    this.isDark = false,
+  });
+
+  static final RegExp _inlineRegex = RegExp(
+    r'(\*\*[^\*\n]+?\*\*)|(?<!\*)(\*[^\*\n]+?\*)(?!\*)|(`[^`\n]+?`)|(\[[^\]\n]+\]\([^\)\n]+\))',
+  );
+
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    isDark = Theme.of(context).brightness == Brightness.dark;
+    final baseStyle = style ?? const TextStyle(fontSize: 16, height: 1.5);
+    final text = value.text;
+    if (text.isEmpty) {
+      return TextSpan(text: '', style: baseStyle);
+    }
+
+    final children = <InlineSpan>[];
+    final lines = text.split('\n');
+
+    for (int i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      final isLast = i == lines.length - 1;
+
+      if (line.startsWith('## ')) {
+        children.add(
+          TextSpan(
+            text: '## ',
+            style: baseStyle.copyWith(
+              color: AppColors.primary.withAlpha(180),
+              fontWeight: FontWeight.w700,
+              fontSize: 14,
+            ),
+          ),
+        );
+        children.addAll(_parseInline(
+          line.substring(3),
+          baseStyle.copyWith(
+            fontWeight: FontWeight.w800,
+            fontSize: (baseStyle.fontSize ?? 16) + 3,
+            color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
+          ),
+        ));
+      } else if (line.startsWith('### ')) {
+        children.add(
+          TextSpan(
+            text: '### ',
+            style: baseStyle.copyWith(
+              color: AppColors.primary.withAlpha(160),
+              fontWeight: FontWeight.w600,
+              fontSize: 13,
+            ),
+          ),
+        );
+        children.addAll(_parseInline(
+          line.substring(4),
+          baseStyle.copyWith(
+            fontWeight: FontWeight.w700,
+            fontSize: (baseStyle.fontSize ?? 16) + 1.5,
+            color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
+          ),
+        ));
+      } else if (line.startsWith('> ') || line.startsWith('>')) {
+        final prefix = line.startsWith('> ') ? '> ' : '>';
+        children.add(
+          TextSpan(
+            text: '$prefix ',
+            style: baseStyle.copyWith(
+              color: AppColors.primary,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        );
+        children.addAll(_parseInline(
+          line.substring(prefix.length),
+          baseStyle.copyWith(
+            fontStyle: FontStyle.italic,
+            color: isDark ? AppColors.primaryLight : AppColors.primaryDark,
+          ),
+        ));
+      } else if (line.startsWith('• ') || line.startsWith('- ')) {
+        final prefix = line.startsWith('• ') ? '• ' : '- ';
+        children.add(
+          TextSpan(
+            text: '• ',
+            style: baseStyle.copyWith(
+              color: AppColors.primary,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+        );
+        children.addAll(_parseInline(line.substring(prefix.length), baseStyle));
+      } else {
+        children.addAll(_parseInline(line, baseStyle));
+      }
+
+      if (!isLast) {
+        children.add(const TextSpan(text: '\n'));
+      }
+    }
+
+    return TextSpan(children: children, style: baseStyle);
+  }
+
+  List<InlineSpan> _parseInline(String text, TextStyle baseStyle) {
+    if (text.isEmpty) return const [];
+    final spans = <InlineSpan>[];
+    int lastMatchEnd = 0;
+
+    for (final match in _inlineRegex.allMatches(text)) {
+      if (match.start > lastMatchEnd) {
+        spans.add(TextSpan(
+          text: text.substring(lastMatchEnd, match.start),
+          style: baseStyle,
+        ));
+      }
+
+      final matchedText = match.group(0)!;
+      if (match.group(1) != null) {
+        // Bold: **text**
+        final content = matchedText.substring(2, matchedText.length - 2);
+        spans.add(TextSpan(
+          text: '**',
+          style: baseStyle.copyWith(
+            color: (baseStyle.color ?? AppColors.textPrimaryLight).withAlpha(100),
+            fontWeight: FontWeight.normal,
+            fontSize: (baseStyle.fontSize ?? 16) * 0.9,
+          ),
+        ));
+        spans.add(TextSpan(
+          text: content,
+          style: baseStyle.copyWith(fontWeight: FontWeight.w800),
+        ));
+        spans.add(TextSpan(
+          text: '**',
+          style: baseStyle.copyWith(
+            color: (baseStyle.color ?? AppColors.textPrimaryLight).withAlpha(100),
+            fontWeight: FontWeight.normal,
+            fontSize: (baseStyle.fontSize ?? 16) * 0.9,
+          ),
+        ));
+      } else if (match.group(2) != null) {
+        // Italic: *text*
+        final content = matchedText.substring(1, matchedText.length - 1);
+        spans.add(TextSpan(
+          text: '*',
+          style: baseStyle.copyWith(
+            color: (baseStyle.color ?? AppColors.textPrimaryLight).withAlpha(100),
+            fontStyle: FontStyle.normal,
+          ),
+        ));
+        spans.add(TextSpan(
+          text: content,
+          style: baseStyle.copyWith(fontStyle: FontStyle.italic),
+        ));
+        spans.add(TextSpan(
+          text: '*',
+          style: baseStyle.copyWith(
+            color: (baseStyle.color ?? AppColors.textPrimaryLight).withAlpha(100),
+            fontStyle: FontStyle.normal,
+          ),
+        ));
+      } else if (match.group(3) != null) {
+        // Code: `code`
+        final content = matchedText.substring(1, matchedText.length - 1);
+        spans.add(TextSpan(
+          text: content,
+          style: baseStyle.copyWith(
+            fontFamily: 'monospace',
+            backgroundColor: isDark
+                ? AppColors.surfaceDarkElevated
+                : AppColors.surfaceLightElevated,
+            color: AppColors.primary,
+          ),
+        ));
+      } else if (match.group(4) != null) {
+        // Link: [title](url)
+        final linkMatch = RegExp(r'\[([^\]]+)\]\(([^\)]+)\)').firstMatch(matchedText);
+        if (linkMatch != null) {
+          final label = linkMatch.group(1) ?? '';
+          spans.add(TextSpan(
+            text: label,
+            style: baseStyle.copyWith(
+              color: AppColors.primary,
+              decoration: TextDecoration.underline,
+            ),
+          ));
+        } else {
+          spans.add(TextSpan(text: matchedText, style: baseStyle));
+        }
+      }
+
+      lastMatchEnd = match.end;
+    }
+
+    if (lastMatchEnd < text.length) {
+      spans.add(TextSpan(
+        text: text.substring(lastMatchEnd),
+        style: baseStyle,
+      ));
+    }
+
+    return spans;
+  }
+
+  void applyFormat(String prefix, [String suffix = '']) {
+    final sel = selection;
+    final curText = text;
+
+    if (!sel.isValid || sel.isCollapsed) {
+      final cursorPos = sel.isValid ? sel.start : curText.length;
+      final newText = curText.replaceRange(cursorPos, cursorPos, '$prefix$suffix');
+      value = TextEditingValue(
+        text: newText,
+        selection: TextSelection.collapsed(offset: cursorPos + prefix.length),
+      );
+      return;
+    }
+
+    final start = sel.start;
+    final end = sel.end;
+    final selectedText = curText.substring(start, end);
+
+    if (suffix.isNotEmpty &&
+        selectedText.startsWith(prefix) &&
+        selectedText.endsWith(suffix) &&
+        selectedText.length >= prefix.length + suffix.length) {
+      final unwrapped = selectedText.substring(
+        prefix.length,
+        selectedText.length - suffix.length,
+      );
+      final newText = curText.replaceRange(start, end, unwrapped);
+      value = TextEditingValue(
+        text: newText,
+        selection: TextSelection(
+          baseOffset: start,
+          extentOffset: start + unwrapped.length,
+        ),
+      );
+      return;
+    }
+
+    final replacement = '$prefix$selectedText$suffix';
+    final newText = curText.replaceRange(start, end, replacement);
+    value = TextEditingValue(
+      text: newText,
+      selection: TextSelection(
+        baseOffset: start,
+        extentOffset: start + replacement.length,
+      ),
+    );
+  }
+
+  void applyLinePrefix(String prefix) {
+    final sel = selection;
+    final curText = text;
+    final cursorPos = sel.isValid ? sel.start : curText.length;
+
+    int lineStart = 0;
+    if (cursorPos > 0) {
+      final prevNewline = curText.lastIndexOf('\n', (cursorPos - 1).clamp(0, curText.isEmpty ? 0 : curText.length - 1));
+      lineStart = prevNewline == -1 ? 0 : prevNewline + 1;
+    }
+
+    int lineEnd = curText.indexOf('\n', cursorPos);
+    if (lineEnd == -1) lineEnd = curText.length;
+
+    final line = curText.substring(lineStart, lineEnd);
+
+    if (line.startsWith(prefix)) {
+      final newText = curText.replaceRange(lineStart, lineStart + prefix.length, '');
+      value = TextEditingValue(
+        text: newText,
+        selection: TextSelection.collapsed(
+          offset: (cursorPos - prefix.length).clamp(0, newText.length),
+        ),
+      );
+      return;
+    }
+
+    final existingPrefixes = ['## ', '### ', '> ', '• '];
+    for (final p in existingPrefixes) {
+      if (line.startsWith(p)) {
+        final newText = curText.replaceRange(lineStart, lineStart + p.length, prefix);
+        final offsetDelta = prefix.length - p.length;
+        value = TextEditingValue(
+          text: newText,
+          selection: TextSelection.collapsed(
+            offset: (cursorPos + offsetDelta).clamp(0, newText.length),
+          ),
+        );
+        return;
+      }
+    }
+
+    final newText = curText.replaceRange(lineStart, lineStart, prefix);
+    value = TextEditingValue(
+      text: newText,
+      selection: TextSelection.collapsed(
+        offset: cursorPos + prefix.length,
+      ),
+    );
+  }
+
+  void insertLink({String defaultLabel = 'Havola', String defaultUrl = 'https://'}) {
+    final sel = selection;
+    final curText = text;
+
+    if (!sel.isValid || sel.isCollapsed) {
+      final cursorPos = sel.isValid ? sel.start : curText.length;
+      final snippet = '[$defaultLabel]($defaultUrl)';
+      final newText = curText.replaceRange(cursorPos, cursorPos, snippet);
+      value = TextEditingValue(
+        text: newText,
+        selection: TextSelection(
+          baseOffset: cursorPos + 1,
+          extentOffset: cursorPos + 1 + defaultLabel.length,
+        ),
+      );
+      return;
+    }
+
+    final start = sel.start;
+    final end = sel.end;
+    final selectedText = curText.substring(start, end);
+    final snippet = '[$selectedText]($defaultUrl)';
+    final newText = curText.replaceRange(start, end, snippet);
+    final urlStart = start + selectedText.length + 3;
+    value = TextEditingValue(
+      text: newText,
+      selection: TextSelection(
+        baseOffset: urlStart,
+        extentOffset: urlStart + defaultUrl.length,
+      ),
+    );
+  }
+}

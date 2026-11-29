@@ -3,6 +3,7 @@ import '../../../../core/constants/app_constants.dart';
 import '../../../../core/network/upload_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/app_avatar.dart';
 import '../../../../core/widgets/liquid_glass.dart';
 import '../../../auth/data/auth_controller.dart';
@@ -162,11 +163,22 @@ Future<void> submitCreateOrEditPost({
     }
   }
 
+  final resolvedContent = (editingPost != null ||
+          content.contains('##') ||
+          content.contains('**') ||
+          content.contains('*') ||
+          content.contains('> ') ||
+          content.contains('• ') ||
+          content.contains('`') ||
+          content.contains('['))
+      ? ContentUtils.markdownToHtml(content)
+      : content;
+
   if (editingPost != null) {
     await feedController.updatePost(
       editingPost.id,
       title: editingPost.title,
-      content: content,
+      content: resolvedContent,
       tags: tagNames,
       tagIds: tagIds,
       mediaUrls: uploadedImageUrls,
@@ -176,7 +188,7 @@ Future<void> submitCreateOrEditPost({
 
   await feedController.createPost(
     author: authController.currentAuthor,
-    content: content,
+    content: resolvedContent,
     postType: 'thought',
     contentKind: uploadedVideoUrl != null ? 'video' : 'thought',
     topic: tagNames.isNotEmpty ? tagNames.first : null,
