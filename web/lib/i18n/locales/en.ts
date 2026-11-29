@@ -201,7 +201,7 @@ export const en: typeof uz = {
       removeCover: "Remove Cover Image",
       coverUpdated: "Cover photo updated successfully",
       coverRemoved: "Cover photo removed",
-      coverSizeLimit: "Image size must not exceed 10MB",
+      coverSizeLimit: "Image size must not exceed 15MB",
       coverUploadError: "An error occurred while uploading cover photo",
       coverDeleteError: "An error occurred while removing cover photo",
       uploading: "Uploading...",

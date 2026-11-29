@@ -80,3 +80,86 @@ export async function compressAvatarImage(
     reader.readAsDataURL(file);
   });
 }
+
+/**
+ * Compresses editorial / post / article images while strictly preserving natural aspect ratio.
+ * NEVER crops! Allows ultra-high resolution up to 2560px for crystal-clear infographics and charts.
+ */
+export async function compressContentImage(
+  file: File,
+  maxDimension = 2560,
+  quality = 0.92
+): Promise<File> {
+  // If file is SVG or animated GIF, keep original untouched
+  if (file.type === "image/svg+xml" || file.type === "image/gif") {
+    return file;
+  }
+
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+
+    reader.onload = (event) => {
+      const img = new Image();
+
+      img.onload = () => {
+        let targetWidth = img.width;
+        let targetHeight = img.height;
+
+        // Downscale proportionally ONLY if larger than maxDimension
+        if (targetWidth > maxDimension || targetHeight > maxDimension) {
+          if (targetWidth > targetHeight) {
+            targetHeight = Math.round((targetHeight * maxDimension) / targetWidth);
+            targetWidth = maxDimension;
+          } else {
+            targetWidth = Math.round((targetWidth * maxDimension) / targetHeight);
+            targetHeight = maxDimension;
+          }
+        }
+
+        const canvas = document.createElement("canvas");
+        canvas.width = targetWidth;
+        canvas.height = targetHeight;
+
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          return resolve(file);
+        }
+
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+
+        // Draw full image preserving exact aspect ratio without cropping
+        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) {
+              return resolve(file);
+            }
+
+            const cleanBaseName = file.name.replace(/\.[^/.]+$/, "");
+            const compressedFile = new File([blob], `${cleanBaseName}.webp`, {
+              type: "image/webp",
+              lastModified: Date.now(),
+            });
+
+            // If compressed is somehow larger than original, keep original
+            if (compressedFile.size > file.size && file.type.startsWith("image/")) {
+              return resolve(file);
+            }
+
+            resolve(compressedFile);
+          },
+          "image/webp",
+          quality
+        );
+      };
+
+      img.onerror = () => resolve(file);
+      img.src = event.target?.result as string;
+    };
+
+    reader.onerror = () => resolve(file);
+    reader.readAsDataURL(file);
+  });
+}

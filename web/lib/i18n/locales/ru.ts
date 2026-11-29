@@ -201,7 +201,7 @@ export const ru: typeof uz = {
       removeCover: "Удалить обложку",
       coverUpdated: "Обложка профиля успешно обновлена",
       coverRemoved: "Обложка профиля удалена",
-      coverSizeLimit: "Размер изображения не должен превышать 10 МБ",
+      coverSizeLimit: "Размер изображения не должен превышать 15 МБ",
       coverUploadError: "Произошла ошибка при загрузке обложки",
       coverDeleteError: "Произошла ошибка при удалении обложки",
       uploading: "Загрузка...",

@@ -199,7 +199,7 @@ export const uz = {
       removeCover: "Muqova rasmini olib tashlash",
       coverUpdated: "Muqova rasmi muvaffaqiyatli yangilandi",
       coverRemoved: "Muqova rasmi olib tashlandi",
-      coverSizeLimit: "Rasm hajmi 10MB dan oshmasligi kerak",
+      coverSizeLimit: "Rasm hajmi 15MB dan oshmasligi kerak",
       coverUploadError: "Muqova rasmini yuklashda xatolik yuz berdi",
       coverDeleteError: "Muqovani o'chirishda xatolik yuz berdi",
       uploading: "Yuklanmoqda...",

@@ -83,7 +83,7 @@ function ProfileEditForm({
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (file.size > 10 * 1024 * 1024) {
+    if (file.size > 15 * 1024 * 1024) {
       toast.error(t("profile.cover.coverSizeLimit"));
       return;
     }
@@ -103,7 +103,7 @@ function ProfileEditForm({
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (file.size > 10 * 1024 * 1024) {
+    if (file.size > 15 * 1024 * 1024) {
       toast.error(t("profile.cover.coverSizeLimit"));
       return;
     }

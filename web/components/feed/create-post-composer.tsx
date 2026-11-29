@@ -14,6 +14,7 @@ import { useI18n } from "@/lib/i18n/context";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
+import { compressContentImage } from "@/lib/image-compressor";
 import type { Post } from "@/types/social";
 
 interface CreatePostComposerProps {
@@ -69,9 +70,10 @@ export function CreatePostComposer({ onPostCreated }: CreatePostComposerProps) {
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    const remainingSlots = 3 - mediaUrls.length;
+    const MAX_MEDIA = 4;
+    const remainingSlots = MAX_MEDIA - mediaUrls.length;
     if (remainingSlots <= 0) {
-      toast.error("Ko‘pi bilan 3 tagacha rasm biriktirish mumkin");
+      toast.error(`Ko‘pi bilan ${MAX_MEDIA} tagacha rasm biriktirish mumkin`);
       if (fileInputRef.current) fileInputRef.current.value = "";
       return;
     }
@@ -83,16 +85,17 @@ export function CreatePostComposer({ onPostCreated }: CreatePostComposerProps) {
       let uploadedCount = 0;
       const limit = Math.min(files.length, remainingSlots);
       if (files.length > remainingSlots) {
-        toast.info("Ko‘pi bilan 3 tagacha rasm yuklanadi");
+        toast.info(`Ko‘pi bilan ${MAX_MEDIA} tagacha rasm yuklanadi`);
       }
       for (let i = 0; i < limit; i++) {
         const file = files[i];
-        if (file.size > 10 * 1024 * 1024) {
-          toast.error("Fayl hajmi 10MB dan oshmasligi kerak");
+        if (file.size > 15 * 1024 * 1024) {
+          toast.error("Fayl hajmi 15MB dan oshmasligi kerak");
           continue;
         }
-        const result = await api.upload.uploadFile(file);
-        setMediaUrls((prev) => [...prev, result.url].slice(0, 3));
+        const fileToUpload = await compressContentImage(file);
+        const result = await api.upload.uploadFile(fileToUpload);
+        setMediaUrls((prev) => [...prev, result.url].slice(0, MAX_MEDIA));
         uploadedCount += 1;
       }
       if (uploadedCount > 0) {

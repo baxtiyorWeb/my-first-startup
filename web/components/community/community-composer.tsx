@@ -44,7 +44,7 @@ function attachmentKind(mime: string): CommunityAttachment["kind"] {
 }
 
 const MAX_BYTES: Record<CommunityAttachment["kind"], number> = {
-  image: 10 * 1024 * 1024,
+  image: 15 * 1024 * 1024,
   video: 50 * 1024 * 1024,
   file: 20 * 1024 * 1024,
 };

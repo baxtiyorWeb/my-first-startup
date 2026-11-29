@@ -49,7 +49,7 @@ const DOCUMENT_MIME_TYPES = new Set([
   "text/plain",
   "text/csv",
 ]);
-const MAX_IMAGE_AUDIO_BYTES = 10 * 1024 * 1024; // 10MB
+const MAX_IMAGE_AUDIO_BYTES = 15 * 1024 * 1024; // 15MB
 const MAX_VIDEO_BYTES = 50 * 1024 * 1024; // 50MB
 const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024; // 20MB
 
@@ -172,7 +172,7 @@ export async function POST(req: NextRequest) {
           ? "Video hajmi 50MB dan oshmasligi kerak"
           : isDocument
             ? "Hujjat hajmi 20MB dan oshmasligi kerak"
-            : "Fayl hajmi 10MB dan oshmasligi kerak"
+            : "Fayl hajmi 15MB dan oshmasligi kerak"
       );
     }
 

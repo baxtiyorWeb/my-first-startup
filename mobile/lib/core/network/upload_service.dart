@@ -58,7 +58,7 @@ abstract class UploadService {
 }
 
 class UploadServiceImpl implements UploadService {
-  static const int maxImageSizeBytes = 10 * 1024 * 1024; // 10MB matching backend
+  static const int maxImageSizeBytes = 15 * 1024 * 1024; // 15MB matching backend
   static const int maxVideoSizeBytes = 50 * 1024 * 1024; // 50MB matching backend
   static const Set<String> allowedImageMimes = {
     'image/jpeg',

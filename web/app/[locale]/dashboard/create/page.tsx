@@ -29,7 +29,7 @@ import {
 import { toast } from "@/components/ui/toast";
 import { api, ApiError } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/context";
-import { compressAvatarImage } from "@/lib/image-compressor";
+import { compressContentImage } from "@/lib/image-compressor";
 import { generateSeoSlug, CONTENT_CATEGORIES } from "@/lib/seo/slugify";
 import type { ContentKind } from "@/types/social";
 
@@ -429,12 +429,14 @@ function StudioEditorWorkspace() {
     updateEditorStats();
   };
 
+  const MAX_POST_MEDIA = 4;
+
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    if (mediaUrls.length + files.length > 3) {
-      toast.error("Ko‘pi bilan 3 tagacha rasm yuklash mumkin");
+    if (mediaUrls.length + files.length > MAX_POST_MEDIA) {
+      toast.error(`Ko‘pi bilan ${MAX_POST_MEDIA} tagacha rasm yuklash mumkin`);
       return;
     }
 
@@ -443,18 +445,16 @@ function StudioEditorWorkspace() {
       const newUrls: string[] = [];
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
-        if (file.size > 10 * 1024 * 1024) {
-          toast.error("Rasm hajmi 10MB dan oshmasligi kerak");
+        if (file.size > 15 * 1024 * 1024) {
+          toast.error("Rasm hajmi 15MB dan oshmasligi kerak");
           continue;
         }
-        const compressedBlob = await compressAvatarImage(file);
-        const compressedFile = new File([compressedBlob], `editorial-${Date.now()}-${i}.webp`, {
-          type: "image/webp",
-        });
+        // Compress while strictly preserving original aspect ratio (never square-crops!)
+        const compressedFile = await compressContentImage(file);
         const uploadRes = await api.upload.uploadFile(compressedFile, "projects");
         newUrls.push(uploadRes.url);
       }
-      setMediaUrls((prev) => [...prev, ...newUrls].slice(0, 3));
+      setMediaUrls((prev) => [...prev, ...newUrls].slice(0, MAX_POST_MEDIA));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Rasmni yuklashda xatolik yuz berdi");
     } finally {
