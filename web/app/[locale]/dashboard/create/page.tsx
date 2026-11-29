@@ -70,6 +70,8 @@ function StudioEditorWorkspace() {
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoadingEdit, setIsLoadingEdit] = useState(false);
+  const [initialContentHtml, setInitialContentHtml] = useState<string | null>(null);
+  const contentLoadedRef = useRef(false);
 
   const [wordCount, setWordCount] = useState(0);
   const [readingTime, setReadingTime] = useState(1);
@@ -122,20 +124,26 @@ function StudioEditorWorkspace() {
         setCoverImageAlt(post.coverImageAlt || "");
         setStatus(post.status === "draft" ? "draft" : "published");
         setMediaUrls(post.mediaUrls || []);
-
-        if (editorRef.current) {
-          editorRef.current.innerHTML = post.content || "";
-          const text = editorRef.current.innerText.trim();
-          const words = text ? text.split(/\s+/).length : 0;
-          setWordCount(words);
-          setReadingTime(Math.max(1, Math.ceil(words / 180)));
-          historyRef.current = [post.content || ""];
-          historyIndexRef.current = 0;
-        }
+        setInitialContentHtml(post.content || "");
+        contentLoadedRef.current = false;
       })
       .catch(() => toast.error("Tahrirlanadigan material topilmadi"))
       .finally(() => setIsLoadingEdit(false));
   }, [editId]);
+
+  // Synchronize loaded initial content into editor when DOM mounts
+  useEffect(() => {
+    if (!isLoadingEdit && editorRef.current && initialContentHtml !== null && !contentLoadedRef.current) {
+      editorRef.current.innerHTML = initialContentHtml;
+      const text = editorRef.current.innerText.trim();
+      const words = text ? text.split(/\s+/).length : 0;
+      setWordCount(words);
+      setReadingTime(Math.max(1, Math.ceil(words / 180)));
+      historyRef.current = [initialContentHtml];
+      historyIndexRef.current = 0;
+      contentLoadedRef.current = true;
+    }
+  }, [isLoadingEdit, initialContentHtml]);
 
   // Auto-derive slug from title unless manually edited
   useEffect(() => {
@@ -776,7 +784,19 @@ function StudioEditorWorkspace() {
 
               {/* Editor Content Area */}
               <div
-                ref={editorRef}
+                ref={(node) => {
+                  editorRef.current = node;
+                  if (node && initialContentHtml !== null && !contentLoadedRef.current) {
+                    node.innerHTML = initialContentHtml;
+                    const text = node.innerText.trim();
+                    const words = text ? text.split(/\s+/).length : 0;
+                    setWordCount(words);
+                    setReadingTime(Math.max(1, Math.ceil(words / 180)));
+                    historyRef.current = [initialContentHtml];
+                    historyIndexRef.current = 0;
+                    contentLoadedRef.current = true;
+                  }
+                }}
                 contentEditable
                 suppressContentEditableWarning
                 onFocus={() => {
