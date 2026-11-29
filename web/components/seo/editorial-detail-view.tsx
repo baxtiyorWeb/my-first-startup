@@ -287,15 +287,31 @@ export function EditorialDetailView({
                 chapters={item.videoChapters}
               />
             ) : item.coverImageUrl ? (
-              <figure className="rounded-[16px] overflow-hidden border border-slate-200/90 dark:border-[#2f3336] bg-slate-100 dark:bg-[#000000]">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={item.coverImageUrl}
-                  alt={item.coverImageAlt || item.title}
-                  className="w-full max-h-[460px] object-cover"
+              <figure className="relative rounded-[20px] overflow-hidden border border-slate-200/90 dark:border-[#2f3336] bg-slate-100/80 dark:bg-[#0a0a0a] flex flex-col items-center justify-center">
+                {/* Ambient backdrop blur */}
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 bg-center bg-cover blur-3xl opacity-25 dark:opacity-35 scale-110 pointer-events-none"
+                  style={{ backgroundImage: `url(${item.coverImageUrl})` }}
                 />
+                <a
+                  href={item.coverImageUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="relative z-10 w-full flex items-center justify-center cursor-zoom-in group"
+                  title="To'liq hajmini ochish"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={item.coverImageUrl}
+                    alt={item.coverImageAlt || item.title}
+                    className="w-full h-auto max-h-[640px] object-contain rounded-[18px] transition-transform duration-200 group-hover:scale-[1.008] select-none"
+                    loading="eager"
+                    decoding="async"
+                  />
+                </a>
                 {item.coverImageAlt && item.coverImageAlt !== item.title && (
-                  <figcaption className="px-4 py-2 text-[11px] text-slate-500 dark:text-slate-400 border-t border-slate-200/70 dark:border-[#2f3336]">
+                  <figcaption className="relative z-10 w-full px-4 py-2 text-[11px] text-slate-500 dark:text-slate-400 border-t border-slate-200/70 dark:border-[#2f3336] bg-white/70 dark:bg-black/70 backdrop-blur-xs">
                     {item.coverImageAlt}
                   </figcaption>
                 )}

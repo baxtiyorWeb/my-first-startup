@@ -27,7 +27,7 @@ class AppMediaImage extends StatelessWidget {
     if (logicalSize == null || !logicalSize.isFinite || logicalSize <= 0) {
       return null;
     }
-    return (logicalSize * dpr).round().clamp(64, 1440);
+    return (logicalSize * dpr).round().clamp(128, 2560);
   }
 
   @override
@@ -69,14 +69,14 @@ class AppMediaImage extends StatelessWidget {
       );
     }
 
-    final fileCacheW = _resolveCacheDim(width, dpr) ?? _resolveCacheDim(height, dpr) ?? 960;
+    final fileCacheW = _resolveCacheDim(width, dpr) ?? _resolveCacheDim(height, dpr) ?? 1440;
     return Image.file(
       File(source),
       width: width,
       height: height,
       fit: fit,
-      cacheWidth: fileCacheW,
-      filterQuality: FilterQuality.medium,
+      cacheWidth: fit == BoxFit.contain ? null : fileCacheW,
+      filterQuality: FilterQuality.high,
       gaplessPlayback: true,
       errorBuilder: (_, _, _) => fallback,
     );
@@ -88,8 +88,8 @@ class AppMediaImage extends StatelessWidget {
       width: width,
       height: height,
       fit: fit,
-      cacheWidth: cacheW,
-      filterQuality: FilterQuality.medium,
+      cacheWidth: fit == BoxFit.contain ? null : cacheW,
+      filterQuality: FilterQuality.high,
       gaplessPlayback: true,
       errorBuilder: (_, _, _) => fallback,
       frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {

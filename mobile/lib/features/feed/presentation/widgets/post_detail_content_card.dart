@@ -180,20 +180,35 @@ class PostDetailContentCard extends StatelessWidget {
             const SizedBox(height: 14),
             ...post.mediaUrls.asMap().entries.map((entry) {
               return Padding(
-                padding: EdgeInsets.only(top: entry.key > 0 ? 8 : 0),
+                padding: EdgeInsets.only(top: entry.key > 0 ? 10 : 0),
                 child: GestureDetector(
                   onTap: () => MediaLightbox.show(
                     context,
                     urls: post.mediaUrls,
                     initialIndex: entry.key,
                   ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    width: double.infinity,
+                    constraints: const BoxConstraints(
+                      minHeight: 180,
+                      maxHeight: 520,
+                    ),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      color: isDark
+                          ? AppColors.surfaceDarkElevated
+                          : AppColors.surfaceLightElevated,
+                      border: Border.all(
+                        color: isDark
+                            ? AppColors.borderDark
+                            : AppColors.borderLight,
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
                     child: AppMediaImage(
                       source: entry.value,
                       width: double.infinity,
-                      height: 220,
-                      fit: BoxFit.cover,
+                      fit: BoxFit.contain,
                     ),
                   ),
                 ),

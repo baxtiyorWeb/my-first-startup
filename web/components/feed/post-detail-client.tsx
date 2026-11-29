@@ -692,9 +692,9 @@ function PostDetailInner({
                   type="button"
                   key={url}
                   onClick={() => setLightboxIndex(idx)}
-                  className={`relative group rounded-[12px] overflow-hidden bg-slate-100 dark:bg-[#16181c] border border-slate-200/80 dark:border-[#2f3336] focus:outline-none focus:ring-2 focus:ring-[#2dd4bf] cursor-pointer ${
+                  className={`relative group rounded-[14px] overflow-hidden bg-slate-100/80 dark:bg-[#16181c] border border-slate-200/80 dark:border-[#2f3336] focus:outline-none focus:ring-2 focus:ring-[#2dd4bf] cursor-zoom-in ${
                     mediaList.length === 1
-                      ? "aspect-video sm:aspect-auto sm:h-80"
+                      ? "w-full max-h-[640px] flex items-center justify-center p-1"
                       : mediaList.length === 2
                       ? "aspect-[4/3] sm:aspect-auto sm:h-60"
                       : "aspect-square sm:aspect-auto sm:h-48"
@@ -703,7 +703,11 @@ function PostDetailInner({
                   <img
                     src={url}
                     alt={`Media ${idx + 1}`}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    className={`w-full transition-transform duration-300 ${
+                      mediaList.length === 1
+                        ? "h-auto max-h-[630px] object-contain rounded-[10px] group-hover:scale-[1.01]"
+                        : "h-full object-cover group-hover:scale-105"
+                    }`}
                   />
                 </button>
               ))}
