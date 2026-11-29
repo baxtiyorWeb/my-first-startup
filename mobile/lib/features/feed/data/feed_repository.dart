@@ -55,6 +55,7 @@ abstract class FeedRepository {
     required String content,
     List<String>? tags,
     List<String>? tagIds,
+    List<String>? mediaUrls,
   });
   Future<bool> deletePost(String postId);
   Future<bool> toggleLike(String postId);
@@ -258,6 +259,7 @@ class FeedRepositoryImpl implements FeedRepository {
     required String content,
     List<String>? tags,
     List<String>? tagIds,
+    List<String>? mediaUrls,
   }) async {
     final decoded = await _apiClient.patch(
       '${ApiConstants.postsEndpoint}/$postId',
@@ -266,6 +268,7 @@ class FeedRepositoryImpl implements FeedRepository {
         'title': ?title,
         'tags': ?tags,
         'tagIds': ?tagIds,
+        'mediaUrls': ?mediaUrls,
       },
     );
     return Post.fromJson(decoded['data'] as Map<String, dynamic>);

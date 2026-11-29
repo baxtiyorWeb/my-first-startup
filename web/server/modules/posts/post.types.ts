@@ -321,7 +321,7 @@ export function normalizeEditorialFields(input: PostEditorialInput, plainText: s
             typeof u === "string" &&
             (u.startsWith("http://") || u.startsWith("https://") || u.startsWith("/"))
         )
-        .slice(0, 3)
+        .slice(0, 4)
     : [];
 
   const sanitizedVideoUrl = input.videoUrl ? input.videoUrl.trim().slice(0, 1000) : null;

@@ -40,7 +40,7 @@ const UpdatePostSchema = z.object({
   transcript: z.string().optional().nullable(),
   mediaUrls: z
     .array(z.string().url("Noto‘g‘ri rasm havolasi").or(z.string().startsWith("/")))
-    .max(3, "Ko‘pi bilan 3 tagacha rasm yuklash mumkin")
+    .max(4, "Ko‘pi bilan 4 tagacha rasm yuklash mumkin")
     .optional(),
 });
 

@@ -53,7 +53,7 @@ const CreatePostSchema = z
     lookingFor: z.enum(["cofounder", "feedback", "investment", "team"]).optional().nullable(),
     mediaUrls: z
       .array(MediaUrlSchema)
-      .max(3, "Ko‘pi bilan 3 tagacha rasm yuklash mumkin")
+      .max(4, "Ko‘pi bilan 4 tagacha rasm yuklash mumkin")
       .optional()
       .default([]),
   })

@@ -7,6 +7,7 @@ import '../data/feed_controller.dart';
 import '../models/author.dart';
 import '../models/comment.dart';
 import '../models/post.dart';
+import 'create_post_screen.dart';
 import 'widgets/comment_thread_widget.dart';
 import 'widgets/post_action_bar.dart';
 import 'widgets/post_detail_comment_composer.dart';
@@ -138,6 +139,19 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
           appBar: AppBar(
             title: const Text('Muhokama'),
             actions: [
+              if (widget.authController.isAuthenticated && currentUser.id == post.author.id)
+                IconButton(
+                  onPressed: () {
+                    CreatePostScreen.open(
+                      context,
+                      feedController: widget.feedController,
+                      authController: widget.authController,
+                      editingPost: post,
+                    );
+                  },
+                  icon: const Icon(Icons.edit_outlined, size: 20),
+                  tooltip: 'Tahrirlash',
+                ),
               IconButton(
                 onPressed: () =>
                     SocialActionFeedback.share(context, widget.feedController, post),

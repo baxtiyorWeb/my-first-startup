@@ -474,7 +474,7 @@ function StudioEditorWorkspace() {
       return;
     }
 
-    if (!title.trim()) {
+    if (contentKind !== "thought" && !title.trim()) {
       toast.error("Maqola uchun sarlavha kiritish shart");
       return;
     }
@@ -516,7 +516,11 @@ function StudioEditorWorkspace() {
           contentKind === "video" ? "videos" : contentKind === "news" ? "news" : "articles";
         router.push(`/${contentLocale}/${seg}/${saved.slug}`);
       } else {
-        router.push(localePath("/dashboard"));
+        if (typeof window !== "undefined" && window.history.length > 1) {
+          router.back();
+        } else {
+          router.push(localePath("/feed"));
+        }
       }
     } catch (err) {
       const msg =
@@ -540,13 +544,14 @@ function StudioEditorWorkspace() {
       {/* Top Studio Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-[#2f3336]">
         <div className="flex items-center gap-3">
-          <Link
-            href={localePath("/dashboard")}
-            className="text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white flex items-center gap-1.5 rounded-xl px-3 py-1.5 bg-white dark:bg-[#000000] border border-slate-200 dark:border-[#2f3336]"
+          <button
+            type="button"
+            onClick={() => router.back()}
+            className="text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white flex items-center gap-1.5 rounded-xl px-3 py-1.5 bg-white dark:bg-[#000000] border border-slate-200 dark:border-[#2f3336] cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Orqaga</span>
-          </Link>
+          </button>
           <div>
             <h1 className="text-base sm:text-lg font-extrabold text-slate-950 dark:text-white">
               {editId ? "Materialni tahrirlash" : "Yangi post"}
@@ -711,7 +716,11 @@ function StudioEditorWorkspace() {
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Asosiy Sarlavha (H1) — kalit so'z bilan aniq va jozibador yozing..."
+                  placeholder={
+                    contentKind === "thought"
+                      ? "Fikr sarlavhasi (ixtiyoriy)..."
+                      : "Asosiy Sarlavha (H1) — kalit so'z bilan aniq va jozibador yozing..."
+                  }
                   className="w-full text-lg sm:text-2xl font-extrabold bg-transparent text-slate-950 dark:text-white placeholder-slate-400 focus:outline-none"
                 />
               </div>
@@ -799,10 +808,10 @@ function StudioEditorWorkspace() {
                     Muqova &amp; Illyustratsiyalar (Birinchi rasm — OG muqova bo‘ladi)
                   </span>
                 </div>
-                <span className="text-[11px] font-mono text-slate-400">{mediaUrls.length} / 3</span>
+                <span className="text-[11px] font-mono text-slate-400">{mediaUrls.length} / {MAX_POST_MEDIA}</span>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {mediaUrls.map((url, idx) => (
                   <div
                     key={url}
@@ -820,7 +829,7 @@ function StudioEditorWorkspace() {
                   </div>
                 ))}
 
-                {mediaUrls.length < 3 && (
+                {mediaUrls.length < MAX_POST_MEDIA && (
                   <button
                     type="button"
                     disabled={isUploadingImage}
@@ -851,15 +860,16 @@ function StudioEditorWorkspace() {
 
             {/* Submit Bar */}
             <div className="flex items-center justify-between gap-3 pt-2">
-              <Link
-                href={localePath("/dashboard")}
-                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-[#2f3336] text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-[#000000]"
+              <button
+                type="button"
+                onClick={() => router.back()}
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-[#2f3336] text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-[#000000] cursor-pointer"
               >
                 Bekor qilish
-              </Link>
+              </button>
               <button
                 type="submit"
-                disabled={isSubmitting || wordCount === 0}
+                disabled={isSubmitting || (wordCount === 0 && mediaUrls.length === 0)}
                 className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#2dd4bf] hover:bg-blue-600 text-white text-xs sm:text-sm font-bold shadow-sm disabled:opacity-40 cursor-pointer transition-colors"
               >
                 {isSubmitting ? (

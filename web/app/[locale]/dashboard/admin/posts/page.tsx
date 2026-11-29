@@ -19,7 +19,6 @@ import {
 import { useAdmin } from "@/components/admin/admin-shell";
 import { AdminHeader } from "@/components/admin/admin-header";
 import { UserAvatar } from "@/components/ui/user-avatar";
-import { EditPostModal } from "@/components/feed/edit-post-modal";
 import { useI18n } from "@/lib/i18n/context";
 import { toast } from "@/components/ui/toast";
 import { ContentPreview } from "@/components/format";
@@ -63,9 +62,6 @@ export default function AdminPostsPage() {
   const [postSearch, setPostSearch] = useState("");
   const [isPostsLoading, setIsPostsLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
-
-  // Edit Post State
-  const [editingPost, setEditingPost] = useState<AdminPost | null>(null);
 
   const fetchPosts = useCallback(async () => {
     try {
@@ -367,15 +363,6 @@ export default function AdminPostsPage() {
                         Tahrirlash
                       </Link>
 
-                      <button
-                        type="button"
-                        onClick={() => setEditingPost(p)}
-                        className="p-2 rounded-xl border border-slate-200/80 dark:border-white/10 text-slate-600 dark:text-zinc-300 hover:text-blue-600 hover:border-blue-500/50 dark:hover:text-blue-400 transition-colors cursor-pointer"
-                        title="Tezkor tahrirlash"
-                      >
-                        <Edit2 className="w-4 h-4" />
-                      </button>
-
                       <Link
                         href={
                           p.isIndexable && p.slug
@@ -412,21 +399,6 @@ export default function AdminPostsPage() {
             )}
           </div>
         </div>
-
-        {/* Edit Post Modal */}
-        {editingPost && (
-          <EditPostModal
-            isOpen={Boolean(editingPost)}
-            onClose={() => setEditingPost(null)}
-            postId={editingPost.id}
-            initialTitle={editingPost.title}
-            initialContent={editingPost.content}
-            onSuccess={() => {
-              setEditingPost(null);
-              fetchPosts();
-            }}
-          />
-        )}
       </main>
     </>
   );

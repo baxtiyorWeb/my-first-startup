@@ -31,7 +31,6 @@ import { useAuth } from "@/components/auth/auth-context";
 import { toast } from "@/components/ui/toast";
 import { ReportModal } from "@/components/ui/report-modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { EditPostModal } from "@/components/feed/edit-post-modal";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { RichContent } from "@/components/feed/rich-content";
 import { HighlightText } from "@/lib/highlight";
@@ -146,7 +145,6 @@ function PostDetailInner({
   const [isReportOpen, setIsReportOpen] = useState(false);
   const [isAuthorReportOpen, setIsAuthorReportOpen] = useState(false);
   const [isConfirmDeleteOpen, setIsConfirmDeleteOpen] = useState(false);
-  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isFollowingAuthor, setIsFollowingAuthor] = useState(false);
 
   // Load post and record view
@@ -564,7 +562,7 @@ function PostDetailInner({
                           type="button"
                           onClick={() => {
                             setIsMenuOpen(false);
-                            setIsEditModalOpen(true);
+                            router.push(localePath(`/dashboard/create?edit=${post.id}`));
                           }}
                           className="w-full px-3.5 py-2 text-left text-slate-700 dark:text-[#cfd9de] hover:bg-slate-50 dark:hover:bg-[#202327] flex items-center gap-2.5 transition-colors cursor-pointer"
                         >
@@ -1036,18 +1034,6 @@ function PostDetailInner({
         title={t("post.deleteTitle") || "Postni o‘chirish"}
         description={t("post.deleteConfirm") || "Ushbu postni haqiqatan ham o‘chirmoqchimisiz?"}
         confirmText={t("post.delete") || "O‘chirish"}
-      />
-
-      {/* Edit Post Modal */}
-      <EditPostModal
-        isOpen={isEditModalOpen}
-        onClose={() => setIsEditModalOpen(false)}
-        postId={post.id}
-        initialTitle={post.title}
-        initialContent={post.content}
-        onSuccess={({ title, content }) => {
-          setPost((prev) => (prev ? { ...prev, title: title || undefined, content } : null));
-        }}
       />
 
       {/* Lightbox Modal */}

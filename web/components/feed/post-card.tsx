@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   HeartIcon,
   MessageIcon,
@@ -29,7 +30,6 @@ import type { Post } from "@/types/social";
 import { DiscussionDrawer } from "@/components/discussion/discussion-drawer";
 import { ReportModal } from "@/components/ui/report-modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { EditPostModal } from "./edit-post-modal";
 import { useAuth } from "@/components/auth/auth-context";
 import { api, ApiError } from "@/lib/api";
 import { RichContent } from "./rich-content";
@@ -57,6 +57,7 @@ export function PostCard({
   searchQuery,
   isHighlighted,
 }: PostCardProps) {
+  const router = useRouter();
   const { session } = useAuth();
   const { t, localePath, formatRelativeTime } = useI18n();
   const { stripHtml, getExcerpt, formatCompactNumber } = useContentFormat();
@@ -117,7 +118,6 @@ export function PostCard({
   // Editable Post Content States
   const [currentTitle, setCurrentTitle] = useState(post.title);
   const [currentContent, setCurrentContent] = useState(post.content);
-  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isContentExpanded, setIsContentExpanded] = useState(false);
 
   useEffect(() => {
@@ -488,7 +488,7 @@ export function PostCard({
                       type="button"
                       onClick={() => {
                         setIsMenuOpen(false);
-                        setIsEditModalOpen(true);
+                        router.push(localePath(`/dashboard/create?edit=${post.id}`));
                       }}
                       className="w-full px-3 py-2 text-left text-slate-700 dark:text-[#cfd9de] hover:bg-slate-50 dark:hover:bg-[#202327] flex items-center gap-2 cursor-pointer border-t border-slate-100 dark:border-[#2f3336]"
                     >
@@ -771,19 +771,6 @@ export function PostCard({
         confirmText={t("post.deleteConfirm")}
         cancelText={t("post.deleteCancel")}
         variant="danger"
-      />
-
-      {/* Edit Post Modal */}
-      <EditPostModal
-        isOpen={isEditModalOpen}
-        onClose={() => setIsEditModalOpen(false)}
-        postId={post.id}
-        initialTitle={currentTitle}
-        initialContent={currentContent}
-        onSuccess={({ title, content }) => {
-          setCurrentTitle(title || undefined);
-          setCurrentContent(content);
-        }}
       />
 
       {/* Lightbox Modal */}

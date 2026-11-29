@@ -160,6 +160,7 @@ class FakeFeedRepo implements FeedRepository {
     required String content,
     List<String>? tags,
     List<String>? tagIds,
+    List<String>? mediaUrls,
   }) async =>
       null;
 

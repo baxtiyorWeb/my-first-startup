@@ -133,22 +133,11 @@ Future<void> submitCreateOrEditPost({
 }) async {
   final tagNames = selectedTags.map((t) => t.name).where((n) => n.isNotEmpty).toList();
   final tagIds = selectedTags.map((t) => t.id).where((id) => id.isNotEmpty).toList();
-
-  if (editingPost != null) {
-    await feedController.updatePost(
-      editingPost.id,
-      title: editingPost.title,
-      content: content,
-      tags: tagNames,
-      tagIds: tagIds,
-    );
-    return;
-  }
+  final token = authController.authToken;
 
   final uploadedImageUrls = <String>[];
   String? uploadedVideoUrl;
   int? uploadedVideoDurationSeconds;
-  final token = authController.authToken;
 
   for (final item in mediaItems) {
     if (item.pendingFile != null) {
@@ -171,6 +160,18 @@ Future<void> submitCreateOrEditPost({
     } else {
       uploadedImageUrls.add(item.source);
     }
+  }
+
+  if (editingPost != null) {
+    await feedController.updatePost(
+      editingPost.id,
+      title: editingPost.title,
+      content: content,
+      tags: tagNames,
+      tagIds: tagIds,
+      mediaUrls: uploadedImageUrls,
+    );
+    return;
   }
 
   await feedController.createPost(

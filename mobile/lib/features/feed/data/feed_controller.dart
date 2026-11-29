@@ -372,9 +372,21 @@ class FeedController extends ChangeNotifier {
   }
 
   Future<void> updatePost(
-    String postId, {String? title, required String content, List<String>? tags, List<String>? tagIds}
-  ) async {
-    await _repository.updatePost(postId, title: title, content: content, tags: tags, tagIds: tagIds);
+    String postId, {
+    String? title,
+    required String content,
+    List<String>? tags,
+    List<String>? tagIds,
+    List<String>? mediaUrls,
+  }) async {
+    await _repository.updatePost(
+      postId,
+      title: title,
+      content: content,
+      tags: tags,
+      tagIds: tagIds,
+      mediaUrls: mediaUrls,
+    );
     await _cacheStore.invalidatePrefix('posts_');
     await _cacheStore.invalidatePrefix('shorts_');
     await loadPosts(forceRefresh: true);
