@@ -18,9 +18,8 @@ abstract class ContentUtils {
       RegExp(r'</(?:p|div|h[1-6]|blockquote)>', caseSensitive: false);
   static final RegExp _liEndRegex = RegExp(r'</li>', caseSensitive: false);
   static final RegExp _liStartRegex = RegExp(r'<li[^>]*>', caseSensitive: false);
-  static final RegExp _h1Regex = RegExp(r'<h1[^>]*>(.*?)</h1>', caseSensitive: false, dotAll: true);
-  static final RegExp _h2Regex = RegExp(r'<h2[^>]*>(.*?)</h2>', caseSensitive: false, dotAll: true);
-  static final RegExp _h3Regex = RegExp(r'<h[3-6][^>]*>(.*?)<\/h[3-6]>', caseSensitive: false, dotAll: true);
+  static final RegExp _h12Regex = RegExp(r'<h[12][^>]*>(.*?)</h[12]>', caseSensitive: false, dotAll: true);
+  static final RegExp _h36Regex = RegExp(r'<h[3-6][^>]*>(.*?)</h[3-6]>', caseSensitive: false, dotAll: true);
   static final RegExp _boldRegex = RegExp(r'<(?:b|strong)[^>]*>(.*?)</(?:b|strong)>', caseSensitive: false, dotAll: true);
   static final RegExp _italicRegex = RegExp(r'<(?:i|em)[^>]*>(.*?)</(?:i|em)>', caseSensitive: false, dotAll: true);
   static final RegExp _quoteRegex = RegExp(r'<blockquote[^>]*>(.*?)</blockquote>', caseSensitive: false, dotAll: true);
@@ -36,49 +35,132 @@ abstract class ContentUtils {
   /// Converts HTML to clean Markdown text so formatting is retained in editors.
   static String htmlToMarkdown(String raw) {
     if (!raw.contains('<') && !raw.contains('&')) {
-      return raw.trim();
+      return cleanMarkdownArtifacts(raw.trim());
     }
 
     var text = raw;
 
-    // Convert code blocks and inline code
+    // 1. Remove empty formatting tags and empty paragraphs (e.g. <b><br /></b>, <p><br /></p>)
+    text = text.replaceAll(
+      RegExp(r'<(?:b|strong|i|em|h[1-6]|span)[^>]*>(?:\s|<br\s*/?>|&nbsp;)*</(?:b|strong|i|em|h[1-6]|span)>', caseSensitive: false),
+      '',
+    );
+    text = text.replaceAll(
+      RegExp(r'<p[^>]*>(?:\s|<br\s*/?>|&nbsp;)*</p>', caseSensitive: false),
+      '\n\n',
+    );
+    text = text.replaceAll(
+      RegExp(r'<(?:b|strong|i|em|h[1-6]|span)[^>]*>(?:\s|<br\s*/?>|&nbsp;)*</(?:b|strong|i|em|h[1-6]|span)>', caseSensitive: false),
+      '',
+    );
+
+    // 2. Convert pre/code
     text = text.replaceAllMapped(_preCodeRegex, (m) => '\n```\n${m.group(1)?.trim() ?? ''}\n```\n');
-    text = text.replaceAllMapped(_codeRegex, (m) => '`${m.group(1) ?? ''}`');
+    text = text.replaceAllMapped(_codeRegex, (m) => '`${m.group(1)?.trim() ?? ''}`');
 
-    // Convert headings
-    text = text.replaceAllMapped(_h1Regex, (m) => '\n\n## ${m.group(1)?.trim() ?? ''}\n\n');
-    text = text.replaceAllMapped(_h2Regex, (m) => '\n\n## ${m.group(1)?.trim() ?? ''}\n\n');
-    text = text.replaceAllMapped(_h3Regex, (m) => '\n\n### ${m.group(1)?.trim() ?? ''}\n\n');
-
-    // Convert blockquotes
-    text = text.replaceAllMapped(_quoteRegex, (m) {
-      final inner = m.group(1)?.trim() ?? '';
-      final lines = inner.split('\n').map((l) => '> $l').join('\n');
-      return '\n\n$lines\n\n';
+    // 3. Convert headings - strip any inner tags or asterisks inside headings
+    text = text.replaceAllMapped(_h12Regex, (m) {
+      final inner = (m.group(1) ?? '')
+          .replaceAll(_htmlTagRegex, '')
+          .replaceAll(RegExp(r'[*#_]'), '')
+          .trim();
+      return inner.isNotEmpty ? '\n\n## $inner\n\n' : '';
+    });
+    text = text.replaceAllMapped(_h36Regex, (m) {
+      final inner = (m.group(1) ?? '')
+          .replaceAll(_htmlTagRegex, '')
+          .replaceAll(RegExp(r'[*#_]'), '')
+          .trim();
+      return inner.isNotEmpty ? '\n\n### $inner\n\n' : '';
     });
 
-    // Convert lists
+    // 4. Convert blockquotes
+    text = text.replaceAllMapped(_quoteRegex, (m) {
+      final rawInner = (m.group(1) ?? '').replaceAll(_brRegex, '\n');
+      final inner = rawInner.replaceAll(_htmlTagRegex, '').trim();
+      final lines = inner
+          .split('\n')
+          .map((l) => l.trim())
+          .where((l) => l.isNotEmpty)
+          .map((l) => '> $l')
+          .join('\n');
+      return lines.isNotEmpty ? '\n\n$lines\n\n' : '';
+    });
+
+    // 5. Convert lists
     text = text.replaceAllMapped(_liStartRegex, (_) => '\n• ');
     text = text.replaceAll(_liEndRegex, '\n');
 
-    // Convert links
-    text = text.replaceAllMapped(_anchorRegex, (m) => '[${m.group(2) ?? ''}](${m.group(1) ?? ''})');
+    // 6. Convert links
+    text = text.replaceAllMapped(_anchorRegex, (m) {
+      final label = (m.group(2) ?? '').replaceAll(_htmlTagRegex, '').trim();
+      final url = (m.group(1) ?? '').trim();
+      return '[$label]($url)';
+    });
 
-    // Convert bold and italic
-    text = text.replaceAllMapped(_boldRegex, (m) => '**${m.group(1) ?? ''}**');
-    text = text.replaceAllMapped(_italicRegex, (m) => '*${m.group(1) ?? ''}*');
+    // 7. Convert bold and italic: ONLY format non-empty inline text (not whole paragraphs or multiline blocks)
+    text = text.replaceAllMapped(_boldRegex, (m) {
+      final inner = (m.group(1) ?? '').replaceAll(_htmlTagRegex, '').trim();
+      if (inner.isEmpty || inner == '<br />') return '';
+      // If it's a huge block (like a whole paragraph) or contains newlines, don't wrap in **
+      if (inner.contains('\n') || inner.length > 180) {
+        return inner;
+      }
+      return '**$inner**';
+    });
 
-    // Convert line breaks and paragraph ends
+    text = text.replaceAllMapped(_italicRegex, (m) {
+      final inner = (m.group(1) ?? '').replaceAll(_htmlTagRegex, '').trim();
+      if (inner.isEmpty) return '';
+      if (inner.contains('\n') || inner.length > 180) {
+        return inner;
+      }
+      return '*$inner*';
+    });
+
+    // 8. Convert line breaks and paragraph ends
     text = text.replaceAll(_blockEndRegex, '\n\n');
     text = text.replaceAll(_brRegex, '\n');
 
-    // Strip remaining tags
+    // 9. Strip remaining HTML tags
     text = text.replaceAll(_htmlTagRegex, '');
 
-    // Decode HTML entities
+    // 10. Decode HTML entities
     text = decodeHtmlEntities(text);
 
-    return text.replaceAll(_multiNewlineRegex, '\n\n').trim();
+    // 11. Clean up stray markdown residue (isolated **, dangling **, double markers)
+    return cleanMarkdownArtifacts(text);
+  }
+
+  /// Cleans leftover markdown residue like isolated `**` lines, dangling `**`, and double markers.
+  static String cleanMarkdownArtifacts(String text) {
+    var out = text;
+    // Remove lines that consist ONLY of stars or hashes or spaces (e.g. "**", "*", "###")
+    out = out.replaceAll(RegExp(r'^\s*[*#]{1,6}\s*$', multiLine: true), '');
+
+    // Remove dangling ** or * at the end of a line (e.g. "...savol o'tyapti **")
+    out = out.replaceAll(RegExp(r'(\s+)\*\*$', multiLine: true), '');
+    out = out.replaceAll(RegExp(r'^\*\*(\s+)', multiLine: true), '');
+
+    // Remove ** from within headings (e.g. "### **Title**" -> "### Title")
+    out = out.replaceAllMapped(
+      RegExp(r'^(#{1,6}\s+)\*+(.+?)\*+$', multiLine: true),
+      (m) => '${m.group(1)}${m.group(2)}',
+    );
+
+    // Normalize numbered section headings that were bolded (e.g. "**1. Title**" -> "## 1. Title")
+    out = out.replaceAllMapped(
+      RegExp(r'^\*\*((\d+[\.\)]|[A-Z\u0400-\u04FF\u0100-\u024F]).+?)\*\*$', multiLine: true),
+      (m) => '## ${m.group(1)}',
+    );
+
+    // Remove any remaining empty bold pairs ****
+    out = out.replaceAll('****', '');
+
+    // Normalize newlines (max 2 consecutive newlines)
+    out = out.replaceAll(_multiNewlineRegex, '\n\n');
+
+    return out.trim();
   }
 
   /// Converts Markdown back into clean, semantic HTML for backend saving.

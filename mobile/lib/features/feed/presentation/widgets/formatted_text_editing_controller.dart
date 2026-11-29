@@ -38,9 +38,9 @@ class FormattedTextEditingController extends TextEditingController {
           TextSpan(
             text: '## ',
             style: baseStyle.copyWith(
-              color: AppColors.primary.withAlpha(180),
-              fontWeight: FontWeight.w700,
-              fontSize: 14,
+              color: (baseStyle.color ?? AppColors.textPrimaryLight).withAlpha(45),
+              fontWeight: FontWeight.normal,
+              fontSize: 11,
             ),
           ),
         );
@@ -57,9 +57,9 @@ class FormattedTextEditingController extends TextEditingController {
           TextSpan(
             text: '### ',
             style: baseStyle.copyWith(
-              color: AppColors.primary.withAlpha(160),
-              fontWeight: FontWeight.w600,
-              fontSize: 13,
+              color: (baseStyle.color ?? AppColors.textPrimaryLight).withAlpha(45),
+              fontWeight: FontWeight.normal,
+              fontSize: 10,
             ),
           ),
         );
@@ -77,8 +77,9 @@ class FormattedTextEditingController extends TextEditingController {
           TextSpan(
             text: '$prefix ',
             style: baseStyle.copyWith(
-              color: AppColors.primary,
-              fontWeight: FontWeight.w800,
+              color: AppColors.primary.withAlpha(120),
+              fontWeight: FontWeight.w600,
+              fontSize: 12,
             ),
           ),
         );
@@ -101,6 +102,16 @@ class FormattedTextEditingController extends TextEditingController {
           ),
         );
         children.addAll(_parseInline(line.substring(prefix.length), baseStyle));
+      } else if (RegExp(r'^\d+[\.\)]\s+').hasMatch(line) && line.length < 120) {
+        // Automatically style numbered section headings as bold headings!
+        children.addAll(_parseInline(
+          line,
+          baseStyle.copyWith(
+            fontWeight: FontWeight.w800,
+            fontSize: (baseStyle.fontSize ?? 16) + 1.5,
+            color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
+          ),
+        ));
       } else {
         children.addAll(_parseInline(line, baseStyle));
       }
@@ -133,9 +144,9 @@ class FormattedTextEditingController extends TextEditingController {
         spans.add(TextSpan(
           text: '**',
           style: baseStyle.copyWith(
-            color: (baseStyle.color ?? AppColors.textPrimaryLight).withAlpha(100),
+            color: (baseStyle.color ?? AppColors.textPrimaryLight).withAlpha(40),
             fontWeight: FontWeight.normal,
-            fontSize: (baseStyle.fontSize ?? 16) * 0.9,
+            fontSize: (baseStyle.fontSize ?? 16) * 0.75,
           ),
         ));
         spans.add(TextSpan(
@@ -145,9 +156,9 @@ class FormattedTextEditingController extends TextEditingController {
         spans.add(TextSpan(
           text: '**',
           style: baseStyle.copyWith(
-            color: (baseStyle.color ?? AppColors.textPrimaryLight).withAlpha(100),
+            color: (baseStyle.color ?? AppColors.textPrimaryLight).withAlpha(40),
             fontWeight: FontWeight.normal,
-            fontSize: (baseStyle.fontSize ?? 16) * 0.9,
+            fontSize: (baseStyle.fontSize ?? 16) * 0.75,
           ),
         ));
       } else if (match.group(2) != null) {
@@ -156,8 +167,9 @@ class FormattedTextEditingController extends TextEditingController {
         spans.add(TextSpan(
           text: '*',
           style: baseStyle.copyWith(
-            color: (baseStyle.color ?? AppColors.textPrimaryLight).withAlpha(100),
+            color: (baseStyle.color ?? AppColors.textPrimaryLight).withAlpha(40),
             fontStyle: FontStyle.normal,
+            fontSize: (baseStyle.fontSize ?? 16) * 0.75,
           ),
         ));
         spans.add(TextSpan(
@@ -167,8 +179,9 @@ class FormattedTextEditingController extends TextEditingController {
         spans.add(TextSpan(
           text: '*',
           style: baseStyle.copyWith(
-            color: (baseStyle.color ?? AppColors.textPrimaryLight).withAlpha(100),
+            color: (baseStyle.color ?? AppColors.textPrimaryLight).withAlpha(40),
             fontStyle: FontStyle.normal,
+            fontSize: (baseStyle.fontSize ?? 16) * 0.75,
           ),
         ));
       } else if (match.group(3) != null) {

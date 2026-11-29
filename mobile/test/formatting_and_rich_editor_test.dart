@@ -26,21 +26,35 @@ void main() {
       expect(md, contains('print("hello")'));
     });
 
-    test('markdownToHtml converts markdown blocks to clean semantic HTML', () {
-      const md = '## Katta sarlavha\n\n'
-          'Bu **qalin matn** va *qiya matn*.\n\n'
-          '> Bu muhim iqtibos\n\n'
-          '• Ro\'yxat 1\n• Ro\'yxat 2\n\n'
-          '[Geters](https://geters.uz)';
+    test('htmlToMarkdown cleans empty tags, nested markers, and prevents stray stars/hashes', () {
+      const html = '<p>Bitta xavotirli savol o\'tyapti&nbsp;<p><br /></p>'
+          '<p><b><br /></b></p>'
+          '<p><b>1. Dasturchilik o\'lyaptimi? Yo\'q, u endi voyaga yetdi</b></p>'
+          '<p><b><br /></b></p>'
+          '<h3><b>2. AI tarjima qilsa, ingliz tilining nima keragi bor?</b></h3>'
+          '<p><b><br /></b></p>'
+          '<p><b>Dunyodagi eng katta loyihalar matni juda uzun va butun boshli katta paragraf bo\'lgani uchun uni qalin qilib o\'rash shart emas, chunki bu butun boshli abzas hisoblanadi.</b></p>';
 
-      final html = ContentUtils.markdownToHtml(md);
+      final md = ContentUtils.htmlToMarkdown(html);
 
-      expect(html, contains('<h2>Katta sarlavha</h2>'));
-      expect(html, contains('<b>qalin matn</b>'));
-      expect(html, contains('<i>qiya matn</i>'));
-      expect(html, contains('<blockquote>Bu muhim iqtibos</blockquote>'));
-      expect(html, contains('<ul><li>Ro\'yxat 1</li><li>Ro\'yxat 2</li></ul>'));
-      expect(html, contains('<a href="https://geters.uz" target="_blank" rel="noopener noreferrer">Geters</a>'));
+      // Must not contain stray ** on an empty line
+      expect(md.contains(RegExp(r'^\s*\*\*\s*$', multiLine: true)), isFalse);
+      // Must not contain nested ### **
+      expect(md.contains('### **'), isFalse);
+      // Must not contain trailing **
+      expect(md.contains(RegExp(r'\s+\*\*$', multiLine: true)), isFalse);
+      // Headings should be clean
+      expect(md, contains('## 1. Dasturchilik o\'lyaptimi? Yo\'q, u endi voyaga yetdi'));
+      expect(md, contains('### 2. AI tarjima qilsa, ingliz tilining nima keragi bor?'));
+    });
+
+    test('cleanMarkdownArtifacts removes isolated stars and dangling markers', () {
+      const dirty = 'Salom **\n\n**\n\n### **Sarlavha**\n\n**\n\nMatn';
+      final cleaned = ContentUtils.cleanMarkdownArtifacts(dirty);
+      expect(cleaned.contains('Salom **'), isFalse);
+      expect(cleaned.contains(RegExp(r'^\s*\*\*\s*$', multiLine: true)), isFalse);
+      expect(cleaned, contains('### Sarlavha'));
+      expect(cleaned, contains('Matn'));
     });
   });
 
