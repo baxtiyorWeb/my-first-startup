@@ -209,7 +209,8 @@ class CreatePostSubmitButton extends StatefulWidget {
 class _CreatePostSubmitButtonState extends State<CreatePostSubmitButton> {
   late bool _isReady;
 
-  bool _computeReady() => widget.controller.text.trim().length >= 5;
+  bool _computeReady() =>
+      widget.isEditing ? widget.controller.text.trim().isNotEmpty : widget.controller.text.trim().length >= 5;
 
   void _onTextChanged() {
     final next = _computeReady();

@@ -72,7 +72,19 @@ class Post {
       projectUrl: json['projectUrl'] as String?,
       projectStage: json['projectStage'] as String?,
       lookingFor: json['lookingFor'] as String?,
-      mediaUrls: (json['mediaUrls'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
+      mediaUrls: () {
+        final raw = json['mediaUrls'] ?? json['media_urls'];
+        final list = (raw as List<dynamic>?)
+                ?.map((e) => e.toString())
+                .where((s) => s.isNotEmpty)
+                .toList() ??
+            <String>[];
+        final cover = (json['coverImageUrl'] ?? json['cover_image_url']) as String?;
+        if (cover != null && cover.isNotEmpty && !list.contains(cover)) {
+          list.insert(0, cover);
+        }
+        return list;
+      }(),
       // The API exposes the editorial topic as `category`; older cached rows
       // from previous app versions used `topic`.
       topic: (json['topic'] as String?) ?? (json['category'] as String?),

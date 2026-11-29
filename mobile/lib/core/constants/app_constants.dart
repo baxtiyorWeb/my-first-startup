@@ -14,6 +14,7 @@ class PostVisibilityOption {
 
 abstract class AppConstants {
   static const int maxPostContentLength = 280;
+  static const int maxArticleContentLength = 20000;
   static const int maxPostMediaCount = 4;
   static const int maxPostTags = 5;
 

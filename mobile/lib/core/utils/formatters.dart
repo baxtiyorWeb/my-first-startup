@@ -14,25 +14,39 @@ abstract class NumberFormatter {
 
 abstract class ContentUtils {
   static final RegExp _brRegex = RegExp(r'<br\s*/?>', caseSensitive: false);
-  static final RegExp _pEndRegex = RegExp(r'</p>', caseSensitive: false);
+  static final RegExp _blockEndRegex =
+      RegExp(r'</(?:p|div|h[1-6]|blockquote)>', caseSensitive: false);
+  static final RegExp _liEndRegex = RegExp(r'</li>', caseSensitive: false);
+  static final RegExp _liStartRegex = RegExp(r'<li[^>]*>', caseSensitive: false);
   static final RegExp _htmlTagRegex = RegExp(r'<[^>]*>');
   static final RegExp _whitespaceRegex = RegExp(r'\s+');
+  static final RegExp _multiNewlineRegex = RegExp(r'\n{3,}');
   static final RegExp _hashtagRegex =
       RegExp(r'#[a-zA-Z0-9_\u0400-\u04FF\u0100-\u024F]+');
 
-  static String stripHtml(String raw) {
+  static String htmlToCleanEditableText(String raw) {
     if (!raw.contains('<') && !raw.contains('&')) {
       return raw.trim();
     }
     return raw
+        .replaceAll(_blockEndRegex, '\n\n')
+        .replaceAll(_liEndRegex, '\n')
+        .replaceAll(_liStartRegex, '• ')
         .replaceAll(_brRegex, '\n')
-        .replaceAll(_pEndRegex, '\n')
         .replaceAll(_htmlTagRegex, '')
         .replaceAll('&nbsp;', ' ')
-        .replaceAll('&amp;', '&')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&apos;', "'")
         .replaceAll('&lt;', '<')
         .replaceAll('&gt;', '>')
+        .replaceAll('&amp;', '&')
+        .replaceAll(_multiNewlineRegex, '\n\n')
         .trim();
+  }
+
+  static String stripHtml(String raw) {
+    return htmlToCleanEditableText(raw);
   }
 
   static String excerpt(String raw, {int maxLength = 120}) {

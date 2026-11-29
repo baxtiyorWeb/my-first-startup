@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/network/upload_service.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/keyboard_inset_padding.dart';
 import '../../auth/data/auth_controller.dart';
 import '../../tags/data/tags_controller.dart';
@@ -84,6 +85,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   bool _focusScheduled = false;
 
   bool get _isEditing => widget.editingPost != null;
+  int get _maxContentLength =>
+      _isEditing ? AppConstants.maxArticleContentLength : AppConstants.maxPostContentLength;
   List<DraftMediaItem> get _mediaItems => _mediaItemsNotifier.value;
   List<TagItem> get _selectedTags => _selectedTagsNotifier.value;
   bool get _isSubmitting => _isSubmittingNotifier.value;
@@ -103,7 +106,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     }
     final edit = widget.editingPost;
     if (edit != null) {
-      _contentController.text = edit.content;
+      _contentController.text = ContentUtils.htmlToCleanEditableText(edit.content);
       _selectedTagsNotifier.value = List<TagItem>.unmodifiable(initialTagsForPost(edit));
       _mediaItemsNotifier.value = List<DraftMediaItem>.unmodifiable(
         edit.mediaUrls.take(AppConstants.maxPostMediaCount).map((u) => DraftMediaItem(source: u)),
@@ -348,7 +351,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                           focusNode: _contentFocusNode,
                           maxLines: null,
                           minLines: 7,
-                          maxLength: AppConstants.maxPostContentLength,
+                          maxLength: _maxContentLength,
                           cursorColor: AppColors.primary,
                           style: TextStyle(
                             fontSize: 16,
@@ -383,10 +386,9 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                             valueListenable: _contentController,
                             builder: (context, value, _) {
                               final count = value.text.length;
-                              final atLimit =
-                                  count >= AppConstants.maxPostContentLength;
+                              final atLimit = count >= _maxContentLength;
                               return Text(
-                                '$count / ${AppConstants.maxPostContentLength}',
+                                '$count / $_maxContentLength',
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w500,
@@ -407,35 +409,33 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                         height: 1,
                       ),
                       const SizedBox(height: 18),
-                      if (!_isEditing) ...[
-                        RepaintBoundary(
-                          child: ValueListenableBuilder<List<DraftMediaItem>>(
-                            valueListenable: _mediaItemsNotifier,
-                            builder: (context, mediaItems, _) {
-                              return ValueListenableBuilder<bool>(
-                                valueListenable: _isSubmittingNotifier,
-                                builder: (context, isSubmitting, _) {
-                                  return CreatePostMediaSection(
-                                    mediaItems: mediaItems,
-                                    isSubmitting: isSubmitting,
-                                    isDark: isDark,
-                                    onPickGallery: _pickFromGallery,
-                                    onPickCamera: _pickFromCamera,
-                                    onPickVideo: _pickVideo,
-                                    onRemoveAt: (idx) {
-                                      final next =
-                                          List<DraftMediaItem>.from(mediaItems)
-                                            ..removeAt(idx);
-                                      _mediaItemsNotifier.value = next;
-                                    },
-                                  );
-                                },
-                              );
-                            },
-                          ),
+                      RepaintBoundary(
+                        child: ValueListenableBuilder<List<DraftMediaItem>>(
+                          valueListenable: _mediaItemsNotifier,
+                          builder: (context, mediaItems, _) {
+                            return ValueListenableBuilder<bool>(
+                              valueListenable: _isSubmittingNotifier,
+                              builder: (context, isSubmitting, _) {
+                                return CreatePostMediaSection(
+                                  mediaItems: mediaItems,
+                                  isSubmitting: isSubmitting,
+                                  isDark: isDark,
+                                  onPickGallery: _pickFromGallery,
+                                  onPickCamera: _pickFromCamera,
+                                  onPickVideo: _pickVideo,
+                                  onRemoveAt: (idx) {
+                                    final next =
+                                        List<DraftMediaItem>.from(mediaItems)
+                                          ..removeAt(idx);
+                                    _mediaItemsNotifier.value = next;
+                                  },
+                                );
+                              },
+                            );
+                          },
                         ),
-                        const SizedBox(height: 24),
-                      ],
+                      ),
+                      const SizedBox(height: 24),
                       RepaintBoundary(
                         child: ValueListenableBuilder<List<TagItem>>(
                           valueListenable: _selectedTagsNotifier,
