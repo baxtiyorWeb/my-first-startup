@@ -77,78 +77,93 @@ class PostInlineActionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final muted = isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
-    final resolved = feedController.resolvePost(post);
 
-    return Row(
-      children: [
-        _ActionButton(
-          icon: resolved.isLiked ? Icons.favorite : Icons.favorite_border_rounded,
-          label: '${resolved.likesCount}',
-          isActive: resolved.isLiked,
-          activeColor: AppColors.like,
-          onTap: () {
-            HapticFeedback.selectionClick();
-            feedController.toggleLike(resolved.id);
-          },
-        ),
-        const SizedBox(width: 4),
-        _ActionButton(
-          icon: Icons.chat_bubble_outline_rounded,
-          label: '${resolved.commentsCount}',
-          onTap: onCommentTap,
-        ),
-        if (showViewCount) ...[
-          const SizedBox(width: 4),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            child: Row(
-              children: [
-                Icon(Icons.remove_red_eye_outlined, size: 17, color: muted),
-                const SizedBox(width: 5),
-                Text(
-                  NumberFormatter.compact(resolved.viewsCount),
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w500,
-                    color: muted,
-                  ),
+    return ValueListenableBuilder(
+      valueListenable: feedController.actionController.notifierFor(post.id),
+      builder: (context, _, _) {
+        final resolved = feedController.resolvePost(post);
+
+        return Row(
+          children: [
+            _ActionButton(
+              icon: resolved.isLiked
+                  ? Icons.favorite
+                  : Icons.favorite_border_rounded,
+              label: '${resolved.likesCount}',
+              isActive: resolved.isLiked,
+              activeColor: AppColors.like,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                feedController.toggleLike(resolved.id);
+              },
+            ),
+            const SizedBox(width: 4),
+            _ActionButton(
+              icon: Icons.chat_bubble_outline_rounded,
+              label: '${resolved.commentsCount}',
+              onTap: onCommentTap,
+            ),
+            if (showViewCount) ...[
+              const SizedBox(width: 4),
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Row(
+                  children: [
+                    Icon(Icons.remove_red_eye_outlined, size: 17, color: muted),
+                    const SizedBox(width: 5),
+                    Text(
+                      NumberFormatter.compact(resolved.viewsCount),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: muted,
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
+            ],
+            const Spacer(),
+            if (showShareCount || resolved.sharesCount > 0)
+              _ActionButton(
+                icon: Icons.reply_rounded,
+                label: resolved.sharesCount > 0
+                    ? NumberFormatter.compact(resolved.sharesCount)
+                    : '',
+                onTap: () =>
+                    SocialActionFeedback.share(context, feedController, resolved),
+              )
+            else
+              IconButton(
+                onPressed: () =>
+                    SocialActionFeedback.share(context, feedController, resolved),
+                icon: const Icon(Icons.reply_rounded, size: 19),
+                color: muted,
+                visualDensity: VisualDensity.compact,
+              ),
+            IconButton(
+              onPressed: () => SocialActionFeedback.toggleBookmark(
+                context,
+                feedController,
+                resolved,
+              ),
+              icon: AnimatedScale(
+                scale: resolved.isSaved ? 1.12 : 1.0,
+                duration: const Duration(milliseconds: 140),
+                child: Icon(
+                  resolved.isSaved
+                      ? Icons.bookmark
+                      : Icons.bookmark_border_rounded,
+                  size: 19,
+                ),
+              ),
+              color: resolved.isSaved ? AppColors.primary : muted,
+              visualDensity: VisualDensity.compact,
             ),
-          ),
-        ],
-        const Spacer(),
-        if (showShareCount || resolved.sharesCount > 0)
-          _ActionButton(
-            icon: Icons.reply_rounded,
-            label: resolved.sharesCount > 0
-                ? NumberFormatter.compact(resolved.sharesCount)
-                : '',
-            onTap: () => SocialActionFeedback.share(context, feedController, resolved),
-          )
-        else
-          IconButton(
-            onPressed: () =>
-                SocialActionFeedback.share(context, feedController, resolved),
-            icon: const Icon(Icons.reply_rounded, size: 19),
-            color: muted,
-            visualDensity: VisualDensity.compact,
-          ),
-        IconButton(
-          onPressed: () =>
-              SocialActionFeedback.toggleBookmark(context, feedController, resolved),
-          icon: AnimatedScale(
-            scale: resolved.isSaved ? 1.12 : 1.0,
-            duration: const Duration(milliseconds: 140),
-            child: Icon(
-              resolved.isSaved ? Icons.bookmark : Icons.bookmark_border_rounded,
-              size: 19,
-            ),
-          ),
-          color: resolved.isSaved ? AppColors.primary : muted,
-          visualDensity: VisualDensity.compact,
-        ),
-      ],
+          ],
+        );
+      },
     );
   }
 }

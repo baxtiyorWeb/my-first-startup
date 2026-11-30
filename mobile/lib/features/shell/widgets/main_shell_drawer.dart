@@ -60,16 +60,91 @@ class MainShellDrawer extends StatelessWidget {
             return Column(
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 10),
                   child: Row(
                     children: [
-                      const BrandLogo(size: 36, showText: true, showTagline: true),
+                      const BrandLogo(size: 32, showText: true, showTagline: false),
                       const Spacer(),
                       IconButton(
                         onPressed: () => Navigator.of(context).pop(),
+                        tooltip: 'Yopish',
                         icon: const Icon(Icons.close_rounded, size: 20),
                       ),
                     ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  child: Material(
+                    color: isDark
+                        ? AppColors.surfaceDarkElevated
+                        : AppColors.surfaceLightElevated,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(
+                        color: isDark
+                            ? AppColors.borderDark
+                            : AppColors.borderLight,
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        onSelectTab(3);
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Row(
+                          children: [
+                            AppAvatar(
+                              imageUrl: user.avatarUrl,
+                              name: user.name,
+                              size: 42,
+                              isOnline: true,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    user.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: isDark
+                                          ? AppColors.textPrimaryDark
+                                          : AppColors.textPrimaryLight,
+                                    ),
+                                  ),
+                                  Text(
+                                    user.formattedHandle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: isDark
+                                          ? AppColors.textMutedDark
+                                          : AppColors.textSecondaryLight,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 18,
+                              color: isDark
+                                  ? AppColors.textMutedDark
+                                  : AppColors.textMutedLight,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
                 Divider(
@@ -83,26 +158,7 @@ class MainShellDrawer extends StatelessWidget {
                       vertical: 12,
                     ),
                     children: [
-                      _DrawerTile(
-                        icon: Icons.home_outlined,
-                        label: 'Asosiy lenta',
-                        isActive: currentIndex == 0,
-                        isDark: isDark,
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          onSelectTab(0);
-                        },
-                      ),
-                      _DrawerTile(
-                        icon: Icons.explore_outlined,
-                        label: 'Kashf et',
-                        isActive: currentIndex == 1,
-                        isDark: isDark,
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          onSelectTab(1);
-                        },
-                      ),
+                      _DrawerSectionLabel(label: 'HAMJAMIYAT', isDark: isDark),
                       _DrawerTile(
                         icon: Icons.chat_bubble_outline_rounded,
                         label: 'Xabarlar',
@@ -110,7 +166,9 @@ class MainShellDrawer extends StatelessWidget {
                         isDark: isDark,
                         onTap: () {
                           Navigator.of(context).pop();
-                          onOpenMessages();
+                          WidgetsBinding.instance.addPostFrameCallback(
+                            (_) => onOpenMessages(),
+                          );
                         },
                       ),
                       _DrawerTile(
@@ -119,7 +177,51 @@ class MainShellDrawer extends StatelessWidget {
                         isDark: isDark,
                         onTap: () {
                           Navigator.of(context).pop();
-                          onOpenCommunity();
+                          WidgetsBinding.instance.addPostFrameCallback(
+                            (_) => onOpenCommunity(),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      _DrawerSectionLabel(
+                        label: 'SHAXSIY VA RESURSLAR',
+                        isDark: isDark,
+                      ),
+                      _DrawerTile(
+                        icon: Icons.bookmark_border_rounded,
+                        label: 'Saqlanganlar',
+                        isDark: isDark,
+                        onTap: () {
+                          final navigator = Navigator.of(context);
+                          navigator.pop();
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            navigator.push(
+                              MaterialPageRoute(
+                                builder: (_) => BookmarksScreen(
+                                  feedController: feedController,
+                                  authController: authController,
+                                  onPostTap: onOpenPostDetail,
+                                  onAuthorTap: onOpenAuthorProfile,
+                                ),
+                              ),
+                            );
+                          });
+                        },
+                      ),
+                      _DrawerTile(
+                        icon: Icons.code_rounded,
+                        label: 'Qo\'llanmalar (Cheat Sheets)',
+                        isDark: isDark,
+                        onTap: () {
+                          final navigator = Navigator.of(context);
+                          navigator.pop();
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            navigator.push(
+                              MaterialPageRoute(
+                                builder: (_) => const CheatSheetsScreen(),
+                              ),
+                            );
+                          });
                         },
                       ),
                       _DrawerTile(
@@ -128,61 +230,30 @@ class MainShellDrawer extends StatelessWidget {
                         isDark: isDark,
                         onTap: () {
                           Navigator.of(context).pop();
-                          onOpenPricing();
-                        },
-                      ),
-                      _DrawerTile(
-                        icon: Icons.bookmark_border_rounded,
-                        label: 'Saqlanganlar',
-                        isDark: isDark,
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => BookmarksScreen(
-                                feedController: feedController,
-                                authController: authController,
-                                onPostTap: onOpenPostDetail,
-                                onAuthorTap: onOpenAuthorProfile,
-                              ),
-                            ),
+                          WidgetsBinding.instance.addPostFrameCallback(
+                            (_) => onOpenPricing(),
                           );
                         },
                       ),
-                      _DrawerTile(
-                        icon: Icons.code_rounded,
-                        label: 'Qo\'llanmalar (Cheat Sheets)',
-                        isDark: isDark,
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => const CheatSheetsScreen(),
-                            ),
-                          );
-                        },
-                      ),
-                      const SizedBox(height: 8),
-                      Divider(
-                        color:
-                            isDark ? AppColors.borderDark : AppColors.borderLight,
-                        height: 1,
-                      ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 12),
+                      _DrawerSectionLabel(label: 'ILOVA', isDark: isDark),
                       _DrawerTile(
                         icon: Icons.settings_outlined,
                         label: 'Sozlamalar',
                         isDark: isDark,
                         onTap: () {
-                          Navigator.of(context).pop();
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => SettingsScreen(
-                                themeController: themeController,
-                                authController: authController,
+                          final navigator = Navigator.of(context);
+                          navigator.pop();
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            navigator.push(
+                              MaterialPageRoute(
+                                builder: (_) => SettingsScreen(
+                                  themeController: themeController,
+                                  authController: authController,
+                                ),
                               ),
-                            ),
-                          );
+                            );
+                          });
                         },
                       ),
                       _DrawerTile(
@@ -204,99 +275,51 @@ class MainShellDrawer extends StatelessWidget {
                 ),
                 Padding(
                   padding: const EdgeInsets.all(12),
-                  child: Column(
-                    children: [
-                      InkWell(
-                        onTap: () {
+                  child: Material(
+                    color: Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () async {
+                        final ok = await AppConfirmDialog.show(
+                          context,
+                          title: 'Hisobdan chiqish',
+                          message: 'Haqiqatan ham tizimdan chiqmoqchimisiz?',
+                          confirmLabel: 'Chiqish',
+                          isDanger: true,
+                        );
+                        if (ok && context.mounted) {
                           Navigator.of(context).pop();
-                          onSelectTab(3);
-                        },
-                        borderRadius: BorderRadius.circular(12),
-                        child: Padding(
-                          padding: const EdgeInsets.all(6),
-                          child: Row(
-                            children: [
-                              AppAvatar(
-                                imageUrl: user.avatarUrl,
-                                name: user.name,
-                                size: 38,
-                                isOnline: true,
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      user.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 13.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: isDark
-                                            ? AppColors.textPrimaryDark
-                                            : AppColors.textPrimaryLight,
-                                      ),
-                                    ),
-                                    Text(
-                                      user.formattedHandle,
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        color: isDark
-                                            ? AppColors.textMutedDark
-                                            : AppColors.textSecondaryLight,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
+                          authController.logout();
+                        }
+                      },
+                      splashColor: AppColors.danger.withAlpha(36),
+                      highlightColor: AppColors.danger.withAlpha(18),
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 10,
                         ),
-                      ),
-                      const SizedBox(height: 6),
-                      InkWell(
-                        onTap: () async {
-                          final ok = await AppConfirmDialog.show(
-                            context,
-                            title: 'Hisobdan chiqish',
-                            message: 'Haqiqatan ham tizimdan chiqmoqchimisiz?',
-                            confirmLabel: 'Chiqish',
-                            isDanger: true,
-                          );
-                          if (ok && context.mounted) {
-                            Navigator.of(context).pop();
-                            authController.logout();
-                          }
-                        },
-                        borderRadius: BorderRadius.circular(10),
-                        child: const Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 9,
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.logout_rounded,
-                                size: 18,
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.logout_rounded,
+                              size: 18,
+                              color: AppColors.danger,
+                            ),
+                            SizedBox(width: 10),
+                            Text(
+                              'Tizimdan chiqish',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
                                 color: AppColors.danger,
                               ),
-                              SizedBox(width: 10),
-                              Text(
-                                'Tizimdan chiqish',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.danger,
-                                ),
-                              ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ],
@@ -308,10 +331,32 @@ class MainShellDrawer extends StatelessWidget {
   }
 }
 
+class _DrawerSectionLabel extends StatelessWidget {
+  final String label;
+  final bool isDark;
+
+  const _DrawerSectionLabel({required this.label, required this.isDark});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.7,
+          color: isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
+        ),
+      ),
+    );
+  }
+}
+
 class _DrawerTile extends StatelessWidget {
   final IconData icon;
   final String label;
-  final bool isActive;
   final bool isDark;
   final int badgeCount;
   final VoidCallback onTap;
@@ -319,7 +364,6 @@ class _DrawerTile extends StatelessWidget {
   const _DrawerTile({
     required this.icon,
     required this.label,
-    this.isActive = false,
     required this.isDark,
     this.badgeCount = 0,
     required this.onTap,
@@ -327,49 +371,46 @@ class _DrawerTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final activeBg =
-        isDark ? AppColors.primarySurfaceDark : AppColors.primarySurface;
-    final activeColor = isDark ? AppColors.primaryLight : AppColors.primaryActive;
     final defaultColor =
         isDark ? AppColors.textSecondaryDark : AppColors.textPrimaryLight;
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 4),
-      decoration: BoxDecoration(
-        color: isActive ? activeBg : Colors.transparent,
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Material(
+        color: Colors.transparent,
         borderRadius: BorderRadius.circular(12),
-      ),
-      child: ListTile(
-        dense: true,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        onTap: onTap,
-        leading:
-            Icon(icon, size: 20, color: isActive ? activeColor : defaultColor),
-        title: Text(
-          label,
-          style: TextStyle(
-            fontSize: 13.5,
-            fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
-            color: isActive ? activeColor : defaultColor,
+        clipBehavior: Clip.antiAlias,
+        child: ListTile(
+          dense: true,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          onTap: onTap,
+          leading: Icon(icon, size: 20, color: defaultColor),
+          title: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w500,
+              color: defaultColor,
+            ),
           ),
-        ),
-        trailing: badgeCount > 0
-            ? Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: isDark ? AppColors.primary : AppColors.primaryActive,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  '$badgeCount',
-                  style: TextStyle(
-                    color: isDark ? AppColors.onPrimary : Colors.white,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
+          trailing: badgeCount > 0
+              ? Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: isDark ? AppColors.primary : AppColors.primaryActive,
+                    borderRadius: BorderRadius.circular(999),
                   ),
-                ),
-              )
-            : null,
+                  child: Text(
+                    '$badgeCount',
+                    style: TextStyle(
+                      color: isDark ? AppColors.onPrimary : Colors.white,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                )
+              : null,
+        ),
       ),
     );
   }

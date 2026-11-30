@@ -241,13 +241,20 @@ class PostDetailContentCard extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 14),
-          Text(
-            '${DateFormatter.formatShortDate(post.createdAt)} · ${post.readingTimeMinutes} daq o\'qish · ${NumberFormatter.compact(post.viewsCount)} ko\'rish',
-            style: TextStyle(
-              fontSize: 12,
-              color:
-                  isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
-            ),
+          ValueListenableBuilder(
+            valueListenable: feedController.actionController.notifierFor(post.id),
+            builder: (context, _, _) {
+              final viewsCount = feedController.resolvePost(post).viewsCount;
+              return Text(
+                '${DateFormatter.formatShortDate(post.createdAt)} · ${post.readingTimeMinutes} daq o\'qish · ${NumberFormatter.compact(viewsCount)} ko\'rish',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: isDark
+                      ? AppColors.textMutedDark
+                      : AppColors.textMutedLight,
+                ),
+              );
+            },
           ),
           const SizedBox(height: 12),
           Divider(

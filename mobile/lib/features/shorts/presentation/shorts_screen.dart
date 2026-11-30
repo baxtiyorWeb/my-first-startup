@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../../app.dart' show appRouteObserver;
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../auth/data/auth_controller.dart';
@@ -18,6 +20,7 @@ class ShortsScreen extends StatefulWidget {
   final AuthController authController;
   final TagsController? tagsController;
   final bool isTabActive;
+  final ValueListenable<bool>? isTabActiveListenable;
   final VoidCallback? onBack;
   final VoidCallback? onCreateShort;
   final ValueChanged<String>? onPostTap;
@@ -29,6 +32,7 @@ class ShortsScreen extends StatefulWidget {
     required this.authController,
     this.tagsController,
     this.isTabActive = true,
+    this.isTabActiveListenable,
     this.onBack,
     this.onCreateShort,
     this.onPostTap,
@@ -39,7 +43,7 @@ class ShortsScreen extends StatefulWidget {
   State<ShortsScreen> createState() => _ShortsScreenState();
 }
 
-class _ShortsScreenState extends State<ShortsScreen> {
+class _ShortsScreenState extends State<ShortsScreen> with RouteAware {
   static const List<String> _filters = [
     'Siz uchun',
     'Trend',
@@ -51,6 +55,9 @@ class _ShortsScreenState extends State<ShortsScreen> {
 
   final PageController _pageController = PageController();
   final Set<String> _recordedViews = {};
+  ModalRoute<void>? _subscribedRoute;
+  String? _pendingViewRecordId;
+  bool _isRouteCovered = false;
   String _selectedFilter = 'Siz uchun';
   int _activePage = 0;
   bool _isMuted = false;
@@ -68,9 +75,56 @@ class _ShortsScreenState extends State<ShortsScreen> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is ModalRoute<void> && route != _subscribedRoute) {
+      if (_subscribedRoute != null) {
+        appRouteObserver.unsubscribe(this);
+      }
+      _subscribedRoute = route;
+      appRouteObserver.subscribe(this, route);
+    }
+  }
+
+  @override
+  void didPushNext() {
+    if (!_isRouteCovered && mounted) {
+      setState(() => _isRouteCovered = true);
+    }
+  }
+
+  @override
+  void didPopNext() {
+    if (_isRouteCovered && mounted) {
+      setState(() => _isRouteCovered = false);
+    }
+  }
+
+  @override
   void dispose() {
+    if (_subscribedRoute != null) {
+      appRouteObserver.unsubscribe(this);
+      _subscribedRoute = null;
+    }
     _pageController.dispose();
     super.dispose();
+  }
+
+  void _scheduleViewRecord(String postId) {
+    if (_recordedViews.contains(postId) || _pendingViewRecordId == postId) {
+      return;
+    }
+    _pendingViewRecordId = postId;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_pendingViewRecordId == postId) {
+        _pendingViewRecordId = null;
+      }
+      if (!mounted || _isRouteCovered) return;
+      if (_recordedViews.add(postId)) {
+        widget.feedController.recordView(postId);
+      }
+    });
   }
 
   String _mapFilter(String label) {
@@ -176,10 +230,15 @@ class _ShortsScreenState extends State<ShortsScreen> {
     final canGoBack = widget.onBack != null || Navigator.of(context).canPop();
 
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       backgroundColor: const Color(0xFF000000),
       body: ListenableBuilder(
-        listenable: widget.feedController,
+        listenable: widget.isTabActiveListenable != null
+            ? Listenable.merge([widget.feedController, widget.isTabActiveListenable!])
+            : widget.feedController,
         builder: (context, _) {
+          final isTabActive =
+              widget.isTabActiveListenable?.value ?? widget.isTabActive;
           final isLoading = widget.feedController.isShortsLoading &&
               widget.feedController.shorts.isEmpty;
           final shorts = _resolveShorts();
@@ -215,8 +274,8 @@ class _ShortsScreenState extends State<ShortsScreen> {
 
           final currentIndex = _activePage.clamp(0, shorts.length - 1);
           final currentPost = shorts[currentIndex];
-          if (_recordedViews.add(currentPost.id)) {
-            widget.feedController.recordView(currentPost.id);
+          if (isTabActive && !_isRouteCovered) {
+            _scheduleViewRecord(currentPost.id);
           }
 
           return Stack(
@@ -237,6 +296,12 @@ class _ShortsScreenState extends State<ShortsScreen> {
                   itemCount: shorts.length,
                   onPageChanged: (index) {
                     setState(() => _activePage = index);
+                    if (isTabActive &&
+                        !_isRouteCovered &&
+                        index >= 0 &&
+                        index < shorts.length) {
+                      _scheduleViewRecord(shorts[index].id);
+                    }
                     if (index >= shorts.length - 3 &&
                         widget.feedController.hasMoreShorts) {
                       widget.feedController.loadMoreShorts();
@@ -247,7 +312,9 @@ class _ShortsScreenState extends State<ShortsScreen> {
                     return ShortPageCard(
                       key: ValueKey('short_${post.id}'),
                       post: post,
-                      isActive: widget.isTabActive && index == currentIndex,
+                      isActive: isTabActive &&
+                          !_isRouteCovered &&
+                          index == currentIndex,
                       isMuted: _isMuted,
                       playbackSpeed: _playbackSpeed,
                       autoAdvance: _autoAdvance,

@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile/app.dart';
+import 'package:mobile/core/widgets/app_avatar.dart';
+import 'package:mobile/features/shell/widgets/main_shell_drawer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -67,5 +69,29 @@ void main() {
     await tester.tap(find.text('Haqida'));
     await tester.pumpAndSettle();
     expect(find.text('Profil haqida'), findsOneWidget);
+  });
+
+  testWidgets('Top AppBar uses Messages, Notifications, and Menu icons instead of duplicate Profile avatar and opens MainShellDrawer', (WidgetTester tester) async {
+    await tester.pumpWidget(const GoGettersApp(initialAuthenticated: true));
+    await tester.pump();
+
+    // AppBar must not duplicate the bottom-nav Profil avatar.
+    expect(
+      find.descendant(of: find.byType(AppBar), matching: find.byType(AppAvatar)),
+      findsNothing,
+    );
+    expect(find.byIcon(Icons.chat_bubble_outline_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.notifications_none_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.menu_rounded), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.menu_rounded));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(MainShellDrawer), findsOneWidget);
+    expect(find.text('Guruh'), findsOneWidget);
+    expect(find.text('Saqlanganlar'), findsOneWidget);
+    expect(find.text('Sozlamalar'), findsOneWidget);
+    expect(find.text('Tizimdan chiqish'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

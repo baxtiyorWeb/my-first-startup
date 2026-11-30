@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 abstract class NumberFormatter {
   static String compact(int count) {
     if (count >= 1000000) {
@@ -13,6 +15,8 @@ abstract class NumberFormatter {
 }
 
 abstract class ContentUtils {
+  static const int _maxMemoEntries = 256;
+
   static final RegExp _brRegex = RegExp(r'<br\s*/?>', caseSensitive: false);
   static final RegExp _blockEndRegex =
       RegExp(r'</(?:p|div|h[1-6]|blockquote)>', caseSensitive: false);
@@ -31,6 +35,44 @@ abstract class ContentUtils {
   static final RegExp _multiNewlineRegex = RegExp(r'\n{3,}');
   static final RegExp _hashtagRegex =
       RegExp(r'#[a-zA-Z0-9_\u0400-\u04FF\u0100-\u024F]+');
+  static final RegExp _emptyFormattingTagRegex = RegExp(
+    r'<(?:b|strong|i|em|h[1-6]|span)[^>]*>(?:\s|<br\s*/?>|&nbsp;)*</(?:b|strong|i|em|h[1-6]|span)>',
+    caseSensitive: false,
+  );
+  static final RegExp _emptyParagraphRegex = RegExp(
+    r'<p[^>]*>(?:\s|<br\s*/?>|&nbsp;)*</p>',
+    caseSensitive: false,
+  );
+  static final RegExp _headingMarkerRegex = RegExp(r'[*#_]');
+  static final RegExp _isolatedMarkerLineRegex =
+      RegExp(r'^\s*[*#]{1,6}\s*$', multiLine: true);
+  static final RegExp _danglingBoldEndRegex =
+      RegExp(r'(\s+)\*\*$', multiLine: true);
+  static final RegExp _danglingBoldStartRegex =
+      RegExp(r'^\*\*(\s+)', multiLine: true);
+  static final RegExp _boldInHeadingRegex =
+      RegExp(r'^(#{1,6}\s+)\*+(.+?)\*+$', multiLine: true);
+  static final RegExp _boldNumberedHeadingRegex = RegExp(
+    r'^\*\*((\d+[\.\)]|[A-Z\u0400-\u04FF\u0100-\u024F]).+?)\*\*$',
+    multiLine: true,
+  );
+  static final RegExp _mdLinkTriggerRegex = RegExp(r'\[.+?\]\(.+?\)');
+  static final RegExp _paragraphSplitRegex = RegExp(r'\n\s*\n');
+  static final RegExp _bulletBlockRegex =
+      RegExp(r'^[•\-\*]\s+', multiLine: true);
+  static final RegExp _bulletLineRegex = RegExp(r'^[•\-\*]\s+');
+  static final RegExp _inlineBoldRegex = RegExp(r'\*\*(.+?)\*\*');
+  static final RegExp _inlineItalicRegex =
+      RegExp(r'(?<!\*)\*([^\*]+?)\*(?!\*)');
+  static final RegExp _inlineCodeRegex = RegExp(r'`([^`]+?)`');
+  static final RegExp _inlineLinkRegex =
+      RegExp(r'\[([^\]]+)\]\((https?://[^\)]+)\)');
+
+  static final LinkedHashMap<String, String> _stripHtmlCache =
+      LinkedHashMap<String, String>();
+  static final LinkedHashMap<(String, String, String, String), List<String>>
+      _displayTagsCache =
+      LinkedHashMap<(String, String, String, String), List<String>>();
 
   /// Converts HTML to clean Markdown text so formatting is retained in editors.
   static String htmlToMarkdown(String raw) {
@@ -41,18 +83,8 @@ abstract class ContentUtils {
     var text = raw;
 
     // 1. Remove empty formatting tags and empty paragraphs (e.g. <b><br /></b>, <p><br /></p>)
-    text = text.replaceAll(
-      RegExp(r'<(?:b|strong|i|em|h[1-6]|span)[^>]*>(?:\s|<br\s*/?>|&nbsp;)*</(?:b|strong|i|em|h[1-6]|span)>', caseSensitive: false),
-      '',
-    );
-    text = text.replaceAll(
-      RegExp(r'<p[^>]*>(?:\s|<br\s*/?>|&nbsp;)*</p>', caseSensitive: false),
-      '\n\n',
-    );
-    text = text.replaceAll(
-      RegExp(r'<(?:b|strong|i|em|h[1-6]|span)[^>]*>(?:\s|<br\s*/?>|&nbsp;)*</(?:b|strong|i|em|h[1-6]|span)>', caseSensitive: false),
-      '',
-    );
+    text = text.replaceAll(_emptyFormattingTagRegex, '');
+    text = text.replaceAll(_emptyParagraphRegex, '\n\n');
 
     // 2. Convert pre/code
     text = text.replaceAllMapped(_preCodeRegex, (m) => '\n```\n${m.group(1)?.trim() ?? ''}\n```\n');
@@ -62,14 +94,14 @@ abstract class ContentUtils {
     text = text.replaceAllMapped(_h12Regex, (m) {
       final inner = (m.group(1) ?? '')
           .replaceAll(_htmlTagRegex, '')
-          .replaceAll(RegExp(r'[*#_]'), '')
+          .replaceAll(_headingMarkerRegex, '')
           .trim();
       return inner.isNotEmpty ? '\n\n## $inner\n\n' : '';
     });
     text = text.replaceAllMapped(_h36Regex, (m) {
       final inner = (m.group(1) ?? '')
           .replaceAll(_htmlTagRegex, '')
-          .replaceAll(RegExp(r'[*#_]'), '')
+          .replaceAll(_headingMarkerRegex, '')
           .trim();
       return inner.isNotEmpty ? '\n\n### $inner\n\n' : '';
     });
@@ -136,21 +168,21 @@ abstract class ContentUtils {
   static String cleanMarkdownArtifacts(String text) {
     var out = text;
     // Remove lines that consist ONLY of stars or hashes or spaces (e.g. "**", "*", "###")
-    out = out.replaceAll(RegExp(r'^\s*[*#]{1,6}\s*$', multiLine: true), '');
+    out = out.replaceAll(_isolatedMarkerLineRegex, '');
 
     // Remove dangling ** or * at the end of a line (e.g. "...savol o'tyapti **")
-    out = out.replaceAll(RegExp(r'(\s+)\*\*$', multiLine: true), '');
-    out = out.replaceAll(RegExp(r'^\*\*(\s+)', multiLine: true), '');
+    out = out.replaceAll(_danglingBoldEndRegex, '');
+    out = out.replaceAll(_danglingBoldStartRegex, '');
 
     // Remove ** from within headings (e.g. "### **Title**" -> "### Title")
     out = out.replaceAllMapped(
-      RegExp(r'^(#{1,6}\s+)\*+(.+?)\*+$', multiLine: true),
+      _boldInHeadingRegex,
       (m) => '${m.group(1)}${m.group(2)}',
     );
 
     // Normalize numbered section headings that were bolded (e.g. "**1. Title**" -> "## 1. Title")
     out = out.replaceAllMapped(
-      RegExp(r'^\*\*((\d+[\.\)]|[A-Z\u0400-\u04FF\u0100-\u024F]).+?)\*\*$', multiLine: true),
+      _boldNumberedHeadingRegex,
       (m) => '## ${m.group(1)}',
     );
 
@@ -176,13 +208,13 @@ abstract class ContentUtils {
         trimmed.contains('• ') ||
         trimmed.contains('```') ||
         trimmed.contains('`') ||
-        RegExp(r'\[.+?\]\(.+?\)').hasMatch(trimmed);
+        _mdLinkTriggerRegex.hasMatch(trimmed);
 
     if (!hasMdTriggers && (trimmed.startsWith('<p>') || trimmed.startsWith('<div>') || trimmed.startsWith('<h2>'))) {
       return trimmed;
     }
 
-    final blocks = trimmed.split(RegExp(r'\n\s*\n'));
+    final blocks = trimmed.split(_paragraphSplitRegex);
     final result = <String>[];
 
     for (var block in blocks) {
@@ -207,9 +239,9 @@ abstract class ContentUtils {
           return _formatInline(stripped);
         }).join('<br />');
         result.add('<blockquote>$quoteLines</blockquote>');
-      } else if (block.contains(RegExp(r'^[•\-\*]\s+', multiLine: true))) {
+      } else if (block.contains(_bulletBlockRegex)) {
         final items = block.split('\n').map((l) {
-          final cleaned = l.replaceFirst(RegExp(r'^[•\-\*]\s+'), '').trim();
+          final cleaned = l.replaceFirst(_bulletLineRegex, '').trim();
           return '<li>${_formatInline(cleaned)}</li>';
         }).join('');
         result.add('<ul>$items</ul>');
@@ -225,14 +257,14 @@ abstract class ContentUtils {
   static String _formatInline(String text) {
     var out = text;
     // Bold
-    out = out.replaceAllMapped(RegExp(r'\*\*(.+?)\*\*'), (m) => '<b>${m.group(1)}</b>');
+    out = out.replaceAllMapped(_inlineBoldRegex, (m) => '<b>${m.group(1)}</b>');
     // Italic
-    out = out.replaceAllMapped(RegExp(r'(?<!\*)\*([^\*]+?)\*(?!\*)'), (m) => '<i>${m.group(1)}</i>');
+    out = out.replaceAllMapped(_inlineItalicRegex, (m) => '<i>${m.group(1)}</i>');
     // Inline code
-    out = out.replaceAllMapped(RegExp(r'`([^`]+?)`'), (m) => '<code>${_escapeHtml(m.group(1)!)}</code>');
+    out = out.replaceAllMapped(_inlineCodeRegex, (m) => '<code>${_escapeHtml(m.group(1)!)}</code>');
     // Links [text](url)
     out = out.replaceAllMapped(
-      RegExp(r'\[([^\]]+)\]\((https?://[^\)]+)\)'),
+      _inlineLinkRegex,
       (m) => '<a href="${m.group(2)}" target="_blank" rel="noopener noreferrer">${m.group(1)}</a>',
     );
     return out;
@@ -266,7 +298,12 @@ abstract class ContentUtils {
     if (!raw.contains('<') && !raw.contains('&')) {
       return raw.trim();
     }
-    return raw
+    final cached = _stripHtmlCache.remove(raw);
+    if (cached != null) {
+      _stripHtmlCache[raw] = cached;
+      return cached;
+    }
+    final cleaned = raw
         .replaceAll(_blockEndRegex, '\n\n')
         .replaceAll(_liEndRegex, '\n')
         .replaceAll(_liStartRegex, '• ')
@@ -281,6 +318,13 @@ abstract class ContentUtils {
         .replaceAll('&amp;', '&')
         .replaceAll(_multiNewlineRegex, '\n\n')
         .trim();
+    if (raw.length <= 8192) {
+      _stripHtmlCache[raw] = cleaned;
+      while (_stripHtmlCache.length > _maxMemoEntries) {
+        _stripHtmlCache.remove(_stripHtmlCache.keys.first);
+      }
+    }
+    return cleaned;
   }
 
   static String excerpt(String raw, {int maxLength = 120}) {
@@ -295,6 +339,18 @@ abstract class ContentUtils {
     String? topic,
     String? projectStage,
   }) {
+    final key = (
+      explicitTags.join('\x01'),
+      content,
+      topic ?? '',
+      projectStage ?? '',
+    );
+    final cached = _displayTagsCache.remove(key);
+    if (cached != null) {
+      _displayTagsCache[key] = cached;
+      return cached;
+    }
+
     final tags = <String>{};
     for (final t in explicitTags) {
       if (t.trim().isNotEmpty) {
@@ -314,6 +370,13 @@ abstract class ContentUtils {
     if (projectStage != null && projectStage.isNotEmpty) {
       tags.add('#${projectStage.toUpperCase()}');
     }
-    return tags.take(4).toList();
+    final result = List<String>.unmodifiable(tags.take(4));
+    if (content.length <= 4096) {
+      _displayTagsCache[key] = result;
+      while (_displayTagsCache.length > _maxMemoEntries) {
+        _displayTagsCache.remove(_displayTagsCache.keys.first);
+      }
+    }
+    return result;
   }
 }

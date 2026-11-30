@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:collection';
+import 'package:flutter/foundation.dart';
 import '../../../core/sync/action_sync_engine.dart';
 import '../../../core/sync/offline_action_queue.dart';
 import '../../../core/sync/pending_action.dart';
@@ -34,6 +35,14 @@ class PostInteractionState {
     );
   }
 
+  bool sameAs(PostInteractionState other) =>
+      isLiked == other.isLiked &&
+      likesCount == other.likesCount &&
+      isSaved == other.isSaved &&
+      sharesCount == other.sharesCount &&
+      commentsCount == other.commentsCount &&
+      viewsCount == other.viewsCount;
+
   PostInteractionState copyWith({
     bool? isLiked,
     int? likesCount,
@@ -56,17 +65,26 @@ class PostInteractionState {
 /// Unified, offline-first social interaction controller shared across
 /// General Feed, Shorts, PostDetail, Bookmarks, Explore, Search, and Profile.
 class PostActionController extends ChangeNotifier {
+  static const int _maxStateEntries = 400;
+
   final PostActionRepository repository;
   final PostActionService service;
   final OfflineActionQueue queue;
   late final ActionSyncEngine syncEngine;
 
-  final Map<String, PostInteractionState> _states = {};
+  final LinkedHashMap<String, PostInteractionState> _states =
+      LinkedHashMap<String, PostInteractionState>();
   final Map<String, PostInteractionState> _rollbackSnapshots = {};
   final Map<String, Post> _bookmarkedSnapshots = {};
+  final Map<String, ValueNotifier<PostInteractionState?>> _postNotifiers = {};
+
+  final ValueNotifier<int> pendingSyncCountListenable = ValueNotifier<int>(0);
+  final ValueNotifier<int> bookmarksVersion = ValueNotifier<int>(0);
 
   int _seqCounter = 0;
+  int _interactionRevision = 0;
   String? _lastFeedbackMessage;
+  bool _disposed = false;
 
   PostActionController({
     required this.repository,
@@ -79,15 +97,81 @@ class PostActionController extends ChangeNotifier {
       repository: repository,
       onActionSynced: _handleActionSynced,
       onActionPermanentlyFailed: _handleActionFailed,
-      onQueueChanged: notifyListeners,
+      onQueueChanged: _handleQueueChanged,
     );
   }
 
+  int get interactionRevision => _interactionRevision;
   int get pendingSyncCount => queue.activeCount;
   List<PendingAction> get failedActions => queue.failedItems;
   String? get lastFeedbackMessage => _lastFeedbackMessage;
   List<Post> get offlineBookmarkedPosts =>
       _bookmarkedSnapshots.values.map(resolvePost).toList();
+
+  /// Returns a per-post [ValueListenable] so UI cards only rebuild the affected
+  /// post's counters/icons rather than triggering global list rebuilds.
+  ValueListenable<PostInteractionState?> notifierFor(String postId) {
+    return _postNotifiers.putIfAbsent(
+      postId,
+      () => ValueNotifier<PostInteractionState?>(_states[postId]),
+    );
+  }
+
+  void _syncPendingCount() {
+    if (_disposed) return;
+    final next = queue.activeCount;
+    if (pendingSyncCountListenable.value != next) {
+      pendingSyncCountListenable.value = next;
+    }
+  }
+
+  void _handleQueueChanged() {
+    _syncPendingCount();
+    _notify();
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  bool _setPostState(
+    String postId,
+    PostInteractionState next, {
+    bool? bookmarkChanged,
+  }) {
+    final prev = _states.remove(postId);
+    _states[postId] = next;
+    final changed = prev == null || !prev.sameAs(next);
+
+    if (_states.length > _maxStateEntries) {
+      final activeKeys = queue.activeOverrideKeys();
+      final toRemove = <String>[];
+      for (final key in _states.keys) {
+        if (_states.length - toRemove.length <= _maxStateEntries) break;
+        if (_postNotifiers.containsKey(key) ||
+            _bookmarkedSnapshots.containsKey(key) ||
+            activeKeys.any((k) => k.startsWith('$key:'))) {
+          continue;
+        }
+        toRemove.add(key);
+      }
+      for (final key in toRemove) {
+        _states.remove(key);
+      }
+    }
+
+    if (changed) {
+      _interactionRevision++;
+      if (!_disposed) {
+        _postNotifiers[postId]?.value = next;
+        if (bookmarkChanged == true ||
+            (bookmarkChanged == null && prev != null && prev.isSaved != next.isSaved)) {
+          bookmarksVersion.value++;
+        }
+      }
+    }
+    return changed;
+  }
 
   void clearLastFeedback() {
     _lastFeedbackMessage = null;
@@ -99,8 +183,17 @@ class PostActionController extends ChangeNotifier {
     _rollbackSnapshots.clear();
     _bookmarkedSnapshots.clear();
     _lastFeedbackMessage = null;
+    _interactionRevision++;
+    if (!_disposed) {
+      for (final n in _postNotifiers.values) {
+        n.value = null;
+      }
+    }
     await queue.setUserScope(userId);
-    notifyListeners();
+    if (_disposed) return;
+    _syncPendingCount();
+    bookmarksVersion.value++;
+    _notify();
     if (queue.activeCount > 0) {
       syncEngine.scheduleSync(debounce: const Duration(milliseconds: 250));
     }
@@ -112,8 +205,32 @@ class PostActionController extends ChangeNotifier {
     _rollbackSnapshots.clear();
     _bookmarkedSnapshots.clear();
     _lastFeedbackMessage = null;
+    _interactionRevision++;
+    if (!_disposed) {
+      for (final n in _postNotifiers.values) {
+        n.value = null;
+      }
+    }
     await queue.clearScope(userId);
-    notifyListeners();
+    if (_disposed) return;
+    _syncPendingCount();
+    bookmarksVersion.value++;
+    _notify();
+  }
+
+  void removePost(String postId) {
+    final removed = _states.remove(postId);
+    _rollbackSnapshots.remove('$postId:like');
+    _rollbackSnapshots.remove('$postId:bookmark');
+    _rollbackSnapshots.remove('$postId:share');
+    final hadBookmark = _bookmarkedSnapshots.remove(postId) != null;
+    if (removed != null) {
+      _interactionRevision++;
+    }
+    if (!_disposed) {
+      _postNotifiers[postId]?.value = null;
+      if (hadBookmark) bookmarksVersion.value++;
+    }
   }
 
   String _nextIdempotencyKey(String postId, SocialActionType type) {
@@ -123,44 +240,44 @@ class PostActionController extends ChangeNotifier {
   }
 
   /// Merges server/cached posts without overriding active un-synced user actions.
-  void ingestPosts(List<Post> incoming) {
+  void ingestPosts(List<Post> incoming, {bool notify = true}) {
+    if (incoming.isEmpty) return;
+    final activeOverrides = queue.activeOverrideKeys();
     bool changed = false;
+    bool bookmarkChanged = false;
+
     for (final post in incoming) {
       final existing = _states[post.id];
-      final hasLikePending = queue.hasActiveOverride(post.id, SocialActionType.like);
-      final hasSavePending =
-          queue.hasActiveOverride(post.id, SocialActionType.bookmark);
-      final hasSharePending =
-          queue.hasActiveOverride(post.id, SocialActionType.share);
+      final hasLikePending = activeOverrides.contains('${post.id}:like');
+      final hasSavePending = activeOverrides.contains('${post.id}:bookmark');
+      final hasSharePending = activeOverrides.contains('${post.id}:share');
 
       final next = PostInteractionState(
-        isLiked: hasLikePending && existing != null ? existing.isLiked : post.isLiked,
-        likesCount:
-            hasLikePending && existing != null ? existing.likesCount : post.likesCount,
-        isSaved: hasSavePending && existing != null ? existing.isSaved : post.isSaved,
+        isLiked:
+            hasLikePending && existing != null ? existing.isLiked : post.isLiked,
+        likesCount: hasLikePending && existing != null
+            ? existing.likesCount
+            : post.likesCount,
+        isSaved:
+            hasSavePending && existing != null ? existing.isSaved : post.isSaved,
         sharesCount: hasSharePending && existing != null
             ? existing.sharesCount
             : post.sharesCount,
-        commentsCount: existing != null && existing.commentsCount > post.commentsCount
-            ? existing.commentsCount
-            : post.commentsCount,
+        commentsCount:
+            existing != null && existing.commentsCount > post.commentsCount
+                ? existing.commentsCount
+                : post.commentsCount,
         viewsCount: existing != null && existing.viewsCount > post.viewsCount
             ? existing.viewsCount
             : post.viewsCount,
       );
 
-      if (existing == null ||
-          existing.isLiked != next.isLiked ||
-          existing.likesCount != next.likesCount ||
-          existing.isSaved != next.isSaved ||
-          existing.sharesCount != next.sharesCount ||
-          existing.commentsCount != next.commentsCount ||
-          existing.viewsCount != next.viewsCount) {
-        _states[post.id] = next;
+      if (_setPostState(post.id, next, bookmarkChanged: false)) {
         changed = true;
       }
 
       if (next.isSaved) {
+        final hadBookmark = _bookmarkedSnapshots.containsKey(post.id);
         _bookmarkedSnapshots[post.id] = post.copyWith(
           isLiked: next.isLiked,
           likesCount: next.likesCount,
@@ -169,16 +286,31 @@ class PostActionController extends ChangeNotifier {
           commentsCount: next.commentsCount,
           viewsCount: next.viewsCount,
         );
+        if (!hadBookmark) bookmarkChanged = true;
       } else if (!hasSavePending) {
-        _bookmarkedSnapshots.remove(post.id);
+        if (_bookmarkedSnapshots.remove(post.id) != null) {
+          bookmarkChanged = true;
+        }
       }
     }
-    if (changed) notifyListeners();
+
+    if (bookmarkChanged && !_disposed) {
+      bookmarksVersion.value++;
+    }
+    if (notify && changed) _notify();
   }
 
   Post resolvePost(Post post) {
     final s = _states[post.id];
     if (s == null) return post;
+    if (post.isLiked == s.isLiked &&
+        post.likesCount == s.likesCount &&
+        post.isSaved == s.isSaved &&
+        post.sharesCount == s.sharesCount &&
+        post.commentsCount == s.commentsCount &&
+        post.viewsCount == s.viewsCount) {
+      return post;
+    }
     return post.copyWith(
       isLiked: s.isLiked,
       likesCount: s.likesCount,
@@ -200,11 +332,11 @@ class PostActionController extends ChangeNotifier {
         ? current.likesCount + 1
         : (current.likesCount > 0 ? current.likesCount - 1 : 0);
 
-    _states[post.id] = current.copyWith(
-      isLiked: nextLiked,
-      likesCount: nextCount,
+    _setPostState(
+      post.id,
+      current.copyWith(isLiked: nextLiked, likesCount: nextCount),
     );
-    notifyListeners();
+    _notify();
 
     final now = DateTime.now();
     await queue.enqueue(
@@ -217,6 +349,7 @@ class PostActionController extends ChangeNotifier {
         nextRetryAt: now,
       ),
     );
+    _syncPendingCount();
     syncEngine.scheduleSync();
     return nextLiked;
   }
@@ -229,13 +362,13 @@ class PostActionController extends ChangeNotifier {
 
     final nextSaved = !current.isSaved;
     final updated = current.copyWith(isSaved: nextSaved);
-    _states[post.id] = updated;
     if (nextSaved) {
       _bookmarkedSnapshots[post.id] = resolved.copyWith(isSaved: true);
     } else {
       _bookmarkedSnapshots.remove(post.id);
     }
-    notifyListeners();
+    _setPostState(post.id, updated, bookmarkChanged: true);
+    _notify();
 
     final now = DateTime.now();
     await queue.enqueue(
@@ -248,6 +381,7 @@ class PostActionController extends ChangeNotifier {
         nextRetryAt: now,
       ),
     );
+    _syncPendingCount();
     syncEngine.scheduleSync();
     return nextSaved;
   }
@@ -260,8 +394,11 @@ class PostActionController extends ChangeNotifier {
     final key = '${post.id}:share';
     _rollbackSnapshots.putIfAbsent(key, () => current);
 
-    _states[post.id] = current.copyWith(sharesCount: current.sharesCount + 1);
-    notifyListeners();
+    _setPostState(
+      post.id,
+      current.copyWith(sharesCount: current.sharesCount + 1),
+    );
+    _notify();
 
     final now = DateTime.now();
     await queue.enqueue(
@@ -273,6 +410,7 @@ class PostActionController extends ChangeNotifier {
         nextRetryAt: now,
       ),
     );
+    _syncPendingCount();
     syncEngine.scheduleSync();
     return dispatch;
   }
@@ -280,35 +418,37 @@ class PostActionController extends ChangeNotifier {
   void incrementCommentCount(String postId) {
     final current = _states[postId];
     if (current == null) return;
-    _states[postId] = current.copyWith(commentsCount: current.commentsCount + 1);
-    notifyListeners();
+    _setPostState(
+      postId,
+      current.copyWith(commentsCount: current.commentsCount + 1),
+    );
+    _notify();
   }
 
   void updateViewsCount(String postId, int viewsCount) {
     final current = _states[postId];
     if (current == null || viewsCount <= current.viewsCount) return;
-    _states[postId] = current.copyWith(viewsCount: viewsCount);
-    notifyListeners();
+    _setPostState(postId, current.copyWith(viewsCount: viewsCount));
+    _notify();
   }
 
   void _handleActionSynced(PendingAction action, PostActionOutcome outcome) {
     final current = _states[action.postId];
     // Do not overwrite optimistic state if another newer action is queued behind it
-    final hasTrailingOverride =
-        action.type != SocialActionType.share &&
-        queue.pendingItems.any(
-          (p) => p.postId == action.postId && p.type == action.type,
-        );
+    final hasTrailingOverride = action.type != SocialActionType.share &&
+        queue.hasPendingOverride(action.postId, action.type);
     if (current == null || hasTrailingOverride) return;
 
     _rollbackSnapshots.remove('${action.postId}:${action.type.name}');
-    _states[action.postId] = current.copyWith(
+    final next = current.copyWith(
       isLiked: outcome.isLiked ?? current.isLiked,
       likesCount: outcome.likesCount ?? current.likesCount,
       isSaved: outcome.isSaved ?? current.isSaved,
       sharesCount: outcome.sharesCount ?? current.sharesCount,
     );
-    notifyListeners();
+    if (_setPostState(action.postId, next)) {
+      _notify();
+    }
   }
 
   void _handleActionFailed(
@@ -319,21 +459,32 @@ class PostActionController extends ChangeNotifier {
     final snapshotKey = '${action.postId}:${action.type.name}';
     final rollback = _rollbackSnapshots.remove(snapshotKey);
     final current = _states[action.postId];
+    bool bookmarkChanged = false;
+
     if (rollback != null && current != null) {
       switch (action.type) {
         case SocialActionType.like:
-          _states[action.postId] = current.copyWith(
-            isLiked: rollback.isLiked,
-            likesCount: rollback.likesCount,
+          _setPostState(
+            action.postId,
+            current.copyWith(
+              isLiked: rollback.isLiked,
+              likesCount: rollback.likesCount,
+            ),
           );
           break;
         case SocialActionType.bookmark:
-          _states[action.postId] = current.copyWith(isSaved: rollback.isSaved);
           if (!rollback.isSaved) _bookmarkedSnapshots.remove(action.postId);
+          bookmarkChanged = current.isSaved != rollback.isSaved;
+          _setPostState(
+            action.postId,
+            current.copyWith(isSaved: rollback.isSaved),
+            bookmarkChanged: bookmarkChanged,
+          );
           break;
         case SocialActionType.share:
-          _states[action.postId] = current.copyWith(
-            sharesCount: rollback.sharesCount,
+          _setPostState(
+            action.postId,
+            current.copyWith(sharesCount: rollback.sharesCount),
           );
           break;
       }
@@ -341,12 +492,20 @@ class PostActionController extends ChangeNotifier {
     _lastFeedbackMessage = isNotFound
         ? 'Post o\'chirilgan yoki topilmadi'
         : 'Sinxronizatsiya amalga oshmadi: $error';
-    notifyListeners();
+    _syncPendingCount();
+    _notify();
   }
 
   @override
   void dispose() {
+    _disposed = true;
     syncEngine.dispose();
+    for (final notifier in _postNotifiers.values) {
+      notifier.dispose();
+    }
+    _postNotifiers.clear();
+    pendingSyncCountListenable.dispose();
+    bookmarksVersion.dispose();
     super.dispose();
   }
 }

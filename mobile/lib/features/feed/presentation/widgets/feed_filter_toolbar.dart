@@ -63,6 +63,7 @@ class FeedFilterToolbar extends StatelessWidget {
           SizedBox(
             height: 38,
             child: ListView.separated(
+              padding: EdgeInsets.zero,
               scrollDirection: Axis.horizontal,
               physics: const BouncingScrollPhysics(),
               itemCount: tabs.length,
@@ -110,6 +111,7 @@ class FeedFilterToolbar extends StatelessWidget {
             SizedBox(
               height: 32,
               child: ListView.separated(
+                padding: EdgeInsets.zero,
                 scrollDirection: Axis.horizontal,
                 physics: const BouncingScrollPhysics(),
                 itemCount: categories.length,

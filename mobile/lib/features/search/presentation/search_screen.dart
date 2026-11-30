@@ -176,7 +176,6 @@ class _SearchScreenState extends State<SearchScreen> {
         listenable: Listenable.merge([
           widget.feedController,
           _queryNotifier,
-          _tagsController,
         ]),
         builder: (context, _) {
           final query = _queryNotifier.value;
@@ -196,31 +195,60 @@ class _SearchScreenState extends State<SearchScreen> {
             );
           }
 
-          final matchingTags = _tagsController.suggestions;
-          if (searchResults.isEmpty && matchingTags.isEmpty) {
-            return EmptyStateWidget(
-              icon: Icons.search_off_rounded,
-              title: '"$query" bo\'yicha natijalar topilmadi',
-              description: 'Boshqa kalit so\'z bilan qidirib ko\'ring yoki trend teglardan birini tanlang.',
+          if (searchResults.isEmpty) {
+            return ListenableBuilder(
+              listenable: _tagsController,
+              builder: (context, _) {
+                final matchingTags = _tagsController.suggestions;
+                if (matchingTags.isEmpty) {
+                  return EmptyStateWidget(
+                    icon: Icons.search_off_rounded,
+                    title: '"$query" bo\'yicha natijalar topilmadi',
+                    description:
+                        'Boshqa kalit so\'z bilan qidirib ko\'ring yoki trend teglardan birini tanlang.',
+                  );
+                }
+                return ListView(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  physics: const BouncingScrollPhysics(),
+                  children: [
+                    _buildTagSuggestionsStrip(matchingTags, isDark),
+                    const KeyboardInsetPadding(
+                      includeBottomSafeArea: true,
+                      child: SizedBox(height: 16),
+                    ),
+                  ],
+                );
+              },
             );
           }
 
-          final contentCount =
-              searchResults.length + (matchingTags.isNotEmpty ? 1 : 0);
           return ListView.builder(
             padding: const EdgeInsets.symmetric(vertical: 8),
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             physics: const BouncingScrollPhysics(),
-            itemCount: contentCount + 1,
+            addAutomaticKeepAlives: false,
+            itemCount: searchResults.length + 2,
             itemBuilder: (context, index) {
-              if (index == contentCount) {
-                return const KeyboardInsetPadding(child: SizedBox(height: 16));
+              if (index == 0) {
+                return ListenableBuilder(
+                  listenable: _tagsController,
+                  builder: (context, _) {
+                    final matchingTags = _tagsController.suggestions;
+                    if (matchingTags.isEmpty) return const SizedBox.shrink();
+                    return _buildTagSuggestionsStrip(matchingTags, isDark);
+                  },
+                );
               }
-              if (matchingTags.isNotEmpty && index == 0) {
-                return _buildTagSuggestionsStrip(matchingTags, isDark);
+              if (index == searchResults.length + 1) {
+                return const KeyboardInsetPadding(
+                  includeBottomSafeArea: true,
+                  child: SizedBox(height: 16),
+                );
               }
-              final postIdx = matchingTags.isNotEmpty ? index - 1 : index;
-              final post = searchResults[postIdx];
+              final post = searchResults[index - 1];
               return PostCard(
                 key: ValueKey('search_${post.id}'),
                 post: post,

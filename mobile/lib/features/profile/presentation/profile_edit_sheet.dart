@@ -17,6 +17,7 @@ class ProfileEditSheet extends StatefulWidget {
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => ProfileEditSheet(authController: authController),
     );
@@ -40,6 +41,7 @@ class _ProfileEditSheetState extends State<ProfileEditSheet> {
   final FocusNode _websiteFocus = FocusNode();
 
   String? _nameError;
+  String? _saveError;
   bool _isSaving = false;
 
   @override
@@ -80,7 +82,10 @@ class _ProfileEditSheetState extends State<ProfileEditSheet> {
     }
 
     FocusScope.of(context).unfocus();
-    setState(() => _isSaving = true);
+    setState(() {
+      _isSaving = true;
+      _saveError = null;
+    });
     try {
       await widget.authController.updateProfile(
         name: name,
@@ -109,20 +114,12 @@ class _ProfileEditSheetState extends State<ProfileEditSheet> {
         );
     } catch (e) {
       if (!mounted) return;
-      setState(() => _isSaving = false);
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              e.toString().isNotEmpty
-                  ? e.toString()
-                  : 'Profilni saqlashda xatolik yuz berdi',
-            ),
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: AppColors.dangerSurface,
-          ),
-        );
+      setState(() {
+        _isSaving = false;
+        _saveError = e.toString().isNotEmpty
+            ? e.toString()
+            : 'Profilni saqlashda xatolik yuz berdi';
+      });
     }
   }
 
@@ -132,150 +129,172 @@ class _ProfileEditSheetState extends State<ProfileEditSheet> {
     final maxHeight = MediaQuery.sizeOf(context).height * 0.90;
     final borderColor = isDark ? AppColors.borderDark : AppColors.borderLight;
 
-    return KeyboardInsetPadding(
+    return RepaintBoundary(
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-          decoration: BoxDecoration(
-            color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+        child: Material(
+          color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+          shape: RoundedRectangleBorder(
             borderRadius: const BorderRadius.vertical(
               top: Radius.circular(AppTheme.radiusXl),
             ),
-            border: Border(top: BorderSide(color: borderColor)),
+            side: BorderSide(color: borderColor),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: borderColor,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Text(
-                    'Profilni tahrirlash',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: isDark
-                          ? AppColors.textPrimaryDark
-                          : AppColors.textPrimaryLight,
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: borderColor,
+                      borderRadius: BorderRadius.circular(2),
                     ),
                   ),
-                  const Spacer(),
-                  IconButton(
-                    onPressed: () {
-                      FocusScope.of(context).unfocus();
-                      Navigator.of(context).pop();
-                    },
-                    icon: const Icon(Icons.close, size: 20),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Text(
+                      'Profilni tahrirlash',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: isDark
+                            ? AppColors.textPrimaryDark
+                            : AppColors.textPrimaryLight,
+                      ),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      onPressed: _isSaving
+                          ? null
+                          : () {
+                              FocusScope.of(context).unfocus();
+                              Navigator.of(context).pop();
+                            },
+                      icon: const Icon(Icons.close, size: 20),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: SingleChildScrollView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    physics: const BouncingScrollPhysics(),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _buildLabel('Ism', isDark),
+                        TextField(
+                          controller: _nameController,
+                          focusNode: _nameFocus,
+                          enabled: !_isSaving,
+                          textCapitalization: TextCapitalization.words,
+                          textInputAction: TextInputAction.next,
+                          onSubmitted: (_) => _roleFocus.requestFocus(),
+                          onChanged: (v) {
+                            if (_nameError != null && v.trim().length >= 2) {
+                              setState(() => _nameError = null);
+                            }
+                          },
+                          decoration: InputDecoration(
+                            hintText: 'To\'liq ismingiz',
+                            errorText: _nameError,
+                            isDense: true,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        _buildLabel('Mutaxassislik / Rol', isDark),
+                        TextField(
+                          controller: _roleController,
+                          focusNode: _roleFocus,
+                          enabled: !_isSaving,
+                          textInputAction: TextInputAction.next,
+                          onSubmitted: (_) => _bioFocus.requestFocus(),
+                          decoration: const InputDecoration(
+                            hintText: 'Masalan: Full-Stack Developer',
+                            isDense: true,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        _buildLabel('Bio', isDark),
+                        TextField(
+                          controller: _bioController,
+                          focusNode: _bioFocus,
+                          enabled: !_isSaving,
+                          keyboardType: TextInputType.text,
+                          maxLines: 3,
+                          textInputAction: TextInputAction.next,
+                          onSubmitted: (_) => _locationFocus.requestFocus(),
+                          decoration: const InputDecoration(
+                            hintText: 'O\'zingiz haqingizda qisqacha...',
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        _buildLabel('Manzil', isDark),
+                        TextField(
+                          controller: _locationController,
+                          focusNode: _locationFocus,
+                          enabled: !_isSaving,
+                          textCapitalization: TextCapitalization.words,
+                          textInputAction: TextInputAction.next,
+                          onSubmitted: (_) => _websiteFocus.requestFocus(),
+                          decoration: const InputDecoration(
+                            hintText: 'Toshkent, O\'zbekiston',
+                            isDense: true,
+                            prefixIcon: Icon(Icons.location_on_outlined, size: 18),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        _buildLabel('Veb-sayt / Portfolio', isDark),
+                        TextField(
+                          controller: _websiteController,
+                          focusNode: _websiteFocus,
+                          enabled: !_isSaving,
+                          keyboardType: TextInputType.url,
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _save(),
+                          decoration: const InputDecoration(
+                            hintText: 'https://...',
+                            isDense: true,
+                            prefixIcon: Icon(Icons.link, size: 18),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (_saveError != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    _saveError!,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.danger,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ],
-              ),
-              const SizedBox(height: 8),
-              Flexible(
-                child: SingleChildScrollView(
-                  keyboardDismissBehavior:
-                      ScrollViewKeyboardDismissBehavior.onDrag,
-                  physics: const BouncingScrollPhysics(),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildLabel('Ism', isDark),
-                      TextField(
-                        controller: _nameController,
-                        focusNode: _nameFocus,
-                        textCapitalization: TextCapitalization.words,
-                        textInputAction: TextInputAction.next,
-                        onSubmitted: (_) => _roleFocus.requestFocus(),
-                        onChanged: (v) {
-                          if (_nameError != null && v.trim().length >= 2) {
-                            setState(() => _nameError = null);
-                          }
-                        },
-                        decoration: InputDecoration(
-                          hintText: 'To\'liq ismingiz',
-                          errorText: _nameError,
-                          isDense: true,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _buildLabel('Mutaxassislik / Rol', isDark),
-                      TextField(
-                        controller: _roleController,
-                        focusNode: _roleFocus,
-                        textInputAction: TextInputAction.next,
-                        onSubmitted: (_) => _bioFocus.requestFocus(),
-                        decoration: const InputDecoration(
-                          hintText: 'Masalan: Full-Stack Developer',
-                          isDense: true,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _buildLabel('Bio', isDark),
-                      TextField(
-                        controller: _bioController,
-                        focusNode: _bioFocus,
-                        maxLines: 3,
-                        textInputAction: TextInputAction.next,
-                        onSubmitted: (_) => _locationFocus.requestFocus(),
-                        decoration: const InputDecoration(
-                          hintText: 'O\'zingiz haqingizda qisqacha...',
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _buildLabel('Manzil', isDark),
-                      TextField(
-                        controller: _locationController,
-                        focusNode: _locationFocus,
-                        textCapitalization: TextCapitalization.words,
-                        textInputAction: TextInputAction.next,
-                        onSubmitted: (_) => _websiteFocus.requestFocus(),
-                        decoration: const InputDecoration(
-                          hintText: 'Toshkent, O\'zbekiston',
-                          isDense: true,
-                          prefixIcon: Icon(Icons.location_on_outlined, size: 18),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _buildLabel('Veb-sayt / Portfolio', isDark),
-                      TextField(
-                        controller: _websiteController,
-                        focusNode: _websiteFocus,
-                        keyboardType: TextInputType.url,
-                        textInputAction: TextInputAction.done,
-                        onSubmitted: (_) => _save(),
-                        decoration: const InputDecoration(
-                          hintText: 'https://...',
-                          isDense: true,
-                          prefixIcon: Icon(Icons.link, size: 18),
-                        ),
-                      ),
-                    ],
+                const SizedBox(height: 12),
+                KeyboardInsetPadding(
+                  includeBottomSafeArea: true,
+                  child: AppButton(
+                    text: 'Saqlash',
+                    icon: Icons.check_rounded,
+                    isLoading: _isSaving,
+                    isFullWidth: true,
+                    onPressed: _save,
                   ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              SafeArea(
-                top: false,
-                child: AppButton(
-                  text: 'Saqlash',
-                  icon: Icons.check_rounded,
-                  isLoading: _isSaving,
-                  isFullWidth: true,
-                  onPressed: _save,
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

@@ -2,17 +2,19 @@ import 'dart:collection';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 
-/// Extracts and caches the first video keyframe via native Android
-/// `MediaMetadataRetriever` without holding active MediaCodec decoders.
+/// Extracts and caches the first video keyframe via native Android/iOS
+/// platform channels without holding active hardware decoders.
 class VideoThumbnailService {
   static const MethodChannel _channel =
       MethodChannel('com.geters.mobile/video_thumbnail');
   static const int _maxCacheEntries = 50;
+  static const Duration _failureTtl = Duration(seconds: 60);
 
   static final LinkedHashMap<String, Uint8List> _cache =
       LinkedHashMap<String, Uint8List>();
   static final Map<String, Future<Uint8List?>> _inFlight = {};
-  static final Set<String> _failedUrls = {};
+  static final Map<String, DateTime> _failedUrls = {};
+  static bool _channelUnavailable = false;
 
   static String _cacheKey(String url, int maxWidth) =>
       '${url.trim()}|$maxWidth';
@@ -31,6 +33,7 @@ class VideoThumbnailService {
 
   /// Extracts (or retrieves from disk/memory cache) the first frame of [url].
   static Future<Uint8List?> getThumbnail(String url, {int maxWidth = 720}) {
+    if (_channelUnavailable) return Future<Uint8List?>.value(null);
     final trimmed = url.trim();
     if (trimmed.isEmpty) return Future<Uint8List?>.value(null);
 
@@ -42,7 +45,14 @@ class VideoThumbnailService {
     final key = _cacheKey(trimmed, maxWidth);
     final cached = getCached(trimmed, maxWidth: maxWidth);
     if (cached != null) return Future<Uint8List?>.value(cached);
-    if (_failedUrls.contains(key)) return Future<Uint8List?>.value(null);
+
+    final failedAt = _failedUrls[key];
+    if (failedAt != null) {
+      if (DateTime.now().difference(failedAt) < _failureTtl) {
+        return Future<Uint8List?>.value(null);
+      }
+      _failedUrls.remove(key);
+    }
 
     final pending = _inFlight[key];
     if (pending != null) return pending;
@@ -63,12 +73,17 @@ class VideoThumbnailService {
         'maxWidth': maxWidth,
       });
       if (bytes != null && bytes.isNotEmpty) {
+        _failedUrls.remove(key);
         _storeInCache(key, bytes);
         return bytes;
       }
-      _failedUrls.add(key);
+      _failedUrls[key] = DateTime.now();
+      return null;
+    } on MissingPluginException {
+      _channelUnavailable = true;
       return null;
     } catch (_) {
+      _failedUrls[key] = DateTime.now();
       return null;
     } finally {
       _inFlight.remove(key);
@@ -88,5 +103,6 @@ class VideoThumbnailService {
     _cache.clear();
     _inFlight.clear();
     _failedUrls.clear();
+    _channelUnavailable = false;
   }
 }

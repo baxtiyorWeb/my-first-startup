@@ -23,6 +23,8 @@ class AppAvatar extends StatelessWidget {
     this.onTap,
   });
 
+  static final RegExp _whitespaceRegex = RegExp(r'\s+');
+
   // Dark enough for the white initials on top (all stops ≥ 4.5:1).
   static const List<List<Color>> _fallbackGradients = [
     [Color(0xFF0D9488), Color(0xFF115E59)],
@@ -32,7 +34,7 @@ class AppAvatar extends StatelessWidget {
   ];
 
   String get _initials {
-    final parts = name.trim().split(RegExp(r'\s+'));
+    final parts = name.trim().split(_whitespaceRegex);
     if (parts.length >= 2 && parts[0].isNotEmpty && parts[1].isNotEmpty) {
       return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
     }
@@ -45,8 +47,7 @@ class AppAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
-    final decodeDim = (size * dpr).round().clamp(48, 320);
+    final decodeDim = size <= 48 ? 144 : 288;
     final trimmedUrl = imageUrl?.trim() ?? '';
     final lowerUrl = trimmedUrl.toLowerCase();
     final isSvg = lowerUrl.contains('.svg') || lowerUrl.contains('/svg');
@@ -73,7 +74,6 @@ class AppAvatar extends StatelessWidget {
               trimmedUrl,
               fit: BoxFit.cover,
               cacheWidth: decodeDim,
-              cacheHeight: decodeDim,
               filterQuality: FilterQuality.medium,
               gaplessPlayback: true,
               errorBuilder: (_, _, _) => _buildFallback(),
@@ -135,7 +135,11 @@ class AppAvatar extends StatelessWidget {
     }
 
     if (onTap != null) {
-      return GestureDetector(onTap: onTap, child: avatar);
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: avatar,
+      );
     }
     return avatar;
   }

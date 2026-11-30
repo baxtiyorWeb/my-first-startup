@@ -57,9 +57,8 @@ class _PostCardState extends State<PostCard> {
           )
         : const <String>[];
 
-    return RepaintBoundary(
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 8),
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
         decoration: BoxDecoration(
           color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
           border: Border(
@@ -198,8 +197,7 @@ class _PostCardState extends State<PostCard> {
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 }
 

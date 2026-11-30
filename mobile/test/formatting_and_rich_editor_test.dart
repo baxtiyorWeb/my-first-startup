@@ -143,5 +143,48 @@ void main() {
       expect(find.text('Muhim fikr'), findsOneWidget);
       expect(find.text('Oddiy matn qismi.'), findsOneWidget);
     });
+
+    testWidgets('FormattedTextEditingController preserves 1:1 character length and AppRichContentView updates blocks cleanly', (tester) async {
+      const sample = '## Sarlavha\n> Iqtibos\n• Element\n`kod` va [Geters](https://geters.uz)';
+      final controller = FormattedTextEditingController(text: sample);
+      addTearDown(controller.dispose);
+
+      late BuildContext capturedContext;
+      String currentContent = '<p>Birinchi <b>matn</b></p>';
+      late StateSetter setContentState;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                capturedContext = context;
+                setContentState = setState;
+                return AppRichContentView(
+                  content: currentContent,
+                  isDark: false,
+                );
+              },
+            ),
+          ),
+        ),
+      );
+
+      final span = controller.buildTextSpan(
+        context: capturedContext,
+        style: const TextStyle(fontSize: 15),
+        withComposing: false,
+      );
+      expect(span.toPlainText().length, sample.length);
+      expect(find.textContaining('Birinchi'), findsOneWidget);
+
+      setContentState(() => currentContent = '## Yangi blok\n\nIkkinchi matn');
+      await tester.pump();
+      expect(find.text('Yangi blok'), findsOneWidget);
+      expect(find.text('Ikkinchi matn'), findsOneWidget);
+
+      expect(ContentUtils.stripHtml('<p>Salom <b>Geters</b></p>'), 'Salom Geters');
+      expect(ContentUtils.stripHtml('<p>Salom <b>Geters</b></p>'), 'Salom Geters');
+    });
   });
 }

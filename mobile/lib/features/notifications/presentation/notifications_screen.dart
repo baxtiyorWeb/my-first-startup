@@ -18,6 +18,42 @@ class NotificationsScreen extends StatefulWidget {
 
 class _NotificationsScreenState extends State<NotificationsScreen> {
   String _activeFilter = 'all';
+  bool _isMarkingAll = false;
+
+  Future<void> _handleMarkAllAsRead() async {
+    if (_isMarkingAll) return;
+    setState(() => _isMarkingAll = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await widget.controller.markAllAsRead();
+      if (!mounted) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Barcha bildirishnomalar o\'qildi deb belgilandi'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(e.toString()),
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: AppColors.dangerSurface,
+          ),
+        );
+    } finally {
+      if (mounted) {
+        setState(() => _isMarkingAll = false);
+      } else {
+        _isMarkingAll = false;
+      }
+    }
+  }
 
   IconData _getTypeIcon(String type) {
     switch (type) {
@@ -69,21 +105,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             builder: (context, _) {
               final hasUnread = widget.controller.unreadCount > 0;
               return TextButton.icon(
-                onPressed: hasUnread
-                    ? () {
-                        widget.controller.markAllAsRead();
-                        ScaffoldMessenger.of(context)
-                          ..hideCurrentSnackBar()
-                          ..showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Barcha bildirishnomalar o\'qildi deb belgilandi',
-                              ),
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
-                      }
-                    : null,
+                onPressed:
+                    hasUnread && !_isMarkingAll ? _handleMarkAllAsRead : null,
                 icon: const Icon(Icons.done_all, size: 16),
                 label: const Text('O\'qildi'),
               );
@@ -132,16 +155,37 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 child: widget.controller.isLoading
                     ? const Center(child: CircularProgressIndicator())
                     : displayedItems.isEmpty
-                        ? const EmptyStateWidget(
-                            icon: Icons.notifications_none_rounded,
-                            title: 'Yangi bildirishnomalar yo\'q',
-                            description:
-                                'Sizga yangi izoh, like yoki obunachilar kelganda shu yerda ko\'rinadi.',
+                        ? RefreshIndicator(
+                            onRefresh: widget.controller.load,
+                            child: LayoutBuilder(
+                              builder: (context, constraints) =>
+                                  SingleChildScrollView(
+                                physics: const AlwaysScrollableScrollPhysics(
+                                  parent: BouncingScrollPhysics(),
+                                ),
+                                child: ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    minHeight: constraints.maxHeight,
+                                  ),
+                                  child: const EmptyStateWidget(
+                                    icon: Icons.notifications_none_rounded,
+                                    title: 'Yangi bildirishnomalar yo\'q',
+                                    description:
+                                        'Sizga yangi izoh, like yoki obunachilar kelganda shu yerda ko\'rinadi.',
+                                  ),
+                                ),
+                              ),
+                            ),
                           )
                         : RefreshIndicator(
                             onRefresh: widget.controller.load,
                             child: ListView.separated(
-                              padding: const EdgeInsets.fromLTRB(0, 8, 0, 96),
+                              padding: EdgeInsets.fromLTRB(
+                                0,
+                                8,
+                                0,
+                                MediaQuery.paddingOf(context).bottom + 24,
+                              ),
                               physics: const AlwaysScrollableScrollPhysics(
                                 parent: BouncingScrollPhysics(),
                               ),
@@ -157,21 +201,22 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                 final icon = _getTypeIcon(item.type);
                                 final iconColor = _getTypeColor(item.type);
 
-                                return InkWell(
-                                  onTap: () =>
-                                      widget.controller.markAsRead(item.id),
-                                  child: Container(
-                                    color: !item.isRead
-                                        ? (isDark
-                                            ? AppColors.primarySurfaceDark
-                                                .withAlpha(110)
-                                            : AppColors.primarySurface
-                                                .withAlpha(120))
-                                        : Colors.transparent,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 16,
-                                      vertical: 12,
-                                    ),
+                                return Material(
+                                  color: !item.isRead
+                                      ? (isDark
+                                          ? AppColors.primarySurfaceDark
+                                              .withAlpha(110)
+                                          : AppColors.primarySurface
+                                              .withAlpha(120))
+                                      : Colors.transparent,
+                                  child: InkWell(
+                                    onTap: () =>
+                                        widget.controller.markAsRead(item.id),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                        vertical: 12,
+                                      ),
                                     child: Row(
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
@@ -284,6 +329,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                         ],
                                       ],
                                     ),
+                                  ),
                                   ),
                                 );
                               },

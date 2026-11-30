@@ -9,6 +9,8 @@ import '../../models/post.dart';
 /// Renders video preview, media image preview, and external project link banner
 /// for a feed post card.
 class PostMediaSection extends StatelessWidget {
+  static final RegExp _urlPrefixRegex = RegExp(r'^https?://(www\.)?');
+
   final Post post;
   final bool isDark;
 
@@ -124,7 +126,7 @@ class PostMediaSection extends StatelessWidget {
                     Expanded(
                       child: Text(
                         post.projectUrl!.replaceAll(
-                          RegExp(r'^https?://(www\.)?'),
+                          _urlPrefixRegex,
                           '',
                         ),
                         maxLines: 1,

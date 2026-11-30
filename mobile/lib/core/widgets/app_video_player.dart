@@ -61,6 +61,7 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
   bool _internalMuted = false;
   bool _isDisposed = false;
   bool _wasPlayingBeforeHold = false;
+  bool _lastIsPlaying = false;
   bool _showHeartBurst = false;
   bool _hasNotifiedCompletion = false;
   int _initGeneration = 0;
@@ -87,6 +88,10 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
     final cached = VideoThumbnailService.getCached(requestedUrl);
     if (cached != null) {
       _thumbnailBytes = cached;
+      return;
+    }
+    if (widget.autoPlay && widget.isActive) {
+      // Avoid racing an active auto-play stream for network/decoder bandwidth.
       return;
     }
     VideoThumbnailService.getThumbnail(requestedUrl).then((bytes) {
@@ -194,6 +199,7 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
       }
 
       if (!mounted || _isDisposed || gen != _initGeneration) return;
+      _lastIsPlaying = controller.value.isPlaying;
       setState(() {
         _isLoading = false;
         _isInitialized = true;
@@ -226,6 +232,10 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
     if (value.hasError && !_hasError) {
       setState(() => _hasError = true);
     }
+    if (value.isInitialized && value.isPlaying != _lastIsPlaying) {
+      _lastIsPlaying = value.isPlaying;
+      setState(() {});
+    }
     if (widget.onCompleted != null &&
         value.isInitialized &&
         !value.isLooping &&
@@ -257,11 +267,13 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
   @override
   Future<void> deactivateAndRelease({bool notifySync = false}) async {
     final releaseGen = ++_initGeneration;
-    final wasInitialized = _isInitialized;
+    final hadActiveController =
+        _controller != null && (_isInitialized || _isLoading);
     _isInitialized = false;
     _isLoading = false;
     _hasError = false;
     _wasPlayingBeforeHold = false;
+    _lastIsPlaying = false;
     _hasNotifiedCompletion = false;
     if (notifySync && mounted && !_isDisposed) {
       Future<void>.microtask(() {
@@ -270,13 +282,14 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
         }
       });
     }
-    await _disposeLocalControllerOnly(trackPending: wasInitialized);
+    await _disposeLocalControllerOnly(trackPending: hadActiveController);
     if (!mounted || _isDisposed || releaseGen != _initGeneration) return;
     setState(() {
       _isInitialized = false;
       _isLoading = false;
       _hasError = false;
       _wasPlayingBeforeHold = false;
+      _lastIsPlaying = false;
     });
   }
 
@@ -289,10 +302,11 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
   void dispose() {
     _isDisposed = true;
     _initGeneration++;
-    final wasInitialized = _isInitialized;
+    final hadActiveController =
+        _controller != null && (_isInitialized || _isLoading);
     _heartTimer?.cancel();
     ActiveVideoManager.unregister(this);
-    _disposeLocalControllerOnly(trackPending: wasInitialized);
+    _disposeLocalControllerOnly(trackPending: hadActiveController);
     super.dispose();
   }
 

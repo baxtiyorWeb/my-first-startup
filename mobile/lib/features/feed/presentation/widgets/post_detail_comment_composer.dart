@@ -32,6 +32,7 @@ class PostDetailCommentComposer extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return KeyboardInsetPadding(
+      includeBottomSafeArea: true,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -74,11 +75,9 @@ class PostDetailCommentComposer extends StatelessWidget {
                 ),
               ),
             ),
-            child: SafeArea(
-              top: false,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
                   Padding(
                     padding: const EdgeInsets.only(bottom: 3),
                     child: AppAvatar(
@@ -166,7 +165,6 @@ class PostDetailCommentComposer extends StatelessWidget {
                   ),
                 ],
               ),
-            ),
           ),
         ],
       ),

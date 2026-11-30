@@ -17,13 +17,20 @@ class MediaLightbox extends StatefulWidget {
     int initialIndex = 0,
   }) {
     if (urls.isEmpty) return Future.value();
+    final safeIndex = initialIndex.clamp(0, urls.length - 1);
     return Navigator.of(context).push(
       PageRouteBuilder(
         opaque: false,
+        transitionDuration: const Duration(milliseconds: 200),
+        reverseTransitionDuration: const Duration(milliseconds: 180),
         barrierColor: Colors.black.withAlpha(240),
         pageBuilder: (_, _, _) => MediaLightbox(
           urls: urls,
-          initialIndex: initialIndex,
+          initialIndex: safeIndex,
+        ),
+        transitionsBuilder: (_, animation, _, child) => FadeTransition(
+          opacity: animation,
+          child: child,
         ),
       ),
     );
@@ -34,20 +41,33 @@ class MediaLightbox extends StatefulWidget {
 }
 
 class _MediaLightboxState extends State<MediaLightbox> {
-  late PageController _pageController;
+  late final PageController _pageController;
+  final TransformationController _transformController =
+      TransformationController();
   late int _currentIndex;
+  bool _isZoomed = false;
 
   @override
   void initState() {
     super.initState();
-    _currentIndex = widget.initialIndex;
-    _pageController = PageController(initialPage: widget.initialIndex);
+    _currentIndex = widget.urls.isEmpty
+        ? 0
+        : widget.initialIndex.clamp(0, widget.urls.length - 1);
+    _pageController = PageController(initialPage: _currentIndex);
   }
 
   @override
   void dispose() {
+    _transformController.dispose();
     _pageController.dispose();
     super.dispose();
+  }
+
+  void _syncZoomState() {
+    final zoomed = _transformController.value.getMaxScaleOnAxis() > 1.01;
+    if (zoomed != _isZoomed && mounted) {
+      setState(() => _isZoomed = zoomed);
+    }
   }
 
   @override
@@ -76,12 +96,25 @@ class _MediaLightboxState extends State<MediaLightbox> {
       ),
       body: PageView.builder(
         controller: _pageController,
+        physics: _isZoomed
+            ? const NeverScrollableScrollPhysics()
+            : const BouncingScrollPhysics(),
         itemCount: widget.urls.length,
-        onPageChanged: (idx) => setState(() => _currentIndex = idx),
+        onPageChanged: (idx) {
+          _transformController.value = Matrix4.identity();
+          setState(() {
+            _currentIndex = idx;
+            _isZoomed = false;
+          });
+        },
         itemBuilder: (context, index) {
           return InteractiveViewer(
+            transformationController:
+                index == _currentIndex ? _transformController : null,
             minScale: 0.8,
             maxScale: 4.0,
+            onInteractionUpdate: (_) => _syncZoomState(),
+            onInteractionEnd: (_) => _syncZoomState(),
             child: Center(
               child: AppMediaImage(
                 source: widget.urls[index],

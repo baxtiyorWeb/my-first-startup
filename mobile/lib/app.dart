@@ -1,14 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 import 'core/cache/local_cache_store.dart';
+import 'core/constants/api_constants.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/theme_controller.dart';
+import 'core/widgets/app_video_player.dart';
 import 'features/auth/data/auth_controller.dart';
 import 'features/auth/presentation/login_screen.dart';
 import 'features/feed/data/feed_controller.dart';
 import 'features/feed/data/feed_repository.dart';
 import 'features/feed/data/post_action_controller.dart';
 import 'features/feed/data/post_action_repository.dart';
-import 'core/constants/api_constants.dart';
 import 'features/messages/data/messages_controller.dart';
 import 'features/messages/data/messages_repository.dart';
 import 'features/messages/data/messages_stream_client.dart';
@@ -17,6 +18,9 @@ import 'features/notifications/data/notifications_repository.dart';
 import 'features/shell/main_shell_screen.dart';
 import 'features/tags/data/tags_controller.dart';
 import 'features/tags/data/tags_repository.dart';
+
+final RouteObserver<ModalRoute<void>> appRouteObserver =
+    RouteObserver<ModalRoute<void>>();
 
 class GoGettersApp extends StatefulWidget {
   final bool initialAuthenticated;
@@ -36,6 +40,8 @@ class _GoGettersAppState extends State<GoGettersApp> {
   late final TagsController _tagsController;
   late final NotificationsController _notificationsController;
   late final MessagesController _messagesController;
+  late final Listenable _appListenable;
+  AppLifecycleListener? _lifecycleListener;
   bool _wasAuthenticated = false;
   String? _lastActiveUserId;
 
@@ -52,6 +58,10 @@ class _GoGettersAppState extends State<GoGettersApp> {
     _lastActiveUserId =
         _authController.isAuthenticated ? _authController.currentUser.id : null;
     _authController.addListener(_onAuthChanged);
+    _appListenable = Listenable.merge([
+      _themeController,
+      _authController.isAuthenticatedListenable,
+    ]);
 
     _postActionController = PostActionController(
       repository: PostActionRepository(apiClient: _authController.apiClient),
@@ -60,6 +70,7 @@ class _GoGettersAppState extends State<GoGettersApp> {
       FeedRepositoryImpl(apiClient: _authController.apiClient),
       cacheStore: _cacheStore,
       actionController: _postActionController,
+      autoLoad: widget.initialAuthenticated,
     );
     _tagsController = TagsController(
       repository: TagsRepositoryImpl(apiClient: _authController.apiClient),
@@ -67,6 +78,7 @@ class _GoGettersAppState extends State<GoGettersApp> {
     );
     _notificationsController = NotificationsController(
       NotificationsRepositoryImpl(apiClient: _authController.apiClient),
+      autoLoad: widget.initialAuthenticated,
     );
     _messagesController = MessagesController(
       repository: MessagesRepositoryImpl(apiClient: _authController.apiClient),
@@ -76,10 +88,21 @@ class _GoGettersAppState extends State<GoGettersApp> {
       ),
     );
 
+    try {
+      _lifecycleListener = AppLifecycleListener(
+        onInactive: AppVideoPlayer.releaseActive,
+        onPause: AppVideoPlayer.releaseActive,
+        onHide: AppVideoPlayer.releaseActive,
+      );
+    } catch (_) {
+      // Safe fallback in headless unit test bindings
+    }
+
     if (widget.initialAuthenticated) {
       _feedController.setActiveUser(_authController.currentUser.id);
       _messagesController.setActiveUser(_authController.currentUser.id);
       _tagsController.loadTrending();
+      _notificationsController.load();
     } else {
       _authController.restoreSession();
     }
@@ -90,13 +113,20 @@ class _GoGettersAppState extends State<GoGettersApp> {
     final currentUserId = nowAuth ? _authController.currentUser.id : null;
 
     if (nowAuth && (!_wasAuthenticated || _lastActiveUserId != currentUserId)) {
-      _feedController.setActiveUser(currentUserId);
-      _feedController.loadPosts(forceRefresh: true);
-      _tagsController.loadTrending(forceRefresh: true);
-      _notificationsController.load();
+      _feedController.setActiveUser(currentUserId).then((_) {
+        if (!mounted ||
+            !_authController.isAuthenticated ||
+            _authController.currentUser.id != currentUserId) {
+          return;
+        }
+        _feedController.loadPosts(forceRefresh: false);
+        _tagsController.loadTrending(forceRefresh: false);
+        _notificationsController.load();
+      });
       _messagesController.setActiveUser(currentUserId);
     } else if (!nowAuth && _wasAuthenticated) {
       _feedController.clearUserData(_lastActiveUserId);
+      _notificationsController.clear();
       _messagesController.setActiveUser(null);
     }
     _wasAuthenticated = nowAuth;
@@ -105,6 +135,7 @@ class _GoGettersAppState extends State<GoGettersApp> {
 
   @override
   void dispose() {
+    _lifecycleListener?.dispose();
     _authController.removeListener(_onAuthChanged);
     _themeController.dispose();
     _authController.dispose();
@@ -119,7 +150,7 @@ class _GoGettersAppState extends State<GoGettersApp> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([_themeController, _authController]),
+      listenable: _appListenable,
       builder: (context, _) {
         return MaterialApp(
           title: 'Geters',
@@ -127,6 +158,7 @@ class _GoGettersAppState extends State<GoGettersApp> {
           theme: AppTheme.lightTheme,
           darkTheme: AppTheme.darkTheme,
           themeMode: _themeController.themeMode,
+          navigatorObservers: [appRouteObserver],
           home: _authController.isAuthenticated
               ? MainShellScreen(
                   themeController: _themeController,

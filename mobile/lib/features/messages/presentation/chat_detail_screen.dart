@@ -34,9 +34,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   final FocusNode _inputFocus = FocusNode();
 
   Timer? _pollTimer;
-  bool _showJumpToLatest = false;
+  final ValueNotifier<bool> _showJumpToLatest = ValueNotifier<bool>(false);
   bool _scrollQueued = false;
-  double _lastViewInsetBottom = 0;
+  bool _isAppForeground = true;
 
   List<DirectMessage>? _cachedSourceMessages;
   int _cachedMessageCount = -1;
@@ -64,18 +64,36 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       _knownCount =
           widget.controller.messagesFor(widget.conversation.id).length;
       _knownLastId = _lastMessageId();
-      // Opening a cached chat should already be at the newest message.
-      _queueScrollToLatest(animate: false);
     });
 
+    _startPollTimer();
+  }
+
+  void _startPollTimer() {
+    _pollTimer?.cancel();
     // Safety net for environments where the realtime stream never delivers
     // (multi-instance deployments, proxies that buffer SSE).
     _pollTimer = Timer.periodic(_pollInterval, (_) {
+      if (!_isAppForeground || widget.controller.isLive) return;
       widget.controller.loadMessages(
         widget.conversation.id,
         forceRefresh: true,
       );
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _isAppForeground = true;
+      _startPollTimer();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _isAppForeground = false;
+      _pollTimer?.cancel();
+      _pollTimer = null;
+    }
   }
 
   @override
@@ -85,6 +103,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     widget.controller.removeListener(_onControllerChanged);
     WidgetsBinding.instance.removeObserver(this);
     widget.controller.setActiveConversation(null);
+    _showJumpToLatest.dispose();
     _inputFocus.dispose();
     _textController.dispose();
     _scrollController.dispose();
@@ -95,8 +114,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
   bool get _isNearBottom {
     if (!_scrollController.hasClients) return true;
-    final position = _scrollController.position;
-    return (position.maxScrollExtent - position.pixels) < 90;
+    // ListView is reversed: offset 0.0 is the newest message (bottom).
+    return _scrollController.position.pixels <= 90;
   }
 
   String? _lastMessageId() {
@@ -107,8 +126,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   void _onScroll() {
     if (!_scrollController.hasClients) return;
     final shouldShow = !_isNearBottom;
-    if (shouldShow != _showJumpToLatest) {
-      setState(() => _showJumpToLatest = shouldShow);
+    if (shouldShow != _showJumpToLatest.value) {
+      _showJumpToLatest.value = shouldShow;
     }
   }
 
@@ -118,16 +137,16 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scrollQueued = false;
       if (!mounted || !_scrollController.hasClients) return;
-      final target = _scrollController.position.maxScrollExtent;
+      final current = _scrollController.position.pixels;
       if (!animate) {
-        if ((target - _scrollController.position.pixels).abs() >= 2) {
-          _scrollController.jumpTo(target);
+        if (current.abs() >= 2) {
+          _scrollController.jumpTo(0);
         }
         return;
       }
-      if ((target - _scrollController.position.pixels).abs() < 4) return;
+      if (current.abs() < 4) return;
       _scrollController.animateTo(
-        target,
+        0,
         duration: const Duration(milliseconds: 240),
         curve: Curves.easeOutCubic,
       );
@@ -150,30 +169,18 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     final follow = _isNearBottom;
     if (follow) {
       _queueScrollToLatest(animate: !firstBatch);
-    } else if (!_showJumpToLatest) {
+    } else if (!_showJumpToLatest.value) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_showJumpToLatest) {
-          setState(() => _showJumpToLatest = true);
+        if (mounted && !_showJumpToLatest.value) {
+          _showJumpToLatest.value = true;
         }
       });
     }
   }
 
   void _jumpToLatest() {
-    setState(() => _showJumpToLatest = false);
+    _showJumpToLatest.value = false;
     _queueScrollToLatest();
-  }
-
-  @override
-  void didChangeMetrics() {
-    final views = WidgetsBinding.instance.platformDispatcher.views;
-    final bottom = views.isNotEmpty
-        ? views.first.viewInsets.bottom / views.first.devicePixelRatio
-        : 0.0;
-    if ((bottom - _lastViewInsetBottom).abs() < 1.0) return;
-    _lastViewInsetBottom = bottom;
-    // Keyboard opened or closed: keep the newest message above the composer.
-    if (_isNearBottom) _queueScrollToLatest(animate: false);
   }
 
   // --------------------------------------------------------------- sending
@@ -281,19 +288,22 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                     children: [
                       ListView.builder(
                         controller: _scrollController,
+                        reverse: true,
                         padding: const EdgeInsets.fromLTRB(14, 10, 14, 16),
                         keyboardDismissBehavior:
                             ScrollViewKeyboardDismissBehavior.onDrag,
                         physics: const BouncingScrollPhysics(
                           parent: AlwaysScrollableScrollPhysics(),
                         ),
+                        addAutomaticKeepAlives: false,
                         itemCount: items.length,
                         itemBuilder: (context, index) {
-                          final item = items[index];
+                          final item = items[items.length - 1 - index];
                           return switch (item) {
                             _DayItem(:final day) =>
                               _DaySeparator(day: day, isDark: isDark),
                             _MessageItem() => RepaintBoundary(
+                                key: ValueKey('msg_${item.message.id}'),
                                 child: _buildBubble(
                                   item,
                                   widget.controller.isMine(item.message),
@@ -316,6 +326,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
             ),
           ),
           KeyboardInsetPadding(
+            includeBottomSafeArea: true,
             child: RepaintBoundary(child: _buildComposer(isDark)),
           ),
         ],
@@ -387,35 +398,41 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   }
 
   Widget _buildJumpToLatest(bool isDark) {
-    return IgnorePointer(
-      ignoring: !_showJumpToLatest,
-      child: AnimatedOpacity(
-        opacity: _showJumpToLatest ? 1 : 0,
-        duration: const Duration(milliseconds: 160),
-        curve: Curves.easeOut,
-        child: AnimatedScale(
-          scale: _showJumpToLatest ? 1 : 0.85,
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOut,
-          child: Material(
-            color: isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLight,
-            shape: CircleBorder(
-              side: BorderSide(
-                color: isDark ? AppColors.borderDark : AppColors.borderLight,
-              ),
+    return ValueListenableBuilder<bool>(
+      valueListenable: _showJumpToLatest,
+      builder: (context, visible, child) {
+        return IgnorePointer(
+          ignoring: !visible,
+          child: AnimatedOpacity(
+            opacity: visible ? 1 : 0,
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOut,
+            child: AnimatedScale(
+              scale: visible ? 1 : 0.85,
+              duration: const Duration(milliseconds: 160),
+              curve: Curves.easeOut,
+              child: child,
             ),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: _jumpToLatest,
-              child: const SizedBox(
-                width: 40,
-                height: 40,
-                child: Icon(
-                  Icons.arrow_downward_rounded,
-                  size: 19,
-                  color: AppColors.primary,
-                ),
-              ),
+          ),
+        );
+      },
+      child: Material(
+        color: isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLight,
+        shape: CircleBorder(
+          side: BorderSide(
+            color: isDark ? AppColors.borderDark : AppColors.borderLight,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: _jumpToLatest,
+          child: const SizedBox(
+            width: 44,
+            height: 44,
+            child: Icon(
+              Icons.arrow_downward_rounded,
+              size: 19,
+              color: AppColors.primary,
             ),
           ),
         ),
@@ -437,101 +454,89 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           ),
         ),
       ),
-      child: SafeArea(
-        top: false,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(
-              child: ListenableBuilder(
-                listenable: _inputFocus,
-                builder: (context, child) {
-                  final focused = _inputFocus.hasFocus;
-                  return AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOut,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    decoration: BoxDecoration(
-                      color: fieldFill,
-                      borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-                      border: Border.all(
-                        color: focused
-                            ? AppColors.primary
-                            : (isDark ? AppColors.borderDark : AppColors.borderLight),
-                        width: focused ? 1.4 : 1,
-                      ),
-                    ),
-                    child: child,
-                  );
-                },
-                child: TextField(
-                  controller: _textController,
-                  focusNode: _inputFocus,
-                  maxLines: 4,
-                  minLines: 1,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    color: isDark
-                        ? AppColors.textPrimaryDark
-                        : AppColors.textPrimaryLight,
-                  ),
-                  decoration: const InputDecoration(
-                    hintText: 'Xabar yozing...',
-                    filled: false,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    isDense: true,
-                    contentPadding: EdgeInsets.symmetric(vertical: 10),
-                  ),
-                  textInputAction: TextInputAction.send,
-                  onSubmitted: (_) => _send(),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            ValueListenableBuilder<TextEditingValue>(
-              valueListenable: _textController,
-              builder: (context, value, _) {
-                final hasText = value.text.trim().isNotEmpty;
-                return AnimatedScale(
-                  scale: hasText ? 1 : 0.9,
-                  duration: const Duration(milliseconds: 160),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: ListenableBuilder(
+              listenable: _inputFocus,
+              builder: (context, child) {
+                final focused = _inputFocus.hasFocus;
+                return AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
                   curve: Curves.easeOut,
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 160),
-                    curve: Curves.easeOut,
-                    decoration: BoxDecoration(
-                      color: hasText
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  decoration: BoxDecoration(
+                    color: fieldFill,
+                    borderRadius: BorderRadius.circular(AppTheme.radiusXl),
+                    border: Border.all(
+                      color: focused
                           ? AppColors.primary
                           : (isDark
-                              ? AppColors.surfaceDarkElevated
-                              : AppColors.surfaceLightSubtle),
-                      shape: BoxShape.circle,
-                    ),
-                    child: IconButton(
-                      onPressed: hasText ? _send : null,
-                      padding: const EdgeInsets.all(10),
-                      constraints: const BoxConstraints(
-                        minWidth: 40,
-                        minHeight: 40,
-                      ),
-                      icon: Icon(
-                        Icons.send_rounded,
-                        size: 18,
-                        color: hasText
-                            ? AppColors.onPrimary
-                            : (isDark
-                                ? AppColors.textMutedDark
-                                : AppColors.textMutedLight),
-                      ),
+                              ? AppColors.borderDark
+                              : AppColors.borderLight),
+                      width: focused ? 1.4 : 1,
                     ),
                   ),
+                  child: child,
                 );
               },
+              child: TextField(
+                controller: _textController,
+                focusNode: _inputFocus,
+                maxLines: 4,
+                minLines: 1,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  color: isDark
+                      ? AppColors.textPrimaryDark
+                      : AppColors.textPrimaryLight,
+                ),
+                decoration: const InputDecoration(
+                  hintText: 'Xabar yozing...',
+                  filled: false,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(vertical: 10),
+                ),
+                textInputAction: TextInputAction.send,
+                onSubmitted: (_) => _send(),
+              ),
             ),
-          ],
-        ),
+          ),
+          const SizedBox(width: 8),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _textController,
+            builder: (context, value, _) {
+              final hasText = value.text.trim().isNotEmpty;
+              final disabledBg = isDark
+                  ? AppColors.surfaceDarkElevated
+                  : AppColors.surfaceLightSubtle;
+              return AnimatedScale(
+                scale: hasText ? 1 : 0.92,
+                duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOut,
+                child: IconButton(
+                  onPressed: hasText ? _send : null,
+                  style: IconButton.styleFrom(
+                    backgroundColor: hasText ? AppColors.primary : disabledBg,
+                    disabledBackgroundColor: disabledBg,
+                    foregroundColor: AppColors.onPrimary,
+                    disabledForegroundColor: isDark
+                        ? AppColors.textMutedDark
+                        : AppColors.textMutedLight,
+                    shape: const CircleBorder(),
+                    padding: const EdgeInsets.all(10),
+                    minimumSize: const Size(44, 44),
+                  ),
+                  icon: const Icon(Icons.send_rounded, size: 18),
+                ),
+              );
+            },
+          ),
+        ],
       ),
     );
   }
@@ -810,17 +815,16 @@ class _TypingLabelState extends State<_TypingLabel>
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 14,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            'yozmoqda',
-            style: TextStyle(fontSize: 11, color: widget.color),
-          ),
-          const SizedBox(width: 3),
-          AnimatedBuilder(
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          'yozmoqda',
+          style: TextStyle(fontSize: 11, color: widget.color),
+        ),
+        const SizedBox(width: 3),
+        RepaintBoundary(
+          child: AnimatedBuilder(
             animation: _controller,
             builder: (context, _) {
               return Row(
@@ -841,8 +845,8 @@ class _TypingLabelState extends State<_TypingLabel>
               );
             },
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

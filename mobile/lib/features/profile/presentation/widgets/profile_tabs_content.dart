@@ -25,8 +25,9 @@ class ProfileActivityTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bottomClearance = MediaQuery.paddingOf(context).bottom + 96;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+      padding: EdgeInsets.fromLTRB(16, 12, 16, bottomClearance),
       children: [
         LiquidGlassContainer(
           borderRadius: AppTheme.radiusCard,
@@ -73,6 +74,8 @@ class ProfileActivityTab extends StatelessWidget {
 }
 
 class ProfileAboutTab extends StatelessWidget {
+  static final RegExp _websitePrefixRegex = RegExp(r'^https?://');
+
   final String displayName;
   final String displayHandle;
   final String displayRole;
@@ -92,8 +95,9 @@ class ProfileAboutTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bottomClearance = MediaQuery.paddingOf(context).bottom + 96;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+      padding: EdgeInsets.fromLTRB(16, 12, 16, bottomClearance),
       children: [
         LiquidGlassContainer(
           borderRadius: AppTheme.radiusCard,
@@ -142,7 +146,7 @@ class ProfileAboutTab extends StatelessWidget {
                 ProfileActivityRow(
                   label: 'Veb-sayt',
                   value:
-                      selfUser!.website!.replaceAll(RegExp(r'^https?://'), ''),
+                      selfUser!.website!.replaceAll(_websitePrefixRegex, ''),
                   isDark: isDark,
                 ),
               ],

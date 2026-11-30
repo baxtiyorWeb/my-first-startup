@@ -113,6 +113,7 @@ class CreatePostMediaSection extends StatelessWidget {
           SizedBox(
             height: 76,
             child: ListView.separated(
+              padding: EdgeInsets.zero,
               scrollDirection: Axis.horizontal,
               itemCount: mediaItems.length,
               separatorBuilder: (_, _) => const SizedBox(width: 8),

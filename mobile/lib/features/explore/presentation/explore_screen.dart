@@ -12,6 +12,7 @@ import '../../../core/widgets/verified_badge.dart';
 import '../../auth/data/auth_controller.dart';
 import '../../feed/data/feed_controller.dart';
 import '../../feed/models/author.dart';
+import '../../feed/models/post.dart';
 import '../../feed/presentation/widgets/post_card.dart';
 
 class ExploreScreen extends StatefulWidget {
@@ -39,6 +40,11 @@ class _ExploreScreenState extends State<ExploreScreen> {
   String _category = 'all';
   List<Author> _recommendedAuthors = const [];
   final Map<String, bool> _followOverrides = {};
+  final Set<String> _followingBusy = {};
+  List<Post>? _cachedSourcePosts;
+  String _cachedQuery = '';
+  String _cachedCategory = '';
+  List<Post> _cachedFilteredPosts = const [];
 
   static const List<Map<String, String>> _categories = [
     {'id': 'all', 'label': 'Barchasi'},
@@ -96,6 +102,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
 
   Future<void> _handleToggleFollow(Author author) async {
     final key = author.handle.replaceFirst('@', '').toLowerCase();
+    if (_followingBusy.contains(key)) return;
+    setState(() => _followingBusy.add(key));
     final messenger = ScaffoldMessenger.of(context);
     try {
       final next = await widget.feedController.toggleFollowAuthor(author.handle);
@@ -124,7 +132,45 @@ class _ExploreScreenState extends State<ExploreScreen> {
             backgroundColor: AppColors.dangerSurface,
           ),
         );
+    } finally {
+      if (mounted) {
+        setState(() => _followingBusy.remove(key));
+      } else {
+        _followingBusy.remove(key);
+      }
     }
+  }
+
+  List<Post> _resolveFilteredPosts(List<Post> allPosts, String query) {
+    if (identical(_cachedSourcePosts, allPosts) &&
+        _cachedQuery == query &&
+        _cachedCategory == _category) {
+      return _cachedFilteredPosts;
+    }
+    final filtered = allPosts.where((p) {
+      if (query.isNotEmpty) {
+        final matchesQuery = p.content.toLowerCase().contains(query) ||
+            (p.title != null && p.title!.toLowerCase().contains(query)) ||
+            p.author.name.toLowerCase().contains(query) ||
+            p.author.handle.toLowerCase().contains(query) ||
+            (p.topic != null && p.topic!.toLowerCase().contains(query)) ||
+            p.tags.any((t) => t.toLowerCase().contains(query));
+        if (!matchesQuery) return false;
+      }
+      if (_category == 'project') return p.isProject;
+      if (_category == 'cofounder') {
+        return p.lookingFor == 'cofounder' ||
+            p.author.intent == 'looking_for_cofounder';
+      }
+      if (_category == 'discussions') return p.commentsCount >= 5;
+      return true;
+    }).toList(growable: false);
+
+    _cachedSourcePosts = allPosts;
+    _cachedQuery = query;
+    _cachedCategory = _category;
+    _cachedFilteredPosts = filtered;
+    return filtered;
   }
 
   @override
@@ -255,24 +301,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
                     );
                   }
                 }
-                final filtered = allPosts.where((p) {
-                  if (query.isNotEmpty) {
-                    final matchesQuery = p.content.toLowerCase().contains(query) ||
-                        (p.title != null && p.title!.toLowerCase().contains(query)) ||
-                        p.author.name.toLowerCase().contains(query) ||
-                        p.author.handle.toLowerCase().contains(query) ||
-                        (p.topic != null && p.topic!.toLowerCase().contains(query)) ||
-                        p.tags.any((t) => t.toLowerCase().contains(query));
-                    if (!matchesQuery) return false;
-                  }
-                  if (_category == 'project') return p.isProject;
-                  if (_category == 'cofounder') {
-                    return p.lookingFor == 'cofounder' ||
-                        p.author.intent == 'looking_for_cofounder';
-                  }
-                  if (_category == 'discussions') return p.commentsCount >= 5;
-                  return true;
-                }).toList();
+                final filtered = _resolveFilteredPosts(allPosts, query);
 
                 final selfHandle = widget.authController.currentUser.handle
                     .replaceFirst('@', '')
@@ -318,7 +347,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
                       ),
                       SliverToBoxAdapter(
                         child: SizedBox(
-                          height: 156,
+                          height: 168,
                           child: ListView.separated(
                             scrollDirection: Axis.horizontal,
                             physics: const BouncingScrollPhysics(),
@@ -333,10 +362,12 @@ class _ExploreScreenState extends State<ExploreScreen> {
                               final isFollowing = _followOverrides[cleanHandle] ??
                                   author.isFollowing ||
                                       followedHandles.contains(cleanHandle);
+                              final isBusy = _followingBusy.contains(cleanHandle);
                               return RepaintBoundary(
                                 child: _RecommendedAuthorCard(
                                   author: author,
                                   isFollowing: isFollowing,
+                                  isBusy: isBusy,
                                   isDark: isDark,
                                   onTap: () => widget.onAuthorTap(author),
                                   onToggleFollow: () => _handleToggleFollow(author),
@@ -380,7 +411,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
                       ),
                     const SliverToBoxAdapter(
                       child: KeyboardInsetPadding(
-                        child: SizedBox(height: 84),
+                        includeBottomSafeArea: true,
+                        child: SizedBox(height: 96),
                       ),
                     ),
                   ],
@@ -397,6 +429,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
 class _RecommendedAuthorCard extends StatelessWidget {
   final Author author;
   final bool isFollowing;
+  final bool isBusy;
   final bool isDark;
   final VoidCallback onTap;
   final VoidCallback onToggleFollow;
@@ -404,6 +437,7 @@ class _RecommendedAuthorCard extends StatelessWidget {
   const _RecommendedAuthorCard({
     required this.author,
     required this.isFollowing,
+    required this.isBusy,
     required this.isDark,
     required this.onTap,
     required this.onToggleFollow,
@@ -469,7 +503,8 @@ class _RecommendedAuthorCard extends StatelessWidget {
               variant: isFollowing ? ButtonVariant.outline : ButtonVariant.primary,
               size: ButtonSize.sm,
               isFullWidth: true,
-              onPressed: onToggleFollow,
+              isLoading: isBusy,
+              onPressed: isBusy ? null : onToggleFollow,
             ),
           ],
         ),

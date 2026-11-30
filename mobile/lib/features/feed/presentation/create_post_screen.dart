@@ -73,6 +73,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       FormattedTextEditingController();
   final FocusNode _contentFocusNode = FocusNode();
   final FocusNode _tagFocusNode = FocusNode();
+  late final Listenable _composerFocusListenable =
+      Listenable.merge([_contentFocusNode, _tagFocusNode]);
   final ImagePicker _picker = ImagePicker();
   late final UploadService _uploadService;
   late final TagsController _tagsController;
@@ -86,6 +88,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       ValueNotifier<PostVisibilityOption>(AppConstants.postVisibilities.first);
   final ValueNotifier<bool> _isSubmittingNotifier = ValueNotifier<bool>(false);
   bool _focusScheduled = false;
+  VoidCallback? _routeStatusRemover;
 
   bool get _isEditing => widget.editingPost != null;
   int get _maxContentLength =>
@@ -97,7 +100,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   @override
   void initState() {
     super.initState();
-    _uploadService = widget.uploadService ?? UploadServiceImpl();
+    _uploadService = widget.uploadService ??
+        UploadServiceImpl(apiClient: widget.authController.apiClient);
     _ownsTagsController = widget.tagsController == null;
     _tagsController = widget.tagsController ??
         TagsController(
@@ -129,13 +133,30 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       return;
     }
     _focusScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !_isSubmitting) _contentFocusNode.requestFocus();
-    });
+    final anim = ModalRoute.of(context)?.animation;
+    if (anim == null || anim.status == AnimationStatus.completed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_isSubmitting) _contentFocusNode.requestFocus();
+      });
+      return;
+    }
+    void onStatusChanged(AnimationStatus status) {
+      if (status == AnimationStatus.completed) {
+        anim.removeStatusListener(onStatusChanged);
+        _routeStatusRemover = null;
+        if (mounted && !_isSubmitting) {
+          _contentFocusNode.requestFocus();
+        }
+      }
+    }
+    _routeStatusRemover = () => anim.removeStatusListener(onStatusChanged);
+    anim.addStatusListener(onStatusChanged);
   }
 
   @override
   void dispose() {
+    _routeStatusRemover?.call();
+    _routeStatusRemover = null;
     _contentController.dispose();
     _contentFocusNode.dispose();
     _tagFocusNode.dispose();
@@ -308,6 +329,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                 builder: (context, isSubmitting, _) {
                   return CreatePostSubmitButton(
                     controller: _contentController,
+                    mediaItemsListenable: _mediaItemsNotifier,
                     isEditing: _isEditing,
                     isSubmitting: isSubmitting,
                     onSubmit: _handleSubmit,
@@ -461,6 +483,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
             ),
           ),
           KeyboardInsetPadding(
+            includeBottomSafeArea: true,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -474,6 +497,9 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                     return CreatePostBottomToolbar(
                       isDark: isDark,
                       isSubmitting: isSubmitting,
+                      focusListenable: _composerFocusListenable,
+                      hasFocusCheck: () =>
+                          _contentFocusNode.hasFocus || _tagFocusNode.hasFocus,
                       onPickGallery: _pickFromGallery,
                       onPickCamera: _pickFromCamera,
                       onPickVideo: _pickVideo,

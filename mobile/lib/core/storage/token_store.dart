@@ -29,7 +29,6 @@ class TokenStore {
       final legacy = prefs.getString(_tokenKey);
       if (legacy != null && legacy.isNotEmpty) {
         await writeToken(legacy);
-        await prefs.remove(_tokenKey);
         return legacy;
       }
     } catch (_) {

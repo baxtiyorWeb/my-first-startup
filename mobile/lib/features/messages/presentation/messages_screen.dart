@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/date_formatter.dart';
 import '../../../core/widgets/app_avatar.dart';
 import '../../../core/widgets/empty_state.dart';
+import '../../../core/widgets/keyboard_inset_padding.dart';
 import '../../../core/widgets/verified_badge.dart';
 import '../data/messages_controller.dart';
 import '../models/conversation.dart';
@@ -20,22 +22,55 @@ class MessagesScreen extends StatefulWidget {
 
 class _MessagesScreenState extends State<MessagesScreen> {
   final TextEditingController _searchController = TextEditingController();
+  final ValueNotifier<String> _queryNotifier = ValueNotifier<String>('');
+  Timer? _debounce;
+  bool _isOpeningChat = false;
 
   @override
   void dispose() {
+    _debounce?.cancel();
+    _queryNotifier.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
-  void _openChat(Conversation conversation) {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => ChatDetailScreen(
-          conversation: conversation,
-          controller: widget.controller,
+  void _onSearchChanged(String raw) {
+    _debounce?.cancel();
+    final trimmed = raw.trim().toLowerCase();
+    if (trimmed.isEmpty) {
+      if (_queryNotifier.value.isNotEmpty) {
+        _queryNotifier.value = '';
+      }
+      return;
+    }
+    _debounce = Timer(const Duration(milliseconds: 120), () {
+      if (mounted && _queryNotifier.value != trimmed) {
+        _queryNotifier.value = trimmed;
+      }
+    });
+  }
+
+  void _clearSearch() {
+    _debounce?.cancel();
+    _searchController.clear();
+    _queryNotifier.value = '';
+  }
+
+  Future<void> _openChat(Conversation conversation) async {
+    if (_isOpeningChat) return;
+    _isOpeningChat = true;
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ChatDetailScreen(
+            conversation: conversation,
+            controller: widget.controller,
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      _isOpeningChat = false;
+    }
   }
 
   @override
@@ -43,34 +78,35 @@ class _MessagesScreenState extends State<MessagesScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(title: const Text('Xabarlar')),
       body: Column(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            child: ValueListenableBuilder<TextEditingValue>(
-              valueListenable: _searchController,
-              builder: (context, value, _) {
-                return TextField(
-                  controller: _searchController,
-                  textInputAction: TextInputAction.search,
-                  decoration: InputDecoration(
-                    hintText: 'Suhbat yoki foydalanuvchi qidirish...',
-                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                    suffixIcon: value.text.isNotEmpty
-                        ? IconButton(
-                            onPressed: () => _searchController.clear(),
-                            icon: const Icon(Icons.close_rounded, size: 18),
-                            visualDensity: VisualDensity.compact,
-                          )
-                        : null,
-                    isDense: true,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    ),
-                  ),
-                );
-              },
+            child: TextField(
+              controller: _searchController,
+              onChanged: _onSearchChanged,
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                hintText: 'Suhbat yoki foydalanuvchi qidirish...',
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _searchController,
+                  builder: (context, value, _) {
+                    if (value.text.isEmpty) return const SizedBox.shrink();
+                    return IconButton(
+                      onPressed: _clearSearch,
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      visualDensity: VisualDensity.compact,
+                    );
+                  },
+                ),
+                isDense: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                ),
+              ),
             ),
           ),
           Divider(
@@ -80,9 +116,9 @@ class _MessagesScreenState extends State<MessagesScreen> {
           Expanded(
             child: ListenableBuilder(
               listenable:
-                  Listenable.merge([widget.controller, _searchController]),
+                  Listenable.merge([widget.controller, _queryNotifier]),
               builder: (context, _) {
-                final query = _searchController.text.trim().toLowerCase();
+                final query = _queryNotifier.value;
                 final convs = widget.controller.conversations.where((c) {
                   if (query.isEmpty) return true;
                   return c.peer.name.toLowerCase().contains(query) ||
@@ -90,61 +126,62 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       c.lastMessageText.toLowerCase().contains(query);
                 }).toList();
 
-                if (convs.isEmpty) {
-                  final failed = widget.controller.errorMessage != null &&
-                      widget.controller.conversations.isEmpty;
-                  if (query.isNotEmpty && !failed) {
-                    return const EmptyStateWidget(
-                      icon: Icons.search_off_rounded,
-                      title: 'Hech narsa topilmadi',
-                      description:
-                          'Boshqa nom yoki username bilan qidirib ko\'ring.',
-                    );
-                  }
-                  if (failed) {
-                    return EmptyStateWidget(
-                      icon: Icons.wifi_off_rounded,
-                      title: 'Suhbatlar yuklanmadi',
-                      description:
-                          'Internet aloqasini tekshirib, qayta urinib ko\'ring.',
-                      actionText: 'Qayta urinish',
-                      onAction: widget.controller.loadConversations,
-                    );
-                  }
-                  return const EmptyStateWidget(
-                    icon: Icons.chat_bubble_outline_rounded,
-                    title: 'Suhbatlar topilmadi',
-                    description:
-                        'Boshqa mualliflar profilidan "Xabar" tugmasini bosib suhbat boshlashingiz mumkin.',
-                  );
-                }
-
                 return RefreshIndicator(
                   color: AppColors.primary,
                   onRefresh: widget.controller.loadConversations,
-                  child: ListView.separated(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    physics: const BouncingScrollPhysics(
-                      parent: AlwaysScrollableScrollPhysics(),
-                    ),
-                    itemCount: convs.length,
-                    separatorBuilder: (_, _) => Divider(
-                      color:
-                          isDark ? AppColors.borderDark : AppColors.borderLight,
-                      height: 1,
-                      indent: 72,
-                    ),
-                    itemBuilder: (context, index) {
-                      final conv = convs[index];
-                      return _ConversationTile(
-                        conversation: conv,
-                        isDark: isDark,
-                        onTap: () => _openChat(conv),
-                      );
-                    },
-                  ),
+                  child: convs.isEmpty
+                      ? ListView(
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          physics: const BouncingScrollPhysics(
+                            parent: AlwaysScrollableScrollPhysics(),
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 48),
+                          children: [
+                            _buildEmptyState(query),
+                            const KeyboardInsetPadding(
+                              includeBottomSafeArea: true,
+                              child: SizedBox(height: 16),
+                            ),
+                          ],
+                        )
+                      : ListView.separated(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          physics: const BouncingScrollPhysics(
+                            parent: AlwaysScrollableScrollPhysics(),
+                          ),
+                          itemCount: convs.length + 1,
+                          separatorBuilder: (_, index) {
+                            if (index >= convs.length - 1) {
+                              return const SizedBox.shrink();
+                            }
+                            return Divider(
+                              color: isDark
+                                  ? AppColors.borderDark
+                                  : AppColors.borderLight,
+                              height: 1,
+                              indent: 72,
+                            );
+                          },
+                          itemBuilder: (context, index) {
+                            if (index == convs.length) {
+                              return const KeyboardInsetPadding(
+                                includeBottomSafeArea: true,
+                                child: SizedBox(height: 16),
+                              );
+                            }
+                            final conv = convs[index];
+                            return _ConversationTile(
+                              key: ValueKey('conv_${conv.id}'),
+                              conversation: conv,
+                              isTyping: widget.controller.isPeerTyping(conv.id),
+                              isDark: isDark,
+                              onTap: () => _openChat(conv),
+                            );
+                          },
+                        ),
                 );
               },
             ),
@@ -153,42 +190,70 @@ class _MessagesScreenState extends State<MessagesScreen> {
       ),
     );
   }
+
+  Widget _buildEmptyState(String query) {
+    final failed = widget.controller.errorMessage != null &&
+        widget.controller.conversations.isEmpty;
+    if (query.isNotEmpty && !failed) {
+      return const EmptyStateWidget(
+        icon: Icons.search_off_rounded,
+        title: 'Hech narsa topilmadi',
+        description: 'Boshqa nom yoki username bilan qidirib ko\'ring.',
+      );
+    }
+    if (failed) {
+      return EmptyStateWidget(
+        icon: Icons.wifi_off_rounded,
+        title: 'Suhbatlar yuklanmadi',
+        description: 'Internet aloqasini tekshirib, qayta urinib ko\'ring.',
+        actionText: 'Qayta urinish',
+        onAction: widget.controller.loadConversations,
+      );
+    }
+    return const EmptyStateWidget(
+      icon: Icons.chat_bubble_outline_rounded,
+      title: 'Suhbatlar topilmadi',
+      description:
+          'Boshqa mualliflar profilidan "Xabar" tugmasini bosib suhbat boshlashingiz mumkin.',
+    );
+  }
 }
 
 class _ConversationTile extends StatelessWidget {
   final Conversation conversation;
+  final bool isTyping;
   final bool isDark;
   final VoidCallback onTap;
 
   const _ConversationTile({
+    super.key,
     required this.conversation,
+    required this.isTyping,
     required this.isDark,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final conv = conversation;
-    final hasUnread = conv.unreadCount > 0;
-    final timeColor = hasUnread
-        ? AppColors.primary
-        : (isDark ? AppColors.textMutedDark : AppColors.textMutedLight);
-    final previewColor = hasUnread
-        ? (isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight)
-        : (isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight);
+    final peer = conversation.peer;
+    final hasUnread = conversation.unreadCount > 0;
+    final preview = isTyping
+        ? 'yozmoqda...'
+        : (conversation.lastMessageText.isNotEmpty
+            ? conversation.lastMessageText
+            : peer.formattedHandle);
 
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 14, 10),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             AppAvatar(
-              name: conv.peer.name,
-              imageUrl: conv.peer.avatarUrl,
+              name: peer.name,
+              imageUrl: peer.avatarUrl,
               size: 46,
-              isOnline: conv.isOnline,
+              isOnline: conversation.isOnline,
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -199,31 +264,35 @@ class _ConversationTile extends StatelessWidget {
                     children: [
                       Flexible(
                         child: Text(
-                          conv.peer.name,
+                          peer.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 14.5,
                             fontWeight:
-                                hasUnread ? FontWeight.w700 : FontWeight.w600,
+                                hasUnread ? FontWeight.w800 : FontWeight.w600,
                             color: isDark
                                 ? AppColors.textPrimaryDark
                                 : AppColors.textPrimaryLight,
                           ),
                         ),
                       ),
-                      if (conv.peer.verified) ...[
+                      if (peer.verified) ...[
                         const SizedBox(width: 4),
                         const VerifiedBadge(size: 14),
                       ],
-                      const SizedBox(width: 8),
+                      const Spacer(),
                       Text(
-                        DateFormatter.formatRelative(conv.lastMessageAt),
+                        DateFormatter.formatRelative(conversation.lastMessageAt),
                         style: TextStyle(
-                          fontSize: 11,
-                          color: timeColor,
+                          fontSize: 11.5,
                           fontWeight:
-                              hasUnread ? FontWeight.w600 : FontWeight.w400,
+                              hasUnread ? FontWeight.w700 : FontWeight.w400,
+                          color: hasUnread
+                              ? AppColors.primary
+                              : (isDark
+                                  ? AppColors.textMutedDark
+                                  : AppColors.textMutedLight),
                         ),
                       ),
                     ],
@@ -233,46 +302,52 @@ class _ConversationTile extends StatelessWidget {
                     children: [
                       Expanded(
                         child: Text(
-                          conv.lastMessageText.isEmpty
-                              ? 'Suhbat boshlandi'
-                              : conv.lastMessageText,
+                          preview,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 12.5,
+                            fontSize: 13,
+                            fontStyle: isTyping
+                                ? FontStyle.italic
+                                : FontStyle.normal,
                             fontWeight:
                                 hasUnread ? FontWeight.w600 : FontWeight.w400,
-                            color: previewColor,
+                            color: isTyping
+                                ? AppColors.primary
+                                : (hasUnread
+                                    ? (isDark
+                                        ? AppColors.textPrimaryDark
+                                        : AppColors.textPrimaryLight)
+                                    : (isDark
+                                        ? AppColors.textSecondaryDark
+                                        : AppColors.textSecondaryLight)),
                           ),
                         ),
                       ),
-                      AnimatedSize(
-                        duration: const Duration(milliseconds: 180),
-                        curve: Curves.easeOut,
-                        child: hasUnread
-                            ? Container(
-                                margin: const EdgeInsets.only(left: 8),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppColors.primary,
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Text(
-                                  conv.unreadCount > 99
-                                      ? '99+'
-                                      : '${conv.unreadCount}',
-                                  style: const TextStyle(
-                                    color: AppColors.onPrimary,
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              )
-                            : const SizedBox.shrink(),
-                      ),
+                      if (hasUnread) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.primary,
+                            borderRadius:
+                                BorderRadius.circular(AppTheme.radiusFull),
+                          ),
+                          child: Text(
+                            conversation.unreadCount > 99
+                                ? '99+'
+                                : '${conversation.unreadCount}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.onPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ],

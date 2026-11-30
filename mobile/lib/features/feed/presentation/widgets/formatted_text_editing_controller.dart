@@ -12,6 +12,14 @@ class FormattedTextEditingController extends TextEditingController {
   static final RegExp _inlineRegex = RegExp(
     r'(\*\*[^\*\n]+?\*\*)|(?<!\*)(\*[^\*\n]+?\*)(?!\*)|(`[^`\n]+?`)|(\[[^\]\n]+\]\([^\)\n]+\))',
   );
+  static final RegExp _numberedHeadingRegex = RegExp(r'^\d+[\.\)]\s+');
+  static final RegExp _linkRegex = RegExp(r'^\[([^\]]+)\]\(([^\)]+)\)$');
+
+  String? _cachedText;
+  TextStyle? _cachedBaseStyle;
+  bool? _cachedDark;
+  TextRange? _cachedComposing;
+  TextSpan? _cachedSpan;
 
   @override
   TextSpan buildTextSpan({
@@ -19,14 +27,34 @@ class FormattedTextEditingController extends TextEditingController {
     TextStyle? style,
     required bool withComposing,
   }) {
-    isDark = Theme.of(context).brightness == Brightness.dark;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final baseStyle = style ?? const TextStyle(fontSize: 16, height: 1.5);
     final text = value.text;
     if (text.isEmpty) {
       return TextSpan(text: '', style: baseStyle);
     }
 
-    final children = <InlineSpan>[];
+    final effectiveComposing =
+        (withComposing &&
+                value.isComposingRangeValid &&
+                !value.composing.isCollapsed)
+            ? value.composing
+            : TextRange.empty;
+
+    if (_cachedSpan != null &&
+        _cachedText == text &&
+        _cachedBaseStyle == baseStyle &&
+        _cachedDark == dark &&
+        _cachedComposing == effectiveComposing) {
+      return _cachedSpan!;
+    }
+
+    final markerColor =
+        (baseStyle.color ?? (dark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight))
+            .withAlpha(45);
+    final headingColor =
+        dark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight;
+    final children = <TextSpan>[];
     final lines = text.split('\n');
 
     for (int i = 0; i < lines.length; i++) {
@@ -38,7 +66,7 @@ class FormattedTextEditingController extends TextEditingController {
           TextSpan(
             text: '## ',
             style: baseStyle.copyWith(
-              color: (baseStyle.color ?? AppColors.textPrimaryLight).withAlpha(45),
+              color: markerColor,
               fontWeight: FontWeight.normal,
               fontSize: 11,
             ),
@@ -49,15 +77,16 @@ class FormattedTextEditingController extends TextEditingController {
           baseStyle.copyWith(
             fontWeight: FontWeight.w800,
             fontSize: (baseStyle.fontSize ?? 16) + 3,
-            color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
+            color: headingColor,
           ),
+          dark,
         ));
       } else if (line.startsWith('### ')) {
         children.add(
           TextSpan(
             text: '### ',
             style: baseStyle.copyWith(
-              color: (baseStyle.color ?? AppColors.textPrimaryLight).withAlpha(45),
+              color: markerColor,
               fontWeight: FontWeight.normal,
               fontSize: 10,
             ),
@@ -68,14 +97,15 @@ class FormattedTextEditingController extends TextEditingController {
           baseStyle.copyWith(
             fontWeight: FontWeight.w700,
             fontSize: (baseStyle.fontSize ?? 16) + 1.5,
-            color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
+            color: headingColor,
           ),
+          dark,
         ));
       } else if (line.startsWith('> ') || line.startsWith('>')) {
         final prefix = line.startsWith('> ') ? '> ' : '>';
         children.add(
           TextSpan(
-            text: '$prefix ',
+            text: prefix,
             style: baseStyle.copyWith(
               color: AppColors.primary.withAlpha(120),
               fontWeight: FontWeight.w600,
@@ -87,8 +117,9 @@ class FormattedTextEditingController extends TextEditingController {
           line.substring(prefix.length),
           baseStyle.copyWith(
             fontStyle: FontStyle.italic,
-            color: isDark ? AppColors.primaryLight : AppColors.primaryDark,
+            color: dark ? AppColors.primaryLight : AppColors.primaryDark,
           ),
+          dark,
         ));
       } else if (line.startsWith('• ') || line.startsWith('- ')) {
         final prefix = line.startsWith('• ') ? '• ' : '- ';
@@ -101,33 +132,104 @@ class FormattedTextEditingController extends TextEditingController {
             ),
           ),
         );
-        children.addAll(_parseInline(line.substring(prefix.length), baseStyle));
-      } else if (RegExp(r'^\d+[\.\)]\s+').hasMatch(line) && line.length < 120) {
+        children.addAll(_parseInline(
+          line.substring(prefix.length),
+          baseStyle,
+          dark,
+        ));
+      } else if (_numberedHeadingRegex.hasMatch(line) && line.length < 120) {
         // Automatically style numbered section headings as bold headings!
         children.addAll(_parseInline(
           line,
           baseStyle.copyWith(
             fontWeight: FontWeight.w800,
             fontSize: (baseStyle.fontSize ?? 16) + 1.5,
-            color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
+            color: headingColor,
           ),
+          dark,
         ));
       } else {
-        children.addAll(_parseInline(line, baseStyle));
+        children.addAll(_parseInline(line, baseStyle, dark));
       }
 
       if (!isLast) {
-        children.add(const TextSpan(text: '\n'));
+        children.add(TextSpan(text: '\n', style: baseStyle));
       }
     }
 
-    return TextSpan(children: children, style: baseStyle);
+    final finalChildren = effectiveComposing != TextRange.empty
+        ? _applyComposingUnderline(children, effectiveComposing, baseStyle)
+        : children;
+
+    final result = TextSpan(children: finalChildren, style: baseStyle);
+    _cachedText = text;
+    _cachedBaseStyle = baseStyle;
+    _cachedDark = dark;
+    _cachedComposing = effectiveComposing;
+    _cachedSpan = result;
+    return result;
   }
 
-  List<InlineSpan> _parseInline(String text, TextStyle baseStyle) {
+  List<TextSpan> _applyComposingUnderline(
+    List<TextSpan> spans,
+    TextRange composing,
+    TextStyle baseStyle,
+  ) {
+    final result = <TextSpan>[];
+    int offset = 0;
+
+    for (final span in spans) {
+      final spanText = span.text ?? '';
+      final len = spanText.length;
+      final spanStart = offset;
+      final spanEnd = offset + len;
+      offset = spanEnd;
+
+      if (len == 0 || spanEnd <= composing.start || spanStart >= composing.end) {
+        result.add(span);
+        continue;
+      }
+
+      final overlapStart =
+          composing.start > spanStart ? composing.start - spanStart : 0;
+      final overlapEnd =
+          composing.end < spanEnd ? composing.end - spanStart : len;
+      final spanStyle = span.style ?? baseStyle;
+
+      if (overlapStart > 0) {
+        result.add(
+          TextSpan(text: spanText.substring(0, overlapStart), style: spanStyle),
+        );
+      }
+      result.add(
+        TextSpan(
+          text: spanText.substring(overlapStart, overlapEnd),
+          style: spanStyle.copyWith(decoration: TextDecoration.underline),
+        ),
+      );
+      if (overlapEnd < len) {
+        result.add(
+          TextSpan(text: spanText.substring(overlapEnd), style: spanStyle),
+        );
+      }
+    }
+
+    return result;
+  }
+
+  List<TextSpan> _parseInline(String text, TextStyle baseStyle, bool dark) {
     if (text.isEmpty) return const [];
-    final spans = <InlineSpan>[];
+    final spans = <TextSpan>[];
     int lastMatchEnd = 0;
+    final markerColor =
+        (baseStyle.color ?? (dark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight))
+            .withAlpha(40);
+    final markerStyle = baseStyle.copyWith(
+      color: markerColor,
+      fontWeight: FontWeight.normal,
+      fontStyle: FontStyle.normal,
+      fontSize: (baseStyle.fontSize ?? 16) * 0.75,
+    );
 
     for (final match in _inlineRegex.allMatches(text)) {
       if (match.start > lastMatchEnd) {
@@ -141,67 +243,41 @@ class FormattedTextEditingController extends TextEditingController {
       if (match.group(1) != null) {
         // Bold: **text**
         final content = matchedText.substring(2, matchedText.length - 2);
-        spans.add(TextSpan(
-          text: '**',
-          style: baseStyle.copyWith(
-            color: (baseStyle.color ?? AppColors.textPrimaryLight).withAlpha(40),
-            fontWeight: FontWeight.normal,
-            fontSize: (baseStyle.fontSize ?? 16) * 0.75,
-          ),
-        ));
+        spans.add(TextSpan(text: '**', style: markerStyle));
         spans.add(TextSpan(
           text: content,
           style: baseStyle.copyWith(fontWeight: FontWeight.w800),
         ));
-        spans.add(TextSpan(
-          text: '**',
-          style: baseStyle.copyWith(
-            color: (baseStyle.color ?? AppColors.textPrimaryLight).withAlpha(40),
-            fontWeight: FontWeight.normal,
-            fontSize: (baseStyle.fontSize ?? 16) * 0.75,
-          ),
-        ));
+        spans.add(TextSpan(text: '**', style: markerStyle));
       } else if (match.group(2) != null) {
         // Italic: *text*
         final content = matchedText.substring(1, matchedText.length - 1);
-        spans.add(TextSpan(
-          text: '*',
-          style: baseStyle.copyWith(
-            color: (baseStyle.color ?? AppColors.textPrimaryLight).withAlpha(40),
-            fontStyle: FontStyle.normal,
-            fontSize: (baseStyle.fontSize ?? 16) * 0.75,
-          ),
-        ));
+        spans.add(TextSpan(text: '*', style: markerStyle));
         spans.add(TextSpan(
           text: content,
           style: baseStyle.copyWith(fontStyle: FontStyle.italic),
         ));
-        spans.add(TextSpan(
-          text: '*',
-          style: baseStyle.copyWith(
-            color: (baseStyle.color ?? AppColors.textPrimaryLight).withAlpha(40),
-            fontStyle: FontStyle.normal,
-            fontSize: (baseStyle.fontSize ?? 16) * 0.75,
-          ),
-        ));
+        spans.add(TextSpan(text: '*', style: markerStyle));
       } else if (match.group(3) != null) {
-        // Code: `code`
+        // Code: `code` (preserve backticks dimmed for 1:1 length invariant)
         final content = matchedText.substring(1, matchedText.length - 1);
-        spans.add(TextSpan(
-          text: content,
-          style: baseStyle.copyWith(
-            fontFamily: 'monospace',
-            backgroundColor: isDark
-                ? AppColors.surfaceDarkElevated
-                : AppColors.surfaceLightElevated,
-            color: AppColors.primary,
-          ),
-        ));
+        final codeStyle = baseStyle.copyWith(
+          fontFamily: 'monospace',
+          backgroundColor: dark
+              ? AppColors.surfaceDarkElevated
+              : AppColors.surfaceLightElevated,
+          color: AppColors.primary,
+        );
+        spans.add(TextSpan(text: '`', style: markerStyle));
+        spans.add(TextSpan(text: content, style: codeStyle));
+        spans.add(TextSpan(text: '`', style: markerStyle));
       } else if (match.group(4) != null) {
-        // Link: [title](url)
-        final linkMatch = RegExp(r'\[([^\]]+)\]\(([^\)]+)\)').firstMatch(matchedText);
+        // Link: [title](url) (preserve brackets & url dimmed for 1:1 length invariant)
+        final linkMatch = _linkRegex.firstMatch(matchedText);
         if (linkMatch != null) {
           final label = linkMatch.group(1) ?? '';
+          final url = linkMatch.group(2) ?? '';
+          spans.add(TextSpan(text: '[', style: markerStyle));
           spans.add(TextSpan(
             text: label,
             style: baseStyle.copyWith(
@@ -209,6 +285,7 @@ class FormattedTextEditingController extends TextEditingController {
               decoration: TextDecoration.underline,
             ),
           ));
+          spans.add(TextSpan(text: ']($url)', style: markerStyle));
         } else {
           spans.add(TextSpan(text: matchedText, style: baseStyle));
         }

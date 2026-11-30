@@ -30,6 +30,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _pushLikes = true;
   bool _pushComments = true;
   bool _pushFollows = true;
+  bool _isDeleting = false;
+  final Map<String, bool> _optimisticPrivacy = {};
+  final Set<String> _privacyInFlight = {};
 
   @override
   void initState() {
@@ -66,27 +69,53 @@ class _SettingsScreenState extends State<SettingsScreen> {
     bool? showOnlineStatus,
     bool? twoFactorEnabled,
   }) async {
+    final key = isPrivate != null
+        ? 'isPrivate'
+        : (showOnlineStatus != null ? 'showOnlineStatus' : 'twoFactorEnabled');
+    final value = isPrivate ?? showOnlineStatus ?? twoFactorEnabled;
+    if (value == null || _privacyInFlight.contains(key)) return;
+
+    setState(() {
+      _privacyInFlight.add(key);
+      _optimisticPrivacy[key] = value;
+    });
+
     try {
       await widget.authController.updateProfile(
         isPrivate: isPrivate,
         showOnlineStatus: showOnlineStatus,
         twoFactorEnabled: twoFactorEnabled,
       );
+      if (mounted) {
+        setState(() => _optimisticPrivacy.remove(key));
+      } else {
+        _optimisticPrivacy.remove(key);
+      }
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              e.toString().isNotEmpty
-                  ? e.toString()
-                  : 'Sozlamani saqlashda xatolik yuz berdi',
+      if (mounted) {
+        setState(() => _optimisticPrivacy.remove(key));
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                e.toString().isNotEmpty
+                    ? e.toString()
+                    : 'Sozlamani saqlashda xatolik yuz berdi',
+              ),
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: AppColors.dangerSurface,
             ),
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: AppColors.dangerSurface,
-          ),
-        );
+          );
+      } else {
+        _optimisticPrivacy.remove(key);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _privacyInFlight.remove(key));
+      } else {
+        _privacyInFlight.remove(key);
+      }
     }
   }
 
@@ -119,6 +148,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _deleteAccount() async {
+    if (_isDeleting) return;
     final confirmed = await AppConfirmDialog.show(
       context,
       title: 'Hisobni butunlay o\'chirish',
@@ -129,6 +159,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
     if (!confirmed || !mounted) return;
 
+    setState(() => _isDeleting = true);
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
 
@@ -154,6 +185,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             backgroundColor: AppColors.dangerSurface,
           ),
         );
+    } finally {
+      if (mounted) {
+        setState(() => _isDeleting = false);
+      } else {
+        _isDeleting = false;
+      }
     }
   }
 
@@ -201,7 +238,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           final currentMode = widget.themeController.themeMode;
 
           return ListView(
-            padding: const EdgeInsets.all(16),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              16,
+              16,
+              MediaQuery.paddingOf(context).bottom + 24,
+            ),
             physics: const BouncingScrollPhysics(),
             children: [
               _buildSectionTitle('Ko\'rinish va Mavzu', isDark),
@@ -249,19 +291,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 8),
               _buildDividedCard(isDark, [
                 _switchTile(
-                  value: user.isPrivate,
+                  value: _optimisticPrivacy['isPrivate'] ?? user.isPrivate,
                   title: 'Yopiq profil (Private)',
                   subtitle: 'Postlaringiz faqat obunachilarga ko\'rinadi',
                   onChanged: (v) => _updatePrivacy(isPrivate: v),
                 ),
                 _switchTile(
-                  value: user.showOnlineStatus,
+                  value: _optimisticPrivacy['showOnlineStatus'] ??
+                      user.showOnlineStatus,
                   title: 'Onlayn holatni ko\'rsatish',
                   subtitle: 'Xabarlarda faollik nuqtasi ko\'rinadi',
                   onChanged: (v) => _updatePrivacy(showOnlineStatus: v),
                 ),
                 _switchTile(
-                  value: user.twoFactorEnabled,
+                  value: _optimisticPrivacy['twoFactorEnabled'] ??
+                      user.twoFactorEnabled,
                   title: 'Ikki bosqichli himoya (2FA)',
                   subtitle: 'Kirishda qo\'shimcha xavfsizlik tekshiruvi',
                   onChanged: (v) => _updatePrivacy(twoFactorEnabled: v),
@@ -322,7 +366,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ]),
               const SizedBox(height: 24),
               OutlinedButton.icon(
-                onPressed: _deleteAccount,
+                onPressed: _isDeleting ? null : _deleteAccount,
                 style: OutlinedButton.styleFrom(
                   foregroundColor: AppColors.danger,
                   side: const BorderSide(color: AppColors.danger),
@@ -331,7 +375,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                   ),
                 ),
-                icon: const Icon(Icons.delete_forever_rounded, size: 18),
+                icon: _isDeleting
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppColors.danger,
+                        ),
+                      )
+                    : const Icon(Icons.delete_forever_rounded, size: 18),
                 label: const Text(
                   'Hisobni butunlay o\'chirish',
                   style: TextStyle(fontWeight: FontWeight.w700),
@@ -369,7 +422,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 24),
               Center(
                 child: Text(
-                  'Geters Mobile v1.0.0 · Bilim. Yangilik. Imkoniyat.',
+                  'Geters Mobile v1.0.1 · Bilim. Yangilik. Imkoniyat.',
                   style: TextStyle(
                     fontSize: 11.5,
                     color: isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
@@ -430,16 +483,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
     required Widget child,
     EdgeInsetsGeometry padding = const EdgeInsets.all(12),
   }) {
-    return Container(
-      padding: padding,
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+    return Material(
+      color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppTheme.radiusCard),
-        border: Border.all(
+        side: BorderSide(
           color: isDark ? AppColors.borderDark : AppColors.borderLight,
         ),
       ),
-      child: child,
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: padding,
+        child: child,
+      ),
     );
   }
 

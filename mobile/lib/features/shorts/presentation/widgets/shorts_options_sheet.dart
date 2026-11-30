@@ -39,6 +39,7 @@ class ShortsOptionsSheet {
 
     await showModalBottomSheet<void>(
       context: context,
+      useSafeArea: true,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (sheetCtx) {
@@ -74,10 +75,11 @@ class ShortsOptionsSheet {
                 decoration: BoxDecoration(
                   border: Border(top: BorderSide(color: borderColor)),
                 ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                     Center(
                       child: Container(
                         width: 36,
@@ -211,7 +213,7 @@ class ShortsOptionsSheet {
                                   confirmLabel: 'O\'chirish',
                                   isDanger: true,
                                 );
-                                if (!confirmed) return;
+                                if (!confirmed || !context.mounted) return;
                                 try {
                                   await feedController.deletePost(post.id);
                                   messenger.showSnackBar(
@@ -256,6 +258,7 @@ class ShortsOptionsSheet {
                     ),
                   ],
                 ),
+              ),
               ),
             );
           },

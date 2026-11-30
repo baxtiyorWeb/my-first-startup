@@ -4,6 +4,8 @@ import '../../../../core/theme/app_colors.dart';
 class CreatePostBottomToolbar extends StatelessWidget {
   final bool isDark;
   final bool isSubmitting;
+  final Listenable? focusListenable;
+  final bool Function()? hasFocusCheck;
   final VoidCallback onPickGallery;
   final VoidCallback onPickCamera;
   final VoidCallback onPickVideo;
@@ -14,6 +16,8 @@ class CreatePostBottomToolbar extends StatelessWidget {
     super.key,
     required this.isDark,
     required this.isSubmitting,
+    this.focusListenable,
+    this.hasFocusCheck,
     required this.onPickGallery,
     required this.onPickCamera,
     required this.onPickVideo,
@@ -36,43 +40,42 @@ class CreatePostBottomToolbar extends StatelessWidget {
             ),
           ),
         ),
-        child: SafeArea(
-          top: false,
-          child: SizedBox(
-            height: 50,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: [
-                IconButton(
-                  onPressed: isSubmitting ? null : onPickGallery,
-                  icon: const Icon(Icons.image_outlined, size: 22),
-                  color: iconColor,
-                  tooltip: 'Rasm tanlash',
-                ),
-                IconButton(
-                  onPressed: isSubmitting ? null : onPickCamera,
-                  icon: const Icon(Icons.photo_camera_outlined, size: 22),
-                  color: iconColor,
-                  tooltip: 'Kamera',
-                ),
-                IconButton(
-                  onPressed: isSubmitting ? null : onPickVideo,
-                  icon: const Icon(Icons.video_library_outlined, size: 22),
-                  color: iconColor,
-                  tooltip: 'Video tanlash',
-                ),
-                IconButton(
-                  onPressed: isSubmitting ? null : onAddCustomTopic,
-                  icon: const Icon(Icons.tag_rounded, size: 22),
-                  color: iconColor,
-                  tooltip: 'Teglar',
-                ),
-                _KeyboardDismissButton(
-                  iconColor: iconColor,
-                  onDismissKeyboard: onDismissKeyboard,
-                ),
-              ],
-            ),
+        child: SizedBox(
+          height: 50,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              IconButton(
+                onPressed: isSubmitting ? null : onPickGallery,
+                icon: const Icon(Icons.image_outlined, size: 22),
+                color: iconColor,
+                tooltip: 'Rasm tanlash',
+              ),
+              IconButton(
+                onPressed: isSubmitting ? null : onPickCamera,
+                icon: const Icon(Icons.photo_camera_outlined, size: 22),
+                color: iconColor,
+                tooltip: 'Kamera',
+              ),
+              IconButton(
+                onPressed: isSubmitting ? null : onPickVideo,
+                icon: const Icon(Icons.video_library_outlined, size: 22),
+                color: iconColor,
+                tooltip: 'Video tanlash',
+              ),
+              IconButton(
+                onPressed: isSubmitting ? null : onAddCustomTopic,
+                icon: const Icon(Icons.tag_rounded, size: 22),
+                color: iconColor,
+                tooltip: 'Teglar',
+              ),
+              _KeyboardDismissButton(
+                iconColor: iconColor,
+                focusListenable: focusListenable,
+                hasFocusCheck: hasFocusCheck,
+                onDismissKeyboard: onDismissKeyboard,
+              ),
+            ],
           ),
         ),
       ),
@@ -80,43 +83,39 @@ class CreatePostBottomToolbar extends StatelessWidget {
   }
 }
 
-/// Subscribes to `viewInsets.bottom` without rebuilding sibling toolbar buttons
-/// and skips rebuilds across intermediate keyboard animation pixel steps.
-class _KeyboardDismissButton extends StatefulWidget {
+/// Driven by FocusNode / FocusManager state rather than `MediaQuery.viewInsets`
+/// so it never triggers rebuilds during intermediate keyboard animation frames.
+class _KeyboardDismissButton extends StatelessWidget {
   final Color iconColor;
+  final Listenable? focusListenable;
+  final bool Function()? hasFocusCheck;
   final VoidCallback onDismissKeyboard;
 
   const _KeyboardDismissButton({
     required this.iconColor,
+    required this.focusListenable,
+    required this.hasFocusCheck,
     required this.onDismissKeyboard,
   });
 
   @override
-  State<_KeyboardDismissButton> createState() => _KeyboardDismissButtonState();
-}
-
-class _KeyboardDismissButtonState extends State<_KeyboardDismissButton> {
-  bool _hasKeyboard = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final hasKeyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
-    if (hasKeyboard != _hasKeyboard) {
-      _hasKeyboard = hasKeyboard;
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return IconButton(
-      onPressed: _hasKeyboard ? widget.onDismissKeyboard : null,
-      icon: Icon(
-        Icons.keyboard_hide_rounded,
-        size: 21,
-        color: _hasKeyboard ? widget.iconColor : widget.iconColor.withAlpha(80),
-      ),
-      tooltip: 'Klaviaturani yopish',
+    final listenable = focusListenable ?? FocusManager.instance;
+    return ListenableBuilder(
+      listenable: listenable,
+      builder: (context, _) {
+        final hasKeyboard = hasFocusCheck?.call() ??
+            (FocusManager.instance.primaryFocus?.hasPrimaryFocus ?? false);
+        return IconButton(
+          onPressed: hasKeyboard ? onDismissKeyboard : null,
+          icon: Icon(
+            Icons.keyboard_hide_rounded,
+            size: 21,
+            color: hasKeyboard ? iconColor : iconColor.withAlpha(80),
+          ),
+          tooltip: 'Klaviaturani yopish',
+        );
+      },
     );
   }
 }

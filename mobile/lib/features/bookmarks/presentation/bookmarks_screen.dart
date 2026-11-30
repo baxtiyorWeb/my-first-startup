@@ -48,6 +48,7 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
                   widget.feedController.loadBookmarks(forceRefresh: true),
               color: AppColors.primary,
               child: ListView(
+                padding: EdgeInsets.zero,
                 physics: const AlwaysScrollableScrollPhysics(
                   parent: BouncingScrollPhysics(),
                 ),

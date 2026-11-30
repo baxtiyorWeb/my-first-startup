@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'package:http/http.dart' as http;
 import '../constants/api_constants.dart';
 
@@ -37,7 +38,10 @@ bool isConnectivityFailure(Object error) {
 
 /// Centralized authenticated HTTP client for all Geters mobile repositories.
 class ApiClient {
+  static const int _isolateDecodeThresholdBytes = 24 * 1024;
+
   final http.Client _client;
+  final bool _ownsClient;
   final String baseUrl;
   String? authToken;
   void Function()? onUnauthorized;
@@ -47,10 +51,17 @@ class ApiClient {
     this.baseUrl = ApiConstants.baseUrl,
     this.authToken,
     this.onUnauthorized,
-  }) : _client = client ?? http.Client();
+  })  : _ownsClient = client == null,
+        _client = client ?? http.Client();
 
   void setAuthToken(String? token) {
     authToken = token;
+  }
+
+  void close() {
+    if (_ownsClient) {
+      _client.close();
+    }
   }
 
   Map<String, String> _buildHeaders([Map<String, String>? extra]) {
@@ -78,10 +89,11 @@ class ApiClient {
     Map<String, String>? headers,
     Duration timeout = const Duration(seconds: 12),
   }) async {
+    final usedToken = authToken;
     final response = await _client
         .get(_buildUri(path, queryParameters), headers: _buildHeaders(headers))
         .timeout(timeout);
-    return _decodeResponse(response);
+    return _decodeResponse(response, usedToken: usedToken);
   }
 
   Future<Map<String, dynamic>> post(
@@ -90,6 +102,7 @@ class ApiClient {
     Map<String, String>? headers,
     Duration timeout = const Duration(seconds: 15),
   }) async {
+    final usedToken = authToken;
     final response = await _client
         .post(
           _buildUri(path),
@@ -97,7 +110,7 @@ class ApiClient {
           body: body != null ? json.encode(body) : null,
         )
         .timeout(timeout);
-    return _decodeResponse(response);
+    return _decodeResponse(response, usedToken: usedToken);
   }
 
   Future<Map<String, dynamic>> patch(
@@ -106,6 +119,7 @@ class ApiClient {
     Map<String, String>? headers,
     Duration timeout = const Duration(seconds: 15),
   }) async {
+    final usedToken = authToken;
     final response = await _client
         .patch(
           _buildUri(path),
@@ -113,7 +127,7 @@ class ApiClient {
           body: body != null ? json.encode(body) : null,
         )
         .timeout(timeout);
-    return _decodeResponse(response);
+    return _decodeResponse(response, usedToken: usedToken);
   }
 
   Future<Map<String, dynamic>> delete(
@@ -121,24 +135,53 @@ class ApiClient {
     Map<String, String>? headers,
     Duration timeout = const Duration(seconds: 12),
   }) async {
+    final usedToken = authToken;
     final response = await _client
         .delete(_buildUri(path), headers: _buildHeaders(headers))
         .timeout(timeout);
-    return _decodeResponse(response);
+    return _decodeResponse(response, usedToken: usedToken);
   }
 
-  Map<String, dynamic> _decodeResponse(http.Response response) {
+  /// Sends a multipart request reusing the persistent HTTP client with an
+  /// end-to-end timeout covering both headers and response body streaming.
+  Future<http.Response> sendMultipart(
+    http.MultipartRequest request, {
+    Duration timeout = const Duration(seconds: 60),
+  }) async {
+    if (authToken != null &&
+        authToken!.isNotEmpty &&
+        !request.headers.containsKey('Authorization')) {
+      request.headers['Authorization'] = 'Bearer $authToken';
+    }
+    return Future<http.Response>(() async {
+      final streamed = await _client.send(request);
+      return http.Response.fromStream(streamed);
+    }).timeout(timeout);
+  }
+
+  Future<Map<String, dynamic>> _decodeResponse(
+    http.Response response, {
+    required String? usedToken,
+  }) async {
     Map<String, dynamic>? decoded;
-    try {
-      final raw = json.decode(response.body);
-      if (raw is Map<String, dynamic>) {
-        decoded = raw;
+    final body = response.body;
+    if (body.isNotEmpty) {
+      try {
+        final dynamic raw = body.length > _isolateDecodeThresholdBytes
+            ? await Isolate.run(() => json.decode(body))
+            : json.decode(body);
+        if (raw is Map<String, dynamic>) {
+          decoded = raw;
+        }
+      } catch (_) {
+        // Non-JSON response
       }
-    } catch (_) {
-      // Non-JSON response
     }
 
-    if (response.statusCode == 401) {
+    if (response.statusCode == 401 &&
+        usedToken != null &&
+        usedToken.isNotEmpty &&
+        usedToken == authToken) {
       onUnauthorized?.call();
     }
 
@@ -150,7 +193,9 @@ class ApiClient {
 
     final errorObj = decoded?['error'];
     String? detailIssue;
-    if (errorObj is Map && errorObj['details'] is List && (errorObj['details'] as List).isNotEmpty) {
+    if (errorObj is Map &&
+        errorObj['details'] is List &&
+        (errorObj['details'] as List).isNotEmpty) {
       final firstDetail = (errorObj['details'] as List).first;
       if (firstDetail is Map && firstDetail['issue'] is String) {
         detailIssue = firstDetail['issue'] as String;

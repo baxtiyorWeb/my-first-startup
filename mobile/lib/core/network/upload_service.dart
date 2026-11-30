@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
@@ -5,6 +6,7 @@ import 'package:http_parser/http_parser.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:mime/mime.dart';
 import '../constants/api_constants.dart';
+import 'api_client.dart';
 
 class UploadException implements Exception {
   final String message;
@@ -73,8 +75,14 @@ class UploadServiceImpl implements UploadService {
   };
 
   final String _baseUrl;
+  final ApiClient? _apiClient;
+  final http.Client? _sharedClient;
 
-  UploadServiceImpl({this._baseUrl = ApiConstants.baseUrl});
+  UploadServiceImpl({
+    this._baseUrl = ApiConstants.baseUrl,
+    ApiClient? apiClient,
+  })  : _apiClient = apiClient,
+        _sharedClient = apiClient == null ? http.Client() : null;
 
   @override
   Future<ValidatedMediaFile> validateImage(XFile file) async {
@@ -173,8 +181,15 @@ class UploadServiceImpl implements UploadService {
         ),
       );
 
-      final streamed = await request.send().timeout(timeout);
-      final response = await http.Response.fromStream(streamed);
+      final http.Response response;
+      if (_apiClient != null) {
+        response = await _apiClient.sendMultipart(request, timeout: timeout);
+      } else {
+        response = await Future<http.Response>(() async {
+          final streamed = await _sharedClient!.send(request);
+          return http.Response.fromStream(streamed);
+        }).timeout(timeout);
+      }
       final decoded = json.decode(response.body) as Map<String, dynamic>?;
 
       if (response.statusCode >= 200 &&

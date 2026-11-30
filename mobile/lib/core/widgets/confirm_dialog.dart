@@ -18,6 +18,7 @@ class AppConfirmDialog {
     final result = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         backgroundColor: isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLight,
         surfaceTintColor: Colors.transparent,
         actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),

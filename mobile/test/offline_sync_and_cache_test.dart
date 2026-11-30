@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mobile/core/cache/local_cache_store.dart';
 import 'package:mobile/core/network/api_client.dart';
+import 'package:mobile/core/network/sse_parser.dart';
 import 'package:mobile/core/sync/offline_action_queue.dart';
 import 'package:mobile/core/sync/pending_action.dart';
 import 'package:mobile/features/feed/data/feed_controller.dart';
@@ -411,5 +412,54 @@ void main() {
     await store.clearUserScope('user_a');
     store.setUserScope('user_a');
     expect(await store.readJson('posts_all_latest', allowStale: true), isNull);
+  });
+
+  test('PostActionController notifierFor scopes notifications, LocalCacheStore.invalidate cleans index, and SseFrameParser caps runaway buffer', () async {
+    final mockHttp = MockClient((req) async {
+      return http.Response(
+        jsonEncode({'success': true, 'data': {'isLiked': true, 'likesCount': 5}}),
+        200,
+      );
+    });
+    final ctrl = PostActionController(
+      repository: PostActionRepository(
+        apiClient: ApiClient(client: mockHttp, baseUrl: 'http://localhost:3000/api'),
+      ),
+    );
+    addTearDown(ctrl.dispose);
+
+    final postA = _samplePost(id: 'scoped_a', likesCount: 4);
+    final postB = _samplePost(id: 'scoped_b', likesCount: 9);
+    ctrl.ingestPosts([postA, postB]);
+
+    int aNotifies = 0;
+    int bNotifies = 0;
+    final notifierA = ctrl.notifierFor('scoped_a');
+    final notifierB = ctrl.notifierFor('scoped_b');
+    void listenerA() => aNotifies++;
+    void listenerB() => bNotifies++;
+    notifierA.addListener(listenerA);
+    notifierB.addListener(listenerB);
+    addTearDown(() {
+      notifierA.removeListener(listenerA);
+      notifierB.removeListener(listenerB);
+    });
+
+    await ctrl.toggleLike(postA);
+    expect(aNotifies, 1);
+    expect(bNotifies, 0);
+
+    final cache = LocalCacheStore(userScope: 'scope_clean');
+    await cache.writeJson('key_1', {'ok': true}, ttl: const Duration(minutes: 5));
+    expect((await cache.readJson('key_1'))?.data, {'ok': true});
+    await cache.invalidate('key_1');
+    expect(await cache.readJson('key_1', allowStale: true), isNull);
+
+    final parser = SseFrameParser();
+    final oversized = List.filled(SseFrameParser.maxBufferLength + 128, 'x').join();
+    expect(parser.add(oversized), isEmpty);
+    final recovered = parser.add('\n\nevent: ping:ok\ndata: {"ok":true}\n\n');
+    expect(recovered, hasLength(1));
+    expect(recovered.single.type, 'ping:ok');
   });
 }

@@ -58,7 +58,7 @@ class ProfileCoverBanner extends StatelessWidget {
             ),
           )
         else
-          RepaintBoundary(
+          const RepaintBoundary(
             child: CustomPaint(
               painter: _TechWavePainter(),
             ),
@@ -152,6 +152,8 @@ class ProfileCoverBanner extends StatelessWidget {
 }
 
 class _TechWavePainter extends CustomPainter {
+  const _TechWavePainter();
+
   @override
   void paint(Canvas canvas, Size size) {
     // Ambient radial glow on top-right

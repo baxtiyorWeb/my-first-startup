@@ -28,10 +28,21 @@ class RevenueCatService {
   static const String googleApiKey =
       String.fromEnvironment('REVENUECAT_GOOGLE_API_KEY');
 
-  bool _configured = false;
-  String? _appUserId;
+  static bool _configured = false;
+  static String? _appUserId;
 
   bool get isConfigured => googleApiKey.isNotEmpty && !kIsWeb;
+
+  static Future<void> logOut() async {
+    if (!_configured || kIsWeb) return;
+    try {
+      await Purchases.logOut();
+    } catch (_) {
+      // Ignore if anonymous or SDK not active
+    } finally {
+      _appUserId = null;
+    }
+  }
 
   Future<void> _ensureConfigured(String appUserId) async {
     if (!isConfigured) {

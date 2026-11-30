@@ -14,17 +14,12 @@ abstract class AppTheme {
   static const double radiusXl = AppRadius.xl;
   static const double radiusFull = AppRadius.full;
 
-  static const PageTransitionsTheme _transitionsTheme = PageTransitionsTheme(
-    builders: {
-      TargetPlatform.android: _SlideFadePageTransitionsBuilder(),
-      TargetPlatform.iOS: _SlideFadePageTransitionsBuilder(),
-      TargetPlatform.linux: _SlideFadePageTransitionsBuilder(),
-      TargetPlatform.macOS: _SlideFadePageTransitionsBuilder(),
-      TargetPlatform.windows: _SlideFadePageTransitionsBuilder(),
-    },
-  );
+  static const PageTransitionsTheme _transitionsTheme = PageTransitionsTheme();
 
-  static ThemeData get lightTheme {
+  static final ThemeData lightTheme = _buildLightTheme();
+  static final ThemeData darkTheme = _buildDarkTheme();
+
+  static ThemeData _buildLightTheme() {
     final shapeCard = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(radiusCard),
       side: const BorderSide(color: AppColors.borderLight, width: 1),
@@ -213,7 +208,7 @@ abstract class AppTheme {
     );
   }
 
-  static ThemeData get darkTheme {
+  static ThemeData _buildDarkTheme() {
     final shapeCard = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(radiusCard),
       side: const BorderSide(color: AppColors.borderDarkElevated, width: 1),
@@ -223,6 +218,8 @@ abstract class AppTheme {
       useMaterial3: true,
       brightness: Brightness.dark,
       splashFactory: InkRipple.splashFactory,
+      splashColor: AppColors.primary.withAlpha(48),
+      highlightColor: AppColors.primarySurfaceDark,
       pageTransitionsTheme: _transitionsTheme,
       colorScheme: const ColorScheme.dark(
         primary: AppColors.primary,
@@ -314,22 +311,6 @@ abstract class AppTheme {
           borderRadius: BorderRadius.circular(radiusFull),
         ),
       ),
-      textSelectionTheme: TextSelectionThemeData(
-        cursorColor: AppColors.primaryLight,
-        selectionColor: AppColors.primaryLight.withAlpha(64),
-        selectionHandleColor: AppColors.primaryLight,
-      ),
-      progressIndicatorTheme: const ProgressIndicatorThemeData(
-        color: AppColors.primaryLight,
-      ),
-      textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(
-          foregroundColor: AppColors.primaryLight,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(radiusMd),
-          ),
-        ),
-      ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: AppColors.surfaceDarkElevated,
@@ -354,34 +335,65 @@ abstract class AppTheme {
           borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
         ),
       ),
-    );
-  }
-}
-
-class _SlideFadePageTransitionsBuilder extends PageTransitionsBuilder {
-  const _SlideFadePageTransitionsBuilder();
-
-  @override
-  Widget buildTransitions<T>(
-    PageRoute<T> route,
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-    Widget child,
-  ) {
-    final curved = CurvedAnimation(
-      parent: animation,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
-    );
-    return FadeTransition(
-      opacity: curved,
-      child: SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(0.05, 0.0),
-          end: Offset.zero,
-        ).animate(curved),
-        child: child,
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: AppColors.primary,
+        selectionColor: AppColors.primary.withAlpha(72),
+        selectionHandleColor: AppColors.primary,
+      ),
+      progressIndicatorTheme: const ProgressIndicatorThemeData(
+        color: AppColors.primary,
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: AppColors.primary,
+          overlayColor: AppColors.primarySurfaceDark,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(radiusMd),
+          ),
+        ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: AppColors.primary,
+          foregroundColor: AppColors.onPrimary,
+          overlayColor: AppColors.primaryLight,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(radiusFull),
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: AppColors.primary,
+          overlayColor: AppColors.primarySurfaceDark,
+          side: const BorderSide(color: AppColors.borderDarkElevated),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(radiusFull),
+          ),
+        ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return AppColors.primary;
+            }
+            if (states.contains(WidgetState.pressed)) {
+              return AppColors.primarySurfaceDark;
+            }
+            return AppColors.surfaceDarkElevated;
+          }),
+          foregroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return AppColors.onPrimary;
+            }
+            return AppColors.textPrimaryDark;
+          }),
+          side: const WidgetStatePropertyAll(
+            BorderSide(color: AppColors.borderDarkElevated),
+          ),
+        ),
       ),
     );
   }

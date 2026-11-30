@@ -4,6 +4,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/widgets/badge_chip.dart';
 import '../../../core/widgets/empty_state.dart';
+import '../../../core/widgets/keyboard_inset_padding.dart';
 import '../data/cheatsheet_data.dart';
 import '../models/cheatsheet.dart';
 import 'cheatsheet_detail_screen.dart';
@@ -17,7 +18,9 @@ class CheatSheetsScreen extends StatefulWidget {
 
 class _CheatSheetsScreenState extends State<CheatSheetsScreen> {
   final TextEditingController _searchController = TextEditingController();
+  final ValueNotifier<String> _queryNotifier = ValueNotifier<String>('');
   String _selectedCategory = 'Barchasi';
+  bool _isOpeningDetail = false;
 
   static const List<String> _categories = [
     'Barchasi',
@@ -28,8 +31,14 @@ class _CheatSheetsScreenState extends State<CheatSheetsScreen> {
 
   @override
   void dispose() {
+    _queryNotifier.dispose();
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    _queryNotifier.value = '';
   }
 
   @override
@@ -37,6 +46,7 @@ class _CheatSheetsScreenState extends State<CheatSheetsScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
         title: Text(
           'Qo\'llanmalar & Cheat Sheet',
@@ -51,33 +61,38 @@ class _CheatSheetsScreenState extends State<CheatSheetsScreen> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            child: ValueListenableBuilder<TextEditingValue>(
-              valueListenable: _searchController,
-              builder: (context, value, _) {
-                return TextField(
-                  controller: _searchController,
-                  textInputAction: TextInputAction.search,
-                  decoration: InputDecoration(
-                    hintText: 'Buyruq yoki qo\'llanma qidirish...',
-                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                    suffixIcon: value.text.isNotEmpty
-                        ? IconButton(
-                            onPressed: () => _searchController.clear(),
-                            icon: const Icon(Icons.close_rounded, size: 18),
-                            visualDensity: VisualDensity.compact,
-                          )
-                        : null,
-                    isDense: true,
-                    filled: true,
-                    fillColor:
-                        isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                  ),
-                );
+            child: TextField(
+              controller: _searchController,
+              onChanged: (v) {
+                final next = v.trim().toLowerCase();
+                if (_queryNotifier.value != next) {
+                  _queryNotifier.value = next;
+                }
               },
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                hintText: 'Buyruq yoki qo\'llanma qidirish...',
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _searchController,
+                  builder: (context, value, _) {
+                    if (value.text.isEmpty) return const SizedBox.shrink();
+                    return IconButton(
+                      onPressed: _clearSearch,
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      visualDensity: VisualDensity.compact,
+                    );
+                  },
+                ),
+                isDense: true,
+                filled: true,
+                fillColor:
+                    isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+              ),
             ),
           ),
           SingleChildScrollView(
@@ -99,10 +114,9 @@ class _CheatSheetsScreenState extends State<CheatSheetsScreen> {
           ),
           const SizedBox(height: 8),
           Expanded(
-            child: ValueListenableBuilder<TextEditingValue>(
-              valueListenable: _searchController,
-              builder: (context, value, _) {
-                final q = value.text.trim().toLowerCase();
+            child: ValueListenableBuilder<String>(
+              valueListenable: _queryNotifier,
+              builder: (context, q, _) {
                 final filtered = CheatSheetsData.list.where((sheet) {
                   final matchesCat = _selectedCategory == 'Barchasi' ||
                       sheet.category == _selectedCategory;
@@ -123,7 +137,7 @@ class _CheatSheetsScreenState extends State<CheatSheetsScreen> {
                         'Qidiruv so\'rovingizga mos buyruq yoki qo\'llanma topilmadi.',
                     actionText: 'Tozalash',
                     onAction: () {
-                      _searchController.clear();
+                      _clearSearch();
                       if (_selectedCategory != 'Barchasi') {
                         setState(() => _selectedCategory = 'Barchasi');
                       }
@@ -132,13 +146,20 @@ class _CheatSheetsScreenState extends State<CheatSheetsScreen> {
                 }
 
                 return ListView.builder(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
                   physics: const BouncingScrollPhysics(),
-                  itemCount: filtered.length,
-                  itemBuilder: (context, index) =>
-                      _buildSheetCard(context, filtered[index], isDark),
+                  itemCount: filtered.length + 1,
+                  itemBuilder: (context, index) {
+                    if (index == filtered.length) {
+                      return const KeyboardInsetPadding(
+                        includeBottomSafeArea: true,
+                        child: SizedBox(height: 16),
+                      );
+                    }
+                    return _buildSheetCard(context, filtered[index], isDark);
+                  },
                 );
               },
             ),
@@ -161,11 +182,19 @@ class _CheatSheetsScreenState extends State<CheatSheetsScreen> {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => CheatSheetDetailScreen(sheet: item),
-            ),
-          ),
+          onTap: () async {
+            if (_isOpeningDetail) return;
+            _isOpeningDetail = true;
+            try {
+              await Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => CheatSheetDetailScreen(sheet: item),
+                ),
+              );
+            } finally {
+              _isOpeningDetail = false;
+            }
+          },
           borderRadius: BorderRadius.circular(AppTheme.radiusLg),
           child: Padding(
             padding: const EdgeInsets.all(16),

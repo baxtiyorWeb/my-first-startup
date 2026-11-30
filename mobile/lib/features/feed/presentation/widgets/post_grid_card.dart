@@ -94,47 +94,60 @@ class PostGridCard extends StatelessWidget {
                 ),
               ),
             ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                GestureDetector(
-                  onTap: () => feedController.toggleLike(resolved.id),
-                  child: Row(
-                    children: [
-                      Icon(
-                        resolved.isLiked ? Icons.favorite : Icons.favorite_border,
-                        size: 14,
-                        color: resolved.isLiked ? AppColors.like : muted,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        '${resolved.likesCount}',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: resolved.isLiked ? AppColors.like : muted,
+            ValueListenableBuilder(
+              valueListenable:
+                  feedController.actionController.notifierFor(post.id),
+              builder: (context, _, _) {
+                final latest = feedController.resolvePost(post);
+                return Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    GestureDetector(
+                      onTap: () => feedController.toggleLike(latest.id),
+                      behavior: HitTestBehavior.opaque,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            Icon(
+                              latest.isLiked
+                                  ? Icons.favorite
+                                  : Icons.favorite_border,
+                              size: 14,
+                              color: latest.isLiked ? AppColors.like : muted,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '${latest.likesCount}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: latest.isLiked ? AppColors.like : muted,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
-                  ),
-                ),
-                Row(
-                  children: [
-                    Icon(
-                      Icons.chat_bubble_outline,
-                      size: 13,
-                      color: muted,
                     ),
-                    const SizedBox(width: 4),
-                    Text(
-                      '${resolved.commentsCount}',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: muted,
-                      ),
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.chat_bubble_outline,
+                          size: 13,
+                          color: muted,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '${latest.commentsCount}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: muted,
+                          ),
+                        ),
+                      ],
                     ),
                   ],
-                ),
-              ],
+                );
+              },
             ),
           ],
         ),

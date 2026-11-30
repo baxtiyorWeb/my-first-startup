@@ -4,8 +4,10 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import androidx.core.view.WindowCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -16,10 +18,23 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        private const val MAX_THUMB_FILES = 60
+        private const val MAX_THUMB_BYTES = 15L * 1024L * 1024L
+    }
+
     private val thumbnailChannelName = "com.geters.mobile/video_thumbnail"
     private val shareChannelName = "com.geters.mobile/share"
-    private val thumbnailExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val thumbnailExecutor: ExecutorService = Executors.newFixedThreadPool(2)
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        super.onCreate(savedInstanceState)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -35,7 +50,9 @@ class MainActivity : FlutterActivity() {
                     thumbnailExecutor.execute {
                         val bytes = loadOrExtractThumbnail(url, maxWidth.coerceIn(120, 1440))
                         mainHandler.post {
-                            result.success(bytes)
+                            if (!isDestroyed && !isFinishing) {
+                                result.success(bytes)
+                            }
                         }
                     }
                 } else {
@@ -81,6 +98,7 @@ class MainActivity : FlutterActivity() {
         val cacheFile = File(cacheDir, "$cacheKey.jpg")
         if (cacheFile.exists() && cacheFile.length() > 0L) {
             return try {
+                cacheFile.setLastModified(System.currentTimeMillis())
                 cacheFile.readBytes()
             } catch (_: Exception) {
                 null
@@ -133,6 +151,7 @@ class MainActivity : FlutterActivity() {
                 cacheFile.writeBytes(bytes)
                 tmpFile.delete()
             }
+            pruneThumbCache(cacheDir)
             bytes
         } catch (_: Exception) {
             null
@@ -149,12 +168,35 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun pruneThumbCache(cacheDir: File) {
+        try {
+            val files = cacheDir.listFiles { file ->
+                file.isFile && file.name.endsWith(".jpg")
+            } ?: return
+            var totalBytes = files.sumOf { it.length() }
+            if (files.size <= MAX_THUMB_FILES && totalBytes <= MAX_THUMB_BYTES) return
+            val sorted = files.sortedBy { it.lastModified() }
+            var remainingCount = files.size
+            for (file in sorted) {
+                if (remainingCount <= MAX_THUMB_FILES && totalBytes <= MAX_THUMB_BYTES) break
+                val len = file.length()
+                if (file.delete()) {
+                    remainingCount--
+                    totalBytes -= len
+                }
+            }
+        } catch (_: Exception) {
+            // Ignore cleanup errors
+        }
+    }
+
     private fun sha256Hex(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         thumbnailExecutor.shutdownNow()
         super.onDestroy()
     }

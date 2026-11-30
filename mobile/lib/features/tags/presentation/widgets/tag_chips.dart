@@ -33,13 +33,17 @@ class SelectedTagChip extends StatelessWidget {
               color: isDark ? AppColors.surfaceDark : Colors.white,
             ),
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 2),
           GestureDetector(
+            behavior: HitTestBehavior.opaque,
             onTap: onRemove,
-            child: Icon(
-              Icons.close_rounded,
-              size: 16,
-              color: isDark ? AppColors.surfaceDark : Colors.white,
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Icon(
+                Icons.close_rounded,
+                size: 16,
+                color: isDark ? AppColors.surfaceDark : Colors.white,
+              ),
             ),
           ),
         ],
@@ -79,6 +83,7 @@ class SuggestionTagChip extends StatelessWidget {
         isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
 
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: disabled ? null : onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),

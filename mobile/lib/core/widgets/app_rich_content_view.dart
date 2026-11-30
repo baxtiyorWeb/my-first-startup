@@ -5,7 +5,7 @@ import '../utils/formatters.dart';
 
 /// Renders rich formatted post content (Headings, Bold, Italic, Quotes, Lists,
 /// Code blocks, and Links) supporting both semantic HTML and Markdown.
-class AppRichContentView extends StatelessWidget {
+class AppRichContentView extends StatefulWidget {
   final String content;
   final bool isDark;
   final TextStyle? baseStyle;
@@ -18,19 +18,55 @@ class AppRichContentView extends StatelessWidget {
   });
 
   @override
+  State<AppRichContentView> createState() => _AppRichContentViewState();
+}
+
+class _AppRichContentViewState extends State<AppRichContentView> {
+  static final RegExp _orderedListPrefixRegex = RegExp(r'^\d+\.\s+');
+  static final RegExp _listStripPrefixRegex = RegExp(r'^(?:[•\-]|(?:\d+\.))\s+');
+  static final RegExp _linkMatchRegex = RegExp(r'\[([^\]]+)\]\(([^\)]+)\)');
+  static final RegExp _inlineRegex = RegExp(
+    r'(\*\*[^\*\n]+?\*\*)|(?<!\*)(\*[^\*\n]+?\*)(?!\*)|(`[^`\n]+?`)|(\[[^\]\n]+\]\([^\)\n]+\))',
+  );
+
+  late String _trimmedRaw;
+  late List<_RichBlock> _blocks;
+
+  @override
+  void initState() {
+    super.initState();
+    _recomputeBlocks();
+  }
+
+  @override
+  void didUpdateWidget(covariant AppRichContentView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.content != oldWidget.content) {
+      _recomputeBlocks();
+    }
+  }
+
+  void _recomputeBlocks() {
+    _trimmedRaw = widget.content.trim();
+    if (_trimmedRaw.isEmpty) {
+      _blocks = const [];
+      return;
+    }
+    final markdown = ContentUtils.htmlToMarkdown(_trimmedRaw);
+    _blocks = _parseBlocks(markdown);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final raw = content.trim();
-    if (raw.isEmpty) return const SizedBox.shrink();
+    if (_trimmedRaw.isEmpty || _blocks.isEmpty) {
+      return const SizedBox.shrink();
+    }
 
-    // Convert HTML to Markdown first to have a single unified AST-like parser
-    final markdown = ContentUtils.htmlToMarkdown(raw);
-    final blocks = _parseBlocks(markdown);
-
-    final defaultStyle = baseStyle ??
+    final defaultStyle = widget.baseStyle ??
         TextStyle(
           fontSize: 15,
           height: 1.6,
-          color: isDark
+          color: widget.isDark
               ? AppColors.textSecondaryDark
               : AppColors.textSecondaryLight,
         );
@@ -39,7 +75,9 @@ class AppRichContentView extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
-        children: blocks.map((block) => _renderBlock(block, defaultStyle, context)).toList(),
+        children: _blocks
+            .map((block) => _renderBlock(block, defaultStyle, context))
+            .toList(),
       ),
     );
   }
@@ -107,9 +145,9 @@ class AppRichContentView extends StatelessWidget {
         flushList();
         final text = trimmed.startsWith('> ') ? trimmed.substring(2) : trimmed.substring(1);
         quoteBuffer.add(text.trim());
-      } else if (trimmed.startsWith('• ') || trimmed.startsWith('- ') || RegExp(r'^\d+\.\s+').hasMatch(trimmed)) {
+      } else if (trimmed.startsWith('• ') || trimmed.startsWith('- ') || _orderedListPrefixRegex.hasMatch(trimmed)) {
         flushQuote();
-        final itemText = trimmed.replaceFirst(RegExp(r'^(?:[•\-]|(?:\d+\.))\s+'), '');
+        final itemText = trimmed.replaceFirst(_listStripPrefixRegex, '');
         listBuffer.add(itemText.trim());
       } else if (trimmed.isEmpty) {
         flushList();
@@ -140,7 +178,7 @@ class AppRichContentView extends StatelessWidget {
               fontWeight: FontWeight.w800,
               height: 1.35,
               letterSpacing: -0.3,
-              color: isDark
+              color: widget.isDark
                   ? AppColors.textPrimaryDark
                   : AppColors.textPrimaryLight,
             ),
@@ -156,7 +194,7 @@ class AppRichContentView extends StatelessWidget {
               fontSize: 16.5,
               fontWeight: FontWeight.w700,
               height: 1.4,
-              color: isDark
+              color: widget.isDark
                   ? AppColors.textPrimaryDark
                   : AppColors.textPrimaryLight,
             ),
@@ -169,7 +207,7 @@ class AppRichContentView extends StatelessWidget {
           margin: const EdgeInsets.symmetric(vertical: 10),
           padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
           decoration: BoxDecoration(
-            color: isDark
+            color: widget.isDark
                 ? AppColors.surfaceDarkSubtle
                 : AppColors.surfaceLightElevated,
             borderRadius: const BorderRadius.only(
@@ -189,7 +227,7 @@ class AppRichContentView extends StatelessWidget {
               fontSize: 14.5,
               fontStyle: FontStyle.italic,
               height: 1.55,
-              color: isDark
+              color: widget.isDark
                   ? AppColors.textPrimaryDark
                   : AppColors.textPrimaryLight,
             ),
@@ -237,10 +275,10 @@ class AppRichContentView extends StatelessWidget {
           margin: const EdgeInsets.symmetric(vertical: 10),
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF131720) : const Color(0xFFF1F5F9),
+            color: widget.isDark ? const Color(0xFF131720) : const Color(0xFFF1F5F9),
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-              color: isDark ? AppColors.borderDark : AppColors.borderLight,
+              color: widget.isDark ? AppColors.borderDark : AppColors.borderLight,
             ),
           ),
           child: SingleChildScrollView(
@@ -251,7 +289,7 @@ class AppRichContentView extends StatelessWidget {
                 fontFamily: 'monospace',
                 fontSize: 13,
                 height: 1.45,
-                color: isDark ? const Color(0xFF81A1C1) : const Color(0xFF1E293B),
+                color: widget.isDark ? const Color(0xFF81A1C1) : const Color(0xFF1E293B),
               ),
             ),
           ),
@@ -267,10 +305,6 @@ class AppRichContentView extends StatelessWidget {
         );
     }
   }
-
-  static final RegExp _inlineRegex = RegExp(
-    r'(\*\*[^\*\n]+?\*\*)|(?<!\*)(\*[^\*\n]+?\*)(?!\*)|(`[^`\n]+?`)|(\[[^\]\n]+\]\([^\)\n]+\))',
-  );
 
   List<InlineSpan> _parseInlineSpans(String text, TextStyle baseStyle) {
     if (text.isEmpty) return const [];
@@ -293,7 +327,7 @@ class AppRichContentView extends StatelessWidget {
           text: content,
           style: baseStyle.copyWith(
             fontWeight: FontWeight.w800,
-            color: isDark
+            color: widget.isDark
                 ? AppColors.textPrimaryDark
                 : AppColors.textPrimaryLight,
           ),
@@ -313,7 +347,7 @@ class AppRichContentView extends StatelessWidget {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
             decoration: BoxDecoration(
-              color: isDark
+              color: widget.isDark
                   ? AppColors.surfaceDarkElevated
                   : AppColors.surfaceLightElevated,
               borderRadius: BorderRadius.circular(4),
@@ -330,7 +364,7 @@ class AppRichContentView extends StatelessWidget {
         ));
       } else if (match.group(4) != null) {
         // [title](url)
-        final linkMatch = RegExp(r'\[([^\]]+)\]\(([^\)]+)\)').firstMatch(matched);
+        final linkMatch = _linkMatchRegex.firstMatch(matched);
         if (linkMatch != null) {
           final title = linkMatch.group(1) ?? '';
           final url = linkMatch.group(2) ?? '';

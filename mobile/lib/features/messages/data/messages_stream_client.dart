@@ -25,9 +25,13 @@ abstract class MessagesStream {
 /// endpoint authenticates with an `Authorization: Bearer` header, which
 /// EventSource cannot send. Reconnects with capped exponential backoff.
 class MessagesStreamClient implements MessagesStream {
+  static const Duration _connectTimeout = Duration(seconds: 15);
+  static const Duration _watchdogTimeout = Duration(seconds: 55);
+
   final String baseUrl;
   final String? Function() tokenProvider;
   final http.Client Function() clientFactory;
+  final void Function()? onUnauthorized;
 
   @override
   void Function(String type, Map<String, dynamic> data)? onEvent;
@@ -42,14 +46,18 @@ class MessagesStreamClient implements MessagesStream {
   http.Client? _client;
   StreamSubscription<String>? _subscription;
   Timer? _retryTimer;
+  Timer? _watchdogTimer;
   bool _connected = false;
   bool _stopped = true;
   bool _disposed = false;
+  bool _isConnecting = false;
+  int _connectionId = 0;
   int _attempt = 0;
 
   MessagesStreamClient({
     required this.baseUrl,
     required this.tokenProvider,
+    this.onUnauthorized,
     http.Client Function()? clientFactory,
     Random? random,
   })  : clientFactory = clientFactory ?? http.Client.new,
@@ -69,8 +77,12 @@ class MessagesStreamClient implements MessagesStream {
   @override
   void stop() {
     _stopped = true;
+    _isConnecting = false;
+    _connectionId++;
     _retryTimer?.cancel();
     _retryTimer = null;
+    _watchdogTimer?.cancel();
+    _watchdogTimer = null;
     _closeConnection();
     _setConnected(false);
   }
@@ -82,14 +94,17 @@ class MessagesStreamClient implements MessagesStream {
   }
 
   Future<void> _open() async {
-    if (_disposed || _stopped || _connected) return;
+    if (_disposed || _stopped || _connected || _isConnecting) return;
 
     final token = tokenProvider();
     if (token == null || token.isEmpty) {
-      _scheduleReconnect();
+      _stopped = true;
+      _setConnected(false);
       return;
     }
 
+    _isConnecting = true;
+    final connId = ++_connectionId;
     _closeConnection();
     final client = clientFactory();
     _client = client;
@@ -103,36 +118,67 @@ class MessagesStreamClient implements MessagesStream {
       request.headers['Accept'] = 'text/event-stream';
       request.headers['Cache-Control'] = 'no-cache';
 
-      final response = await client.send(request);
-      if (response.statusCode != 200) {
-        throw http.ClientException(
-          'SSE ulanishi rad etildi (HTTP ${response.statusCode})',
-        );
-      }
-      if (_stopped || _disposed) {
-        await response.stream.drain<void>().catchError((_) {});
+      final response = await client.send(request).timeout(_connectTimeout);
+      if (connId != _connectionId || _stopped || _disposed) {
+        unawaited(response.stream.drain<void>().catchError((_) {}));
         client.close();
         return;
       }
 
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        unawaited(response.stream.drain<void>().catchError((_) {}));
+        _stopped = true;
+        _isConnecting = false;
+        _closeConnection();
+        _setConnected(false);
+        onUnauthorized?.call();
+        return;
+      }
+
+      if (response.statusCode != 200) {
+        unawaited(response.stream.drain<void>().catchError((_) {}));
+        throw http.ClientException(
+          'SSE ulanishi rad etildi (HTTP ${response.statusCode})',
+        );
+      }
+
+      _isConnecting = false;
       _attempt = 0;
       _parser.reset();
+      _resetWatchdog(connId);
       _setConnected(true);
 
       _subscription = response.stream
           .transform(utf8.decoder)
           .listen(
-            _handleChunk,
-            onError: (Object _) => _handleClosed(),
-            onDone: _handleClosed,
+            (chunk) => _handleChunk(connId, chunk),
+            onError: (Object _) => _handleClosed(connId),
+            onDone: () => _handleClosed(connId),
             cancelOnError: true,
           );
     } catch (_) {
-      _handleClosed();
+      if (connId == _connectionId) {
+        _isConnecting = false;
+        _handleClosed(connId);
+      } else {
+        client.close();
+      }
     }
   }
 
-  void _handleChunk(String chunk) {
+  void _resetWatchdog(int connId) {
+    _watchdogTimer?.cancel();
+    if (_disposed || _stopped || connId != _connectionId) return;
+    _watchdogTimer = Timer(_watchdogTimeout, () {
+      if (connId == _connectionId && !_stopped && !_disposed) {
+        _handleClosed(connId);
+      }
+    });
+  }
+
+  void _handleChunk(int connId, String chunk) {
+    if (connId != _connectionId || _disposed || _stopped) return;
+    _resetWatchdog(connId);
     for (final event in _parser.add(chunk)) {
       final payload = event.json;
       if (payload == null) continue;
@@ -140,11 +186,13 @@ class MessagesStreamClient implements MessagesStream {
     }
   }
 
-  void _handleClosed() {
-    if (_disposed) return;
+  void _handleClosed(int connId) {
+    if (_disposed || connId != _connectionId) return;
+    _isConnecting = false;
+    _watchdogTimer?.cancel();
+    _watchdogTimer = null;
     _closeConnection();
     _setConnected(false);
-    onDisconnected?.call();
     if (!_stopped) _scheduleReconnect();
   }
 
@@ -175,6 +223,10 @@ class MessagesStreamClient implements MessagesStream {
   void _setConnected(bool value) {
     if (_connected == value) return;
     _connected = value;
-    if (value) onConnected?.call();
+    if (value) {
+      onConnected?.call();
+    } else {
+      onDisconnected?.call();
+    }
   }
 }

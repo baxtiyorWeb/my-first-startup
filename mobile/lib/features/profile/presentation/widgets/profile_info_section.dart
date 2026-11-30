@@ -7,6 +7,8 @@ import '../../../../core/widgets/liquid_glass.dart';
 import '../../../../core/widgets/verified_badge.dart';
 import '../../models/user_profile.dart';
 
+final RegExp _profileWebsitePrefixRegex = RegExp(r'^https?://');
+
 class ProfileInfoSection extends StatelessWidget {
   final String displayName;
   final String displayHandle;
@@ -109,7 +111,7 @@ class ProfileInfoSection extends StatelessWidget {
                     _MetaGlassChip(
                       icon: Icons.link_rounded,
                       label:
-                          selfUser.website!.replaceAll(RegExp(r'^https?://'), ''),
+                          selfUser.website!.replaceAll(_profileWebsitePrefixRegex, ''),
                       isDark: isDark,
                       accentColor: activeAccent,
                     ),

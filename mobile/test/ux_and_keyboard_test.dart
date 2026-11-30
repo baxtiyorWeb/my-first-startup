@@ -6,7 +6,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mobile/core/network/api_client.dart';
 import 'package:mobile/core/theme/theme_controller.dart';
 import 'package:mobile/core/widgets/app_button.dart';
+import 'package:mobile/core/widgets/confirm_dialog.dart';
 import 'package:mobile/core/widgets/empty_state.dart';
+import 'package:mobile/core/widgets/keyboard_inset_padding.dart';
 import 'package:mobile/core/widgets/report_bottom_sheet.dart';
 import 'package:mobile/features/auth/data/auth_controller.dart';
 import 'package:mobile/features/cheatsheets/presentation/cheatsheets_screen.dart';
@@ -14,6 +16,7 @@ import 'package:mobile/features/feed/data/feed_controller.dart';
 import 'package:mobile/features/feed/data/feed_repository.dart';
 import 'package:mobile/features/feed/presentation/create_post_screen.dart';
 import 'package:mobile/features/profile/presentation/profile_edit_sheet.dart';
+import 'package:mobile/features/shell/widgets/main_bottom_nav.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -241,5 +244,94 @@ void main() {
       await tester.pump();
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets('KeyboardInsetPadding preserves max(viewInsets, viewPadding), MainBottomNav hits center create, and AppConfirmDialog scrolls safely', (WidgetTester tester) async {
+    final mockHttp = MockClient((_) async => http.Response('{"success":true}', 200));
+    final apiClient = ApiClient(client: mockHttp, baseUrl: 'http://localhost:3000/api');
+    final auth = AuthController(apiClient: apiClient, initialAuthenticated: false);
+    addTearDown(auth.dispose);
+
+    double insetBottom = 0;
+    bool createTapped = false;
+    late StateSetter setInset;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setState) {
+            setInset = setState;
+            return MediaQuery(
+              data: MediaQueryData(
+                size: const Size(360, 640),
+                viewPadding: const EdgeInsets.only(bottom: 28),
+                viewInsets: EdgeInsets.only(bottom: insetBottom),
+              ),
+              child: Scaffold(
+                resizeToAvoidBottomInset: false,
+                bottomNavigationBar: MainBottomNav(
+                  currentIndex: 0,
+                  isDark: false,
+                  authController: auth,
+                  onSelectTab: (_) {},
+                  onCreateTap: () => createTapped = true,
+                ),
+                body: Builder(
+                  builder: (innerCtx) => KeyboardInsetPadding(
+                    includeBottomSafeArea: true,
+                    child: Align(
+                      alignment: Alignment.bottomCenter,
+                      child: ElevatedButton(
+                        onPressed: () {
+                          AppConfirmDialog.show(
+                            innerCtx,
+                            title: 'Uzun sarlavha',
+                            message: List.filled(18, 'Tasdiqlash xabari matni.').join(' '),
+                            isDanger: true,
+                          );
+                        },
+                        child: const Text('Ochish'),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+
+    Padding paddingWidget = tester.widget<Padding>(
+      find.descendant(
+        of: find.byType(KeyboardInsetPadding),
+        matching: find.byType(Padding),
+      ).first,
+    );
+    expect((paddingWidget.padding as EdgeInsets).bottom, 28.0);
+
+    setInset(() => insetBottom = 260);
+    await tester.pump();
+    paddingWidget = tester.widget<Padding>(
+      find.descendant(
+        of: find.byType(KeyboardInsetPadding),
+        matching: find.byType(Padding),
+      ).first,
+    );
+    expect((paddingWidget.padding as EdgeInsets).bottom, 260.0);
+
+    setInset(() => insetBottom = 0);
+    await tester.pump();
+
+    await tester.tap(find.byIcon(Icons.add_rounded));
+    await tester.pump();
+    expect(createTapped, isTrue);
+
+    await tester.tap(find.text('Ochish'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final dialog = tester.widget<AlertDialog>(find.byType(AlertDialog));
+    expect(dialog.scrollable, isTrue);
   });
 }

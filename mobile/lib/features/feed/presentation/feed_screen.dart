@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_controller.dart';
-import '../../../core/widgets/app_avatar.dart';
 import '../../../core/widgets/brand_logo.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../auth/data/auth_controller.dart';
@@ -24,8 +23,9 @@ class FeedScreen extends StatefulWidget {
   final MessagesController messagesController;
   final NotificationsController notificationsController;
   final TagsController? tagsController;
+  final VoidCallback onMessagesTap;
   final VoidCallback onNotificationsTap;
-  final VoidCallback onAvatarMenuTap;
+  final VoidCallback onMenuTap;
   final ValueChanged<String> onPostTap;
   final ValueChanged<Author> onAuthorTap;
 
@@ -37,8 +37,9 @@ class FeedScreen extends StatefulWidget {
     required this.messagesController,
     required this.notificationsController,
     this.tagsController,
+    required this.onMessagesTap,
     required this.onNotificationsTap,
-    required this.onAvatarMenuTap,
+    required this.onMenuTap,
     required this.onPostTap,
     required this.onAuthorTap,
   });
@@ -49,21 +50,25 @@ class FeedScreen extends StatefulWidget {
 
 class _FeedScreenState extends State<FeedScreen> {
   bool _isGridView = false;
+  bool _isOpeningCreate = false;
 
   Future<void> _openCreateScreen({
     bool openImageField = false,
     bool openVideoField = false,
   }) async {
-    final created = await CreatePostScreen.open(
-      context,
-      feedController: widget.feedController,
-      authController: widget.authController,
-      tagsController: widget.tagsController,
-      openImagePickerOnStart: openImageField,
-      openVideoPickerOnStart: openVideoField,
-    );
-    if (created == true && mounted) {
-      widget.tagsController?.loadTrending(forceRefresh: true);
+    if (_isOpeningCreate) return;
+    _isOpeningCreate = true;
+    try {
+      await CreatePostScreen.open(
+        context,
+        feedController: widget.feedController,
+        authController: widget.authController,
+        tagsController: widget.tagsController,
+        openImagePickerOnStart: openImageField,
+        openVideoPickerOnStart: openVideoField,
+      );
+    } finally {
+      _isOpeningCreate = false;
     }
   }
 
@@ -82,6 +87,11 @@ class _FeedScreenState extends State<FeedScreen> {
   }
 
   bool _handleScroll(ScrollNotification notification) {
+    if (notification.depth != 0 ||
+        notification.metrics.axis != Axis.vertical ||
+        notification is! ScrollUpdateNotification) {
+      return false;
+    }
     if (notification.metrics.pixels >=
         notification.metrics.maxScrollExtent - 320) {
       if (widget.feedController.hasMorePosts &&
@@ -98,94 +108,63 @@ class _FeedScreenState extends State<FeedScreen> {
     final bgColor = isDark ? AppColors.backgroundDark : AppColors.backgroundLight;
 
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
         automaticallyImplyLeading: false,
         titleSpacing: 16,
-        title: const BrandLogo(size: 38, showText: true, showTagline: true),
+        title: const FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: BrandLogo(size: 36, showText: true, showTagline: true),
+        ),
         actions: [
+          ListenableBuilder(
+            listenable: widget.messagesController,
+            builder: (context, _) {
+              final unreadMessages = widget.messagesController.totalUnreadCount;
+              return _AppBarCircleAction(
+                icon: Icons.chat_bubble_outline_rounded,
+                tooltip: 'Xabarlar',
+                isDark: isDark,
+                badgeText: unreadMessages > 0
+                    ? (unreadMessages > 99 ? '99+' : '$unreadMessages')
+                    : null,
+                badgeColor:
+                    isDark ? AppColors.primary : AppColors.primaryActive,
+                badgeTextColor: isDark ? AppColors.onPrimary : Colors.white,
+                onTap: widget.onMessagesTap,
+              );
+            },
+          ),
+          const SizedBox(width: 8),
           ListenableBuilder(
             listenable: widget.notificationsController,
             builder: (context, _) {
-              final unread = widget.notificationsController.unreadCount;
-              final bellShape = CircleBorder(
-                side: BorderSide(
-                  color: isDark ? AppColors.borderDark : AppColors.borderLight,
-                ),
-              );
-              return Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Material(
-                    color: isDark
-                        ? AppColors.surfaceDarkElevated
-                        : AppColors.surfaceLight,
-                    shape: bellShape,
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: widget.onNotificationsTap,
-                      customBorder: bellShape,
-                      child: SizedBox(
-                        width: 38,
-                        height: 38,
-                        child: Icon(
-                          Icons.notifications_none_rounded,
-                          size: 20,
-                          color: isDark
-                              ? AppColors.textPrimaryDark
-                              : AppColors.textPrimaryLight,
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (unread > 0)
-                    Positioned(
-                      right: -1,
-                      top: -1,
-                      child: IgnorePointer(
-                        child: Container(
-                          width: 9,
-                          height: 9,
-                          decoration: BoxDecoration(
-                            color: AppColors.danger,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: bgColor, width: 1.5),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
+              final unreadNotifs = widget.notificationsController.unreadCount;
+              return _AppBarCircleAction(
+                icon: Icons.notifications_none_rounded,
+                tooltip: 'Bildirishnomalar',
+                isDark: isDark,
+                showDot: unreadNotifs > 0,
+                dotBorderColor: bgColor,
+                onTap: widget.onNotificationsTap,
               );
             },
           ),
-          const SizedBox(width: 10),
-          ListenableBuilder(
-            listenable: widget.authController,
-            builder: (context, _) {
-              final user = widget.authController.currentUser;
-              return Padding(
-                padding: const EdgeInsets.only(right: 16),
-                child: AppAvatar(
-                  name: user.name,
-                  imageUrl: user.avatarUrl,
-                  size: 38,
-                  isOnline: true,
-                  ringColor: bgColor,
-                  onTap: widget.onAvatarMenuTap,
-                ),
-              );
-            },
+          const SizedBox(width: 8),
+          _AppBarCircleAction(
+            icon: Icons.menu_rounded,
+            tooltip: 'Menyu',
+            isDark: isDark,
+            onTap: widget.onMenuTap,
           ),
+          const SizedBox(width: 16),
         ],
       ),
       body: ListenableBuilder(
-        listenable: Listenable.merge([
-          widget.feedController,
-          widget.authController,
-        ]),
+        listenable: widget.feedController,
         builder: (context, _) {
           final posts = widget.feedController.visiblePosts;
-          final currentUser = widget.authController.currentUser;
-          final pendingSync = widget.feedController.pendingSyncCount;
 
           return NotificationListener<ScrollNotification>(
             onNotification: _handleScroll,
@@ -206,16 +185,22 @@ class _FeedScreenState extends State<FeedScreen> {
                   parent: BouncingScrollPhysics(),
                 ),
                 slivers: [
-                  if (pendingSync > 0)
-                    SliverToBoxAdapter(
-                      child: _PendingSyncBanner(
-                        count: pendingSync,
-                        isDark: isDark,
-                        onRetryTap: () => widget
-                            .feedController.actionController.syncEngine
-                            .syncNow(ignoreBackoff: true),
-                      ),
+                  SliverToBoxAdapter(
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: widget.feedController.actionController
+                          .pendingSyncCountListenable,
+                      builder: (context, pendingSync, _) {
+                        if (pendingSync <= 0) return const SizedBox.shrink();
+                        return _PendingSyncBanner(
+                          count: pendingSync,
+                          isDark: isDark,
+                          onRetryTap: () => widget
+                              .feedController.actionController.syncEngine
+                              .syncNow(ignoreBackoff: true),
+                        );
+                      },
                     ),
+                  ),
                   SliverToBoxAdapter(
                     child: RepaintBoundary(
                       child: TrendingTopicsBar(
@@ -227,12 +212,20 @@ class _FeedScreenState extends State<FeedScreen> {
                   ),
                   SliverToBoxAdapter(
                     child: RepaintBoundary(
-                      child: CreatePostComposerBar(
-                        userName: currentUser.name,
-                        userAvatarUrl: currentUser.avatarUrl,
-                        onTap: () => _openCreateScreen(),
-                        onMediaTap: () => _openCreateScreen(openImageField: true),
-                        onVideoTap: () => _openCreateScreen(openVideoField: true),
+                      child: ListenableBuilder(
+                        listenable: widget.authController,
+                        builder: (context, _) {
+                          final currentUser = widget.authController.currentUser;
+                          return CreatePostComposerBar(
+                            userName: currentUser.name,
+                            userAvatarUrl: currentUser.avatarUrl,
+                            onTap: () => _openCreateScreen(),
+                            onMediaTap: () =>
+                                _openCreateScreen(openImageField: true),
+                            onVideoTap: () =>
+                                _openCreateScreen(openVideoField: true),
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -262,13 +255,18 @@ class _FeedScreenState extends State<FeedScreen> {
                   else if (posts.isEmpty)
                     SliverFillRemaining(
                       hasScrollBody: false,
-                      child: EmptyStateWidget(
-                        icon: Icons.article_outlined,
-                        title: 'Hozircha postlar topilmadi',
-                        description:
-                            'Tanlangan filtr bo\'yicha postlar yo\'q. Boshqa bo\'limni tanlang yoki yangi post yarating.',
-                        actionText: 'Post yaratish',
-                        onAction: () => _openCreateScreen(),
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          bottom: MediaQuery.paddingOf(context).bottom + 16,
+                        ),
+                        child: EmptyStateWidget(
+                          icon: Icons.article_outlined,
+                          title: 'Hozircha postlar topilmadi',
+                          description:
+                              'Tanlangan filtr bo\'yicha postlar yo\'q. Boshqa bo\'limni tanlang yoki yangi post yarating.',
+                          actionText: 'Post yaratish',
+                          onAction: () => _openCreateScreen(),
+                        ),
                       ),
                     )
                   else if (_isGridView)
@@ -285,16 +283,15 @@ class _FeedScreenState extends State<FeedScreen> {
                         delegate: SliverChildBuilderDelegate(
                           (context, index) {
                             final p = posts[index];
-                            return RepaintBoundary(
-                              child: PostGridCard(
-                                key: ValueKey('grid_${p.id}'),
-                                post: p,
-                                feedController: widget.feedController,
-                                onTap: () => widget.onPostTap(p.id),
-                              ),
+                            return PostGridCard(
+                              key: ValueKey('grid_${p.id}'),
+                              post: p,
+                              feedController: widget.feedController,
+                              onTap: () => widget.onPostTap(p.id),
                             );
                           },
                           childCount: posts.length,
+                          addAutomaticKeepAlives: false,
                         ),
                       ),
                     )
@@ -314,6 +311,7 @@ class _FeedScreenState extends State<FeedScreen> {
                           );
                         },
                         childCount: posts.length,
+                        addAutomaticKeepAlives: false,
                       ),
                     ),
                   if (widget.feedController.isLoadingMore)
@@ -329,7 +327,11 @@ class _FeedScreenState extends State<FeedScreen> {
                         ),
                       ),
                     ),
-                  const SliverToBoxAdapter(child: SizedBox(height: 88)),
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: MediaQuery.paddingOf(context).bottom + 16,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -353,43 +355,172 @@ class _PendingSyncBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Material(
         color: isDark ? AppColors.primarySurfaceDark : AppColors.primarySurface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.primary.withAlpha(65)),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.cloud_sync_outlined, size: 16, color: AppColors.primary),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              '$count ta amal sinxronizatsiyani kutmoqda',
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: AppColors.primary.withAlpha(65)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.cloud_sync_outlined,
+                size: 16,
                 color: AppColors.primary,
               ),
-            ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '$count ta amal sinxronizatsiyani kutmoqda',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ),
+              InkWell(
+                onTap: onRetryTap,
+                borderRadius: BorderRadius.circular(6),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  child: Text(
+                    'Sinxronlash',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primary,
+                      decoration: TextDecoration.underline,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-          InkWell(
-            onTap: onRetryTap,
-            child: const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-              child: Text(
-                'Sinxronlash',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.primary,
-                  decoration: TextDecoration.underline,
+        ),
+      ),
+    );
+  }
+}
+
+class _AppBarCircleAction extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final bool isDark;
+  final bool showDot;
+  final Color? dotBorderColor;
+  final String? badgeText;
+  final Color? badgeColor;
+  final Color? badgeTextColor;
+  final VoidCallback onTap;
+
+  const _AppBarCircleAction({
+    required this.icon,
+    required this.tooltip,
+    required this.isDark,
+    this.showDot = false,
+    this.dotBorderColor,
+    this.badgeText,
+    this.badgeColor,
+    this.badgeTextColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final shape = CircleBorder(
+      side: BorderSide(
+        color: isDark ? AppColors.borderDark : AppColors.borderLight,
+      ),
+    );
+
+    return Tooltip(
+      message: tooltip,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Material(
+            color: isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLight,
+            shape: shape,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              customBorder: shape,
+              child: SizedBox(
+                width: 38,
+                height: 38,
+                child: Icon(
+                  icon,
+                  size: 20,
+                  color: isDark
+                      ? AppColors.textPrimaryDark
+                      : AppColors.textPrimaryLight,
                 ),
               ),
             ),
           ),
+          if (badgeText != null)
+            Positioned(
+              right: -3,
+              top: -3,
+              child: IgnorePointer(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 1.5,
+                  ),
+                  constraints: const BoxConstraints(minWidth: 16),
+                  decoration: BoxDecoration(
+                    color: badgeColor ?? AppColors.primaryActive,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: dotBorderColor ??
+                          (isDark
+                              ? AppColors.backgroundDark
+                              : AppColors.backgroundLight),
+                      width: 1.5,
+                    ),
+                  ),
+                  child: Text(
+                    badgeText!,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: badgeTextColor ?? Colors.white,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w800,
+                      height: 1.1,
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else if (showDot)
+            Positioned(
+              right: -1,
+              top: -1,
+              child: IgnorePointer(
+                child: Container(
+                  width: 9,
+                  height: 9,
+                  decoration: BoxDecoration(
+                    color: AppColors.danger,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: dotBorderColor ??
+                          (isDark
+                              ? AppColors.backgroundDark
+                              : AppColors.backgroundLight),
+                      width: 1.5,
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );

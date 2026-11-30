@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/network/upload_service.dart';
@@ -136,32 +137,49 @@ Future<void> submitCreateOrEditPost({
   final tagIds = selectedTags.map((t) => t.id).where((id) => id.isNotEmpty).toList();
   final token = authController.authToken;
 
-  final uploadedImageUrls = <String>[];
+  final uploadedImageSlots = List<String?>.filled(mediaItems.length, null);
   String? uploadedVideoUrl;
   int? uploadedVideoDurationSeconds;
 
-  for (final item in mediaItems) {
+  final uploadTasks = <Future<void>>[];
+  for (var i = 0; i < mediaItems.length; i++) {
+    final item = mediaItems[i];
     if (item.pendingFile != null) {
       if (item.isVideo) {
-        final res = await uploadService.uploadVideo(
-          item.pendingFile!,
-          folder: 'shorts',
-          authToken: token,
+        uploadTasks.add(
+          uploadService
+              .uploadVideo(
+                item.pendingFile!,
+                folder: 'shorts',
+                authToken: token,
+              )
+              .then((res) {
+                uploadedVideoUrl ??= res.url;
+                uploadedVideoDurationSeconds ??= res.durationSeconds;
+              }),
         );
-        uploadedVideoUrl ??= res.url;
-        uploadedVideoDurationSeconds ??= res.durationSeconds;
       } else {
-        final res = await uploadService.uploadImage(
-          item.pendingFile!,
-          folder: 'posts',
-          authToken: token,
+        uploadTasks.add(
+          uploadService
+              .uploadImage(
+                item.pendingFile!,
+                folder: 'posts',
+                authToken: token,
+              )
+              .then((res) {
+                uploadedImageSlots[i] = res.url;
+              }),
         );
-        uploadedImageUrls.add(res.url);
       }
     } else {
-      uploadedImageUrls.add(item.source);
+      uploadedImageSlots[i] = item.source;
     }
   }
+  if (uploadTasks.isNotEmpty) {
+    await Future.wait(uploadTasks);
+  }
+  final uploadedImageUrls =
+      uploadedImageSlots.whereType<String>().toList(growable: false);
 
   final resolvedContent = (editingPost != null ||
           content.contains('##') ||
@@ -202,6 +220,7 @@ Future<void> submitCreateOrEditPost({
 
 class CreatePostSubmitButton extends StatefulWidget {
   final TextEditingController controller;
+  final ValueListenable<List<DraftMediaItem>>? mediaItemsListenable;
   final bool isEditing;
   final bool isSubmitting;
   final VoidCallback onSubmit;
@@ -209,6 +228,7 @@ class CreatePostSubmitButton extends StatefulWidget {
   const CreatePostSubmitButton({
     super.key,
     required this.controller,
+    this.mediaItemsListenable,
     required this.isEditing,
     required this.isSubmitting,
     required this.onSubmit,
@@ -221,10 +241,15 @@ class CreatePostSubmitButton extends StatefulWidget {
 class _CreatePostSubmitButtonState extends State<CreatePostSubmitButton> {
   late bool _isReady;
 
-  bool _computeReady() =>
-      widget.isEditing ? widget.controller.text.trim().isNotEmpty : widget.controller.text.trim().length >= 5;
+  bool _computeReady() {
+    final hasMedia = (widget.mediaItemsListenable?.value.isNotEmpty ?? false);
+    if (widget.isEditing) {
+      return widget.controller.text.trim().isNotEmpty;
+    }
+    return hasMedia || widget.controller.text.trim().length >= 5;
+  }
 
-  void _onTextChanged() {
+  void _onStateChanged() {
     final next = _computeReady();
     if (next != _isReady) {
       setState(() => _isReady = next);
@@ -235,22 +260,27 @@ class _CreatePostSubmitButtonState extends State<CreatePostSubmitButton> {
   void initState() {
     super.initState();
     _isReady = _computeReady();
-    widget.controller.addListener(_onTextChanged);
+    widget.controller.addListener(_onStateChanged);
+    widget.mediaItemsListenable?.addListener(_onStateChanged);
   }
 
   @override
   void didUpdateWidget(covariant CreatePostSubmitButton oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.removeListener(_onTextChanged);
+    if (oldWidget.controller != widget.controller ||
+        oldWidget.mediaItemsListenable != widget.mediaItemsListenable) {
+      oldWidget.controller.removeListener(_onStateChanged);
+      oldWidget.mediaItemsListenable?.removeListener(_onStateChanged);
       _isReady = _computeReady();
-      widget.controller.addListener(_onTextChanged);
+      widget.controller.addListener(_onStateChanged);
+      widget.mediaItemsListenable?.addListener(_onStateChanged);
     }
   }
 
   @override
   void dispose() {
-    widget.controller.removeListener(_onTextChanged);
+    widget.controller.removeListener(_onStateChanged);
+    widget.mediaItemsListenable?.removeListener(_onStateChanged);
     super.dispose();
   }
 

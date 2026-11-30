@@ -12,14 +12,22 @@ class CheatSheetDetailScreen extends StatelessWidget {
 
   void _copyCommand(BuildContext context, String cmd) {
     Clipboard.setData(ClipboardData(text: cmd));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Nusxalandi: $cmd'),
-        duration: const Duration(seconds: 1),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: AppColors.primary,
-      ),
-    );
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            'Nusxalandi: $cmd',
+            style: const TextStyle(
+              color: AppColors.onPrimary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          duration: const Duration(seconds: 1),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.primary,
+        ),
+      );
   }
 
   @override
@@ -29,7 +37,12 @@ class CheatSheetDetailScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: Text(sheet.title)),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          16,
+          16,
+          MediaQuery.paddingOf(context).bottom + 24,
+        ),
         physics: const BouncingScrollPhysics(),
         children: [
           Text(
@@ -143,20 +156,20 @@ class CheatSheetDetailScreen extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
+                        Material(
+                          color: isDark
+                              ? AppColors.codeSurfaceDark
+                              : AppColors.codeSurfaceLight,
+                          borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(AppTheme.radiusMd - 1),
                           ),
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? AppColors.codeSurfaceDark
-                                : AppColors.codeSurfaceLight,
-                            borderRadius: const BorderRadius.vertical(
-                              top: Radius.circular(AppTheme.radiusMd - 1),
+                          clipBehavior: Clip.antiAlias,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
                             ),
-                          ),
-                          child: Row(
+                            child: Row(
                             children: [
                               const Icon(
                                 Icons.terminal,
@@ -189,6 +202,7 @@ class CheatSheetDetailScreen extends StatelessWidget {
                             ],
                           ),
                         ),
+                      ),
                         Padding(
                           padding: const EdgeInsets.all(12),
                           child: Text(

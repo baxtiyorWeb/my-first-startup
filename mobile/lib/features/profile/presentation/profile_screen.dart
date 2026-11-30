@@ -44,6 +44,8 @@ class _ProfileScreenState extends State<ProfileScreen>
   late TabController _tabController;
 
   bool? _peerFollowingOverride;
+  bool _isTogglingFollow = false;
+  bool _isOpeningChat = false;
 
   bool get _isSelf {
     if (widget.targetAuthor == null) return true;
@@ -107,7 +109,8 @@ class _ProfileScreenState extends State<ProfileScreen>
             _isSelf ? selfUser.verified : widget.targetAuthor!.verified;
 
         final authorPosts = widget.feedController.postsByAuthor(cleanHandle);
-        final savedPosts = widget.feedController.bookmarkedPosts;
+        final savedPosts =
+            _isSelf ? widget.feedController.bookmarkedPosts : const <Post>[];
         final totalAuthorViews = authorPosts.fold<int>(
           0,
           (sum, p) => sum + p.viewsCount,
@@ -122,6 +125,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                 );
 
         return Scaffold(
+          resizeToAvoidBottomInset: false,
           backgroundColor:
               isDark ? AppColors.backgroundDark : AppColors.backgroundLight,
           body: NestedScrollView(
@@ -155,6 +159,8 @@ class _ProfileScreenState extends State<ProfileScreen>
                     onCopyLink: () => _copyProfileLink(cleanHandle),
                   ),
                   onToggleFollow: () async {
+                    if (_isTogglingFollow) return;
+                    _isTogglingFollow = true;
                     final messenger = ScaffoldMessenger.of(context);
                     try {
                       final next = await widget.feedController
@@ -184,14 +190,19 @@ class _ProfileScreenState extends State<ProfileScreen>
                             backgroundColor: AppColors.dangerSurface,
                           ),
                         );
+                    } finally {
+                      _isTogglingFollow = false;
                     }
                   },
                   onMessage: () async {
+                    if (_isOpeningChat) return;
+                    _isOpeningChat = true;
                     final messenger = ScaffoldMessenger.of(context);
                     final navigator = Navigator.of(context);
                     try {
                       final conv = await widget.messagesController
                           .startOrOpenConversation(widget.targetAuthor!);
+                      if (!mounted) return;
                       navigator.push(
                         MaterialPageRoute(
                           builder: (_) => ChatDetailScreen(
@@ -201,12 +212,15 @@ class _ProfileScreenState extends State<ProfileScreen>
                         ),
                       );
                     } catch (e) {
+                      if (!mounted) return;
                       messenger.showSnackBar(
                         SnackBar(
                           content: Text(e.toString()),
                           behavior: SnackBarBehavior.floating,
                         ),
                       );
+                    } finally {
+                      _isOpeningChat = false;
                     }
                   },
                 ),
@@ -320,8 +334,10 @@ class _ProfileScreenState extends State<ProfileScreen>
         description: emptyDesc,
       );
     }
+    final bottomClearance = MediaQuery.paddingOf(context).bottom +
+        (_isSelf && widget.targetAuthor == null ? 96 : 24);
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(0, 8, 0, 96),
+      padding: EdgeInsets.fromLTRB(0, 8, 0, bottomClearance),
       scrollCacheExtent: const ScrollCacheExtent.pixels(500),
       physics: const BouncingScrollPhysics(),
       itemCount: list.length,

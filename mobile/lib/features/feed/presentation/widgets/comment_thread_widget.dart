@@ -113,54 +113,82 @@ class CommentThreadItem extends StatelessWidget {
                   color: isDark ? AppColors.textSecondaryDark : AppColors.textPrimaryLight,
                 ),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 2),
               Row(
                 children: [
                   if (!isReply) ...[
                     GestureDetector(
+                      behavior: HitTestBehavior.opaque,
                       onTap: () => onReplyTap(item),
-                      child: const Text(
-                        'Javob berish',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.primary,
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                        child: Text(
+                          'Javob berish',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.primary,
+                          ),
                         ),
                       ),
                     ),
-                    const SizedBox(width: 16),
+                    const SizedBox(width: 8),
                   ],
                   GestureDetector(
+                    behavior: HitTestBehavior.opaque,
                     onTap: () => onLikeTap(item),
-                    child: Row(
-                      children: [
-                        Icon(
-                          item.isLiked ? Icons.favorite : Icons.favorite_border,
-                          size: 13.5,
-                          color: item.isLiked ? AppColors.like : AppColors.textMutedLight,
-                        ),
-                        if (item.likesCount > 0) ...[
-                          const SizedBox(width: 4),
-                          Text(
-                            '${item.likesCount}',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: item.isLiked ? AppColors.like : AppColors.textMutedLight,
-                              fontWeight: item.isLiked ? FontWeight.w600 : FontWeight.w400,
-                            ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            item.isLiked
+                                ? Icons.favorite
+                                : Icons.favorite_border,
+                            size: 14,
+                            color: item.isLiked
+                                ? AppColors.like
+                                : AppColors.textMutedLight,
                           ),
+                          if (item.likesCount > 0) ...[
+                            const SizedBox(width: 4),
+                            Text(
+                              '${item.likesCount}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: item.isLiked
+                                    ? AppColors.like
+                                    : AppColors.textMutedLight,
+                                fontWeight: item.isLiked
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                              ),
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
                   if (onReportTap != null) ...[
-                    const SizedBox(width: 16),
+                    const SizedBox(width: 8),
                     GestureDetector(
+                      behavior: HitTestBehavior.opaque,
                       onTap: () => onReportTap!(item),
-                      child: Icon(
-                        Icons.flag_outlined,
-                        size: 13,
-                        color: isDark ? AppColors.textSubMutedDark : AppColors.textMutedLight,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 6,
+                        ),
+                        child: Icon(
+                          Icons.flag_outlined,
+                          size: 14,
+                          color: isDark
+                              ? AppColors.textSubMutedDark
+                              : AppColors.textMutedLight,
+                        ),
                       ),
                     ),
                   ],

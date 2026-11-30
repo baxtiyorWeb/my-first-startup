@@ -34,151 +34,168 @@ class ShortActionRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final resolved = feedController.resolvePost(post);
+    return RepaintBoundary(
+      child: ValueListenableBuilder(
+        valueListenable: feedController.actionController.notifierFor(post.id),
+        builder: (context, _, _) {
+          final resolved = feedController.resolvePost(post);
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Stack(
-          clipBehavior: Clip.none,
-          alignment: Alignment.bottomCenter,
-          children: [
-            GestureDetector(
-              onTap: onAuthorTap,
-              child: Container(
-                padding: const EdgeInsets.all(2.2),
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [AppColors.primary, AppColors.info, AppColors.purple],
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black45,
-                      blurRadius: 10,
-                      offset: Offset(0, 3),
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                alignment: Alignment.bottomCenter,
+                children: [
+                  GestureDetector(
+                    onTap: onAuthorTap,
+                    behavior: HitTestBehavior.opaque,
+                    child: Container(
+                      padding: const EdgeInsets.all(2.2),
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            AppColors.primary,
+                            AppColors.info,
+                            AppColors.purple,
+                          ],
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black45,
+                            blurRadius: 10,
+                            offset: Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                      child: Container(
+                        padding: const EdgeInsets.all(1.5),
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.black,
+                        ),
+                        child: AppAvatar(
+                          imageUrl: resolved.author.avatarUrl,
+                          name: resolved.author.name,
+                          size: 44,
+                        ),
+                      ),
                     ),
-                  ],
+                  ),
+                  if (!isOwn)
+                    Positioned(
+                      bottom: -8,
+                      child: GestureDetector(
+                        onTap: () => feedController
+                            .toggleFollowAuthor(resolved.author.handle),
+                        behavior: HitTestBehavior.opaque,
+                        child: Container(
+                          width: 24,
+                          height: 24,
+                          decoration: BoxDecoration(
+                            color: resolved.author.isFollowing
+                                ? AppColors.success
+                                : AppColors.primary,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.black, width: 1.5),
+                          ),
+                          child: Icon(
+                            resolved.author.isFollowing
+                                ? Icons.check_rounded
+                                : Icons.add_rounded,
+                            color: AppColors.onPrimary,
+                            size: 14,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              _RailActionButton(
+                icon: resolved.isLiked
+                    ? Icons.favorite_rounded
+                    : Icons.favorite_border_rounded,
+                iconColor: resolved.isLiked ? AppColors.like : Colors.white,
+                label: NumberFormatter.compact(resolved.likesCount),
+                onTap: () => feedController.toggleLike(resolved.id),
+              ),
+              const SizedBox(height: 12),
+              _RailActionButton(
+                icon: Icons.chat_bubble_outline_rounded,
+                label: NumberFormatter.compact(resolved.commentsCount),
+                onTap: () => DiscussionBottomSheet.show(
+                  context,
+                  post: resolved,
+                  feedController: feedController,
+                  currentAuthor: authController.currentAuthor,
+                  apiClient: authController.apiClient,
                 ),
+              ),
+              const SizedBox(height: 12),
+              _RailActionButton(
+                icon: resolved.isSaved
+                    ? Icons.bookmark_rounded
+                    : Icons.bookmark_border_rounded,
+                iconColor:
+                    resolved.isSaved ? AppColors.primaryLight : Colors.white,
+                label: resolved.isSaved ? 'Saqlandi' : 'Saqlash',
+                onTap: () => SocialActionFeedback.toggleBookmark(
+                  context,
+                  feedController,
+                  resolved,
+                ),
+              ),
+              const SizedBox(height: 12),
+              _RailActionButton(
+                icon: Icons.reply_rounded,
+                label: resolved.sharesCount > 0
+                    ? NumberFormatter.compact(resolved.sharesCount)
+                    : 'Ulashish',
+                onTap: () => SocialActionFeedback.share(
+                  context,
+                  feedController,
+                  resolved,
+                ),
+              ),
+              const SizedBox(height: 12),
+              GestureDetector(
+                onTap: onCycleSpeed,
+                behavior: HitTestBehavior.opaque,
                 child: Container(
-                  padding: const EdgeInsets.all(1.5),
-                  decoration: const BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: Colors.black,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withAlpha(135),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: Colors.white.withAlpha(70)),
                   ),
-                  child: AppAvatar(
-                    imageUrl: resolved.author.avatarUrl,
-                    name: resolved.author.name,
-                    size: 44,
-                  ),
-                ),
-              ),
-            ),
-            if (!isOwn)
-              Positioned(
-                bottom: -8,
-                child: GestureDetector(
-                  onTap: () =>
-                      feedController.toggleFollowAuthor(resolved.author.handle),
-                  child: Container(
-                    width: 22,
-                    height: 22,
-                    decoration: BoxDecoration(
-                      color: resolved.author.isFollowing
-                          ? AppColors.success
-                          : AppColors.primary,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.black, width: 1.5),
-                    ),
-                    child: Icon(
-                      resolved.author.isFollowing
-                          ? Icons.check_rounded
-                          : Icons.add_rounded,
-                      color: AppColors.onPrimary,
-                      size: 14,
+                  child: Text(
+                    speedLabel,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
                 ),
               ),
-          ],
-        ),
-        const SizedBox(height: 20),
-        _RailActionButton(
-          icon: resolved.isLiked
-              ? Icons.favorite_rounded
-              : Icons.favorite_border_rounded,
-          iconColor: resolved.isLiked ? AppColors.like : Colors.white,
-          label: NumberFormatter.compact(resolved.likesCount),
-          onTap: () => feedController.toggleLike(resolved.id),
-        ),
-        const SizedBox(height: 12),
-        _RailActionButton(
-          icon: Icons.chat_bubble_outline_rounded,
-          label: NumberFormatter.compact(resolved.commentsCount),
-          onTap: () => DiscussionBottomSheet.show(
-            context,
-            post: resolved,
-            feedController: feedController,
-            currentAuthor: authController.currentAuthor,
-            apiClient: authController.apiClient,
-          ),
-        ),
-        const SizedBox(height: 12),
-        _RailActionButton(
-          icon: resolved.isSaved
-              ? Icons.bookmark_rounded
-              : Icons.bookmark_border_rounded,
-          iconColor: resolved.isSaved ? AppColors.primaryLight : Colors.white,
-          label: resolved.isSaved ? 'Saqlandi' : 'Saqlash',
-          onTap: () => SocialActionFeedback.toggleBookmark(
-            context,
-            feedController,
-            resolved,
-          ),
-        ),
-        const SizedBox(height: 12),
-        _RailActionButton(
-          icon: Icons.reply_rounded,
-          label: resolved.sharesCount > 0
-              ? NumberFormatter.compact(resolved.sharesCount)
-              : 'Ulashish',
-          onTap: () => SocialActionFeedback.share(
-            context,
-            feedController,
-            resolved,
-          ),
-        ),
-        const SizedBox(height: 12),
-        GestureDetector(
-          onTap: onCycleSpeed,
-          behavior: HitTestBehavior.opaque,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: Colors.black.withAlpha(135),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: Colors.white.withAlpha(70)),
-            ),
-            child: Text(
-              speedLabel,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w800,
+              const SizedBox(height: 12),
+              _RailActionButton(
+                icon: isMuted
+                    ? Icons.volume_off_rounded
+                    : Icons.volume_up_rounded,
+                iconColor: Colors.white,
+                label: '',
+                onTap: onToggleMute,
               ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        _RailActionButton(
-          icon: isMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-          iconColor: Colors.white,
-          label: '',
-          onTap: onToggleMute,
-        ),
-      ],
+            ],
+          );
+        },
+      ),
     );
   }
 }

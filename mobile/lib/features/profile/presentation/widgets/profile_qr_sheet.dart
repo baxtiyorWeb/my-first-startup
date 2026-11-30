@@ -13,18 +13,24 @@ class ProfileQrSheet {
     required VoidCallback onCopyLink,
   }) {
     final profileUrl = 'https://thegogetters.uz/profile/$cleanHandle';
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          0,
+          16,
+          MediaQuery.paddingOf(ctx).bottom + 24,
+        ),
         child: LiquidGlassContainer(
           borderRadius: 24,
           blurSigma: 24,
           padding: const EdgeInsets.all(20),
-          child: Column(
+          child: SingleChildScrollView(
+            child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Container(
@@ -83,7 +89,7 @@ class ProfileQrSheet {
               ),
             ],
           ),
-        ),
+          ),
         ),
       ),
     );

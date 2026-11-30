@@ -4,6 +4,7 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/widgets/app_avatar.dart';
 import '../../../../core/widgets/app_button.dart';
+import '../../../../core/widgets/keyboard_inset_padding.dart';
 import '../../../../core/widgets/verified_badge.dart';
 import '../../../feed/data/feed_controller.dart';
 import '../../../feed/models/author.dart';
@@ -91,6 +92,10 @@ class SearchEmptyDiscovery extends StatelessWidget {
               }),
             ],
           ),
+        ),
+        const KeyboardInsetPadding(
+          includeBottomSafeArea: true,
+          child: SizedBox(height: 16),
         ),
       ],
     );

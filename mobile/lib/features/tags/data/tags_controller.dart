@@ -26,6 +26,7 @@ class TagsController extends ChangeNotifier {
 
   List<TagItem> _trending = const [];
   bool _isLoadingTrending = false;
+  Future<void>? _trendingInFlight;
   String? _trendingError;
 
   String _searchQuery = '';
@@ -65,7 +66,19 @@ class TagsController extends ChangeNotifier {
   bool get isCreating => _isCreating;
   String? get createError => _createError;
 
-  Future<void> loadTrending({bool forceRefresh = false}) async {
+  Future<void> loadTrending({bool forceRefresh = false}) {
+    if (_trendingInFlight != null) return _trendingInFlight!;
+    final future = _doLoadTrending(forceRefresh: forceRefresh);
+    _trendingInFlight = future;
+    future.whenComplete(() {
+      if (identical(_trendingInFlight, future)) {
+        _trendingInFlight = null;
+      }
+    });
+    return future;
+  }
+
+  Future<void> _doLoadTrending({bool forceRefresh = false}) async {
     if (_isLoadingTrending) return;
     _trendingError = null;
 
@@ -119,6 +132,8 @@ class TagsController extends ChangeNotifier {
   }
 
   void updateSearchQuery(String rawQuery) {
+    final hadQuery = _searchQuery.trim().isNotEmpty;
+    final hadCreateError = _createError != null;
     _searchQuery = rawQuery;
     _createError = null;
     _debounceTimer?.cancel();
@@ -145,8 +160,11 @@ class TagsController extends ChangeNotifier {
       return;
     }
 
+    final wasSearching = _isSearching;
     _isSearching = true;
-    notifyListeners();
+    if (!wasSearching || !hadQuery || hadCreateError) {
+      notifyListeners();
+    }
 
     final seq = ++_searchSequence;
     _debounceTimer = Timer(_debounceDelay, () {

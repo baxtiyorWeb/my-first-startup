@@ -5,7 +5,6 @@ import 'dart:math';
 
 import 'package:http/http.dart' as http;
 
-import '../../../core/constants/api_constants.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/sse_parser.dart';
 
@@ -291,6 +290,9 @@ class CommunityPage {
 
 /// Streams `/api/community/stream` with the same SSE framing used by DM chat.
 class CommunityStreamClient {
+  static const Duration _connectTimeout = Duration(seconds: 15);
+  static const Duration _heartbeatTimeout = Duration(seconds: 55);
+
   final String baseUrl;
   final String? Function() tokenProvider;
   final http.Client Function() clientFactory;
@@ -298,6 +300,7 @@ class CommunityStreamClient {
   void Function(String type, Map<String, dynamic> data)? onEvent;
   void Function()? onConnected;
   void Function()? onDisconnected;
+  void Function()? onUnauthorized;
 
   final SseFrameParser _parser = SseFrameParser();
   final Random _random;
@@ -305,10 +308,13 @@ class CommunityStreamClient {
   http.Client? _client;
   StreamSubscription<String>? _subscription;
   Timer? _retryTimer;
+  Timer? _heartbeatTimer;
   bool _connected = false;
   bool _stopped = true;
   bool _disposed = false;
+  bool _isConnecting = false;
   int _attempt = 0;
+  int _connectionId = 0;
 
   CommunityStreamClient({
     required this.baseUrl,
@@ -329,6 +335,8 @@ class CommunityStreamClient {
 
   void stop() {
     _stopped = true;
+    _connectionId += 1;
+    _isConnecting = false;
     _retryTimer?.cancel();
     _retryTimer = null;
     _closeConnection();
@@ -341,14 +349,16 @@ class CommunityStreamClient {
   }
 
   Future<void> _open() async {
-    if (_disposed || _stopped || _connected) return;
+    if (_disposed || _stopped || _connected || _isConnecting) return;
 
     final token = tokenProvider();
     if (token == null || token.isEmpty) {
-      _scheduleReconnect();
+      _setConnected(false);
       return;
     }
 
+    _isConnecting = true;
+    final connId = ++_connectionId;
     _closeConnection();
     final client = clientFactory();
     _client = client;
@@ -362,36 +372,56 @@ class CommunityStreamClient {
       request.headers['Accept'] = 'text/event-stream';
       request.headers['Cache-Control'] = 'no-cache';
 
-      final response = await client.send(request);
+      final response = await client.send(request).timeout(_connectTimeout);
+      if (connId != _connectionId || _stopped || _disposed) {
+        await response.stream.drain<void>().catchError((_) {});
+        client.close();
+        _isConnecting = false;
+        return;
+      }
+
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        await response.stream.drain<void>().catchError((_) {});
+        client.close();
+        if (_client == client) _client = null;
+        _isConnecting = false;
+        _stopped = true;
+        _setConnected(false);
+        if (response.statusCode == 401) {
+          onUnauthorized?.call();
+        }
+        return;
+      }
+
       if (response.statusCode != 200) {
         throw http.ClientException(
           'Chat ulanishi rad etildi (HTTP ${response.statusCode})',
         );
       }
-      if (_stopped || _disposed) {
-        await response.stream.drain<void>().catchError((_) {});
-        client.close();
-        return;
-      }
 
       _attempt = 0;
+      _isConnecting = false;
       _parser.reset();
       _setConnected(true);
+      _resetHeartbeat(connId);
 
       _subscription = response.stream
           .transform(utf8.decoder)
           .listen(
-            _handleChunk,
-            onError: (Object _) => _handleClosed(),
-            onDone: _handleClosed,
+            (chunk) => _handleChunk(connId, chunk),
+            onError: (Object _) => _handleClosed(connId),
+            onDone: () => _handleClosed(connId),
             cancelOnError: true,
           );
     } catch (_) {
-      _handleClosed();
+      _isConnecting = false;
+      _handleClosed(connId);
     }
   }
 
-  void _handleChunk(String chunk) {
+  void _handleChunk(int connId, String chunk) {
+    if (connId != _connectionId || _disposed) return;
+    _resetHeartbeat(connId);
     for (final event in _parser.add(chunk)) {
       final payload = event.json;
       if (payload == null) continue;
@@ -399,11 +429,22 @@ class CommunityStreamClient {
     }
   }
 
-  void _handleClosed() {
-    if (_disposed) return;
+  void _resetHeartbeat(int connId) {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = Timer(_heartbeatTimeout, () {
+      if (connId == _connectionId && !_stopped && !_disposed) {
+        _handleClosed(connId);
+      }
+    });
+  }
+
+  void _handleClosed(int connId) {
+    if (_disposed || connId != _connectionId) return;
     _closeConnection();
-    _setConnected(false);
-    onDisconnected?.call();
+    final wasConnected = _setConnected(false);
+    if (wasConnected) {
+      onDisconnected?.call();
+    }
     if (!_stopped) _scheduleReconnect();
   }
 
@@ -424,6 +465,8 @@ class CommunityStreamClient {
   }
 
   void _closeConnection() {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
     _subscription?.cancel();
     _subscription = null;
     _client?.close();
@@ -431,10 +474,11 @@ class CommunityStreamClient {
     _parser.reset();
   }
 
-  void _setConnected(bool value) {
-    if (_connected == value) return;
+  bool _setConnected(bool value) {
+    if (_connected == value) return false;
     _connected = value;
     if (value) onConnected?.call();
+    return true;
   }
 }
 
@@ -562,19 +606,29 @@ class CommunityRepository {
   /// Uploads an image/video through the platform upload API and returns the
   /// attachment payload expected by the community message endpoint.
   Future<CommunityAttachment> uploadFile(File file) async {
-    final request = http.MultipartRequest(
-      'POST',
-      Uri.parse('${ApiConstants.baseUrl}/upload'),
-    );
-    final token = _apiClient.authToken;
-    if (token != null && token.isNotEmpty) {
-      request.headers['Authorization'] = 'Bearer $token';
+    if (!await file.exists()) {
+      throw const ApiException('Tanlangan fayl topilmadi');
     }
+    final sizeBytes = await file.length();
+    if (sizeBytes <= 0) {
+      throw const ApiException('Bo\'sh faylni yuklab bo\'lmaydi');
+    }
+    if (sizeBytes > 50 * 1024 * 1024) {
+      throw const ApiException('Fayl hajmi 50 MB dan oshmasligi kerak');
+    }
+
+    final base = _apiClient.baseUrl.endsWith('/')
+        ? _apiClient.baseUrl.substring(0, _apiClient.baseUrl.length - 1)
+        : _apiClient.baseUrl;
+    final request = http.MultipartRequest('POST', Uri.parse('$base/upload'));
     request.fields['folder'] = 'community';
     request.files.add(await http.MultipartFile.fromPath('file', file.path));
 
-    final response = await request.send();
-    final body = await response.stream.bytesToString();
+    final response = await _apiClient.sendMultipart(
+      request,
+      timeout: const Duration(seconds: 60),
+    );
+    final body = response.body;
     Map<String, dynamic>? decoded;
     try {
       final json = jsonDecode(body);

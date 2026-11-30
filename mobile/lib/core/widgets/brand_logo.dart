@@ -16,6 +16,8 @@ class BrandLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+    final cacheW = (size * dpr).round().clamp(64, 512);
 
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -30,6 +32,7 @@ class BrandLogo extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: Image.asset(
             'assets/images/logo.png',
+            cacheWidth: cacheW,
             fit: BoxFit.cover,
             errorBuilder: (_, _, _) => const Center(
               child: Text(

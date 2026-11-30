@@ -64,8 +64,15 @@ class ActionSyncEngine with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && !_isDisposed) {
-      syncNow();
+    if (_isDisposed) return;
+    if (state == AppLifecycleState.resumed) {
+      if (queue.activeCount > 0) {
+        syncNow();
+      }
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
     }
   }
 
@@ -93,6 +100,8 @@ class ActionSyncEngine with WidgetsBindingObserver {
     _retryTimer?.cancel();
     _retryTimer = null;
 
+    bool queueMutated = false;
+
     try {
       await queue.ensureLoaded();
       final ready = queue.takeReadyActions(
@@ -105,6 +114,7 @@ class ActionSyncEngine with WidgetsBindingObserver {
       }
 
       await queue.markSyncing(ready.map((e) => e.idempotencyKey));
+      queueMutated = true;
       onQueueChanged?.call();
 
       List<PostActionOutcome> outcomes;
@@ -121,49 +131,68 @@ class ActionSyncEngine with WidgetsBindingObserver {
 
       final byKey = {for (final o in outcomes) o.idempotencyKey: o};
       final succeededKeys = <String>[];
+      final retryUpdates = <({String key, Duration delay, String error})>[];
+      final failedUpdates = <({String key, String error})>[];
+      final syncedCallbacks = <({PendingAction item, PostActionOutcome outcome})>[];
+      final failedCallbacks = <({PendingAction item, String error, bool notFound})>[];
 
       for (final item in ready) {
         final outcome = byKey[item.idempotencyKey];
         if (outcome == null) {
-          await queue.markRetry(
-            item.idempotencyKey,
-            calculateBackoffDelay(item.retryCount + 1),
-            'Server javobi to\'liq emas',
-          );
+          retryUpdates.add((
+            key: item.idempotencyKey,
+            delay: calculateBackoffDelay(item.retryCount + 1),
+            error: 'Server javobi to\'liq emas',
+          ));
           continue;
         }
 
         if (outcome.isSynced) {
           succeededKeys.add(item.idempotencyKey);
-          onActionSynced?.call(item, outcome);
+          syncedCallbacks.add((item: item, outcome: outcome));
         } else if (outcome.isNotFound) {
           succeededKeys.add(item.idempotencyKey);
-          onActionPermanentlyFailed?.call(
-            item,
-            outcome.error ?? 'Post topilmadi',
-            true,
-          );
+          failedCallbacks.add((
+            item: item,
+            error: outcome.error ?? 'Post topilmadi',
+            notFound: true,
+          ));
         } else {
           final err = outcome.error ?? 'Amalni sinxronizatsiya qilib bo\'lmadi';
           if (item.retryCount + 1 >= OfflineActionQueue.maxRetries) {
-            await queue.markFailed(item.idempotencyKey, err);
-            onActionPermanentlyFailed?.call(item, err, false);
+            failedUpdates.add((key: item.idempotencyKey, error: err));
+            failedCallbacks.add((item: item, error: err, notFound: false));
           } else {
-            await queue.markRetry(
-              item.idempotencyKey,
-              calculateBackoffDelay(item.retryCount + 1),
-              err,
-            );
+            retryUpdates.add((
+              key: item.idempotencyKey,
+              delay: calculateBackoffDelay(item.retryCount + 1),
+              error: err,
+            ));
           }
         }
       }
 
+      if (retryUpdates.isNotEmpty) {
+        await queue.markRetryBatch(retryUpdates);
+      }
+      if (failedUpdates.isNotEmpty) {
+        await queue.markFailedBatch(failedUpdates);
+      }
       if (succeededKeys.isNotEmpty) {
         await queue.markSucceeded(succeededKeys);
       }
+
+      for (final cb in syncedCallbacks) {
+        onActionSynced?.call(cb.item, cb.outcome);
+      }
+      for (final cb in failedCallbacks) {
+        onActionPermanentlyFailed?.call(cb.item, cb.error, cb.notFound);
+      }
     } finally {
       _isSyncing = false;
-      onQueueChanged?.call();
+      if (queueMutated) {
+        onQueueChanged?.call();
+      }
       if (_resyncRequested && !_isDisposed) {
         _resyncRequested = false;
         await syncNow();
@@ -177,7 +206,10 @@ class ActionSyncEngine with WidgetsBindingObserver {
     List<PendingAction> items,
   ) async {
     final results = <PostActionOutcome>[];
-    for (final item in items) {
+    final remaining = <PendingAction>[];
+
+    for (var idx = 0; idx < items.length; idx++) {
+      final item = items[idx];
       try {
         late final PostActionOutcome res;
         switch (item.type) {
@@ -215,7 +247,11 @@ class ActionSyncEngine with WidgetsBindingObserver {
             ),
           );
         } else {
-          rethrow;
+          remaining.addAll(items.sublist(idx));
+          if (remaining.isNotEmpty) {
+            await _handleBatchTransportError(remaining, e);
+          }
+          break;
         }
       }
     }
@@ -227,20 +263,23 @@ class ActionSyncEngine with WidgetsBindingObserver {
     Object error,
   ) async {
     if (error is ApiException && error.statusCode == 401) {
-      // Keep items pending cleanly until user re-authenticates
-      for (final item in items) {
-        await queue.markRetry(
-          item.idempotencyKey,
-          const Duration(seconds: 30),
-          error.message,
-        );
-      }
+      await queue.markRetryBatch([
+        for (final item in items)
+          (
+            key: item.idempotencyKey,
+            delay: const Duration(seconds: 30),
+            error: error.message,
+          ),
+      ]);
       return;
     }
 
     if (error is ApiException && error.isPermanentRejection) {
+      await queue.markFailedBatch([
+        for (final item in items)
+          (key: item.idempotencyKey, error: error.message),
+      ]);
       for (final item in items) {
-        await queue.markFailed(item.idempotencyKey, error.message);
         onActionPermanentlyFailed?.call(
           item,
           error.message,
@@ -253,13 +292,14 @@ class ActionSyncEngine with WidgetsBindingObserver {
     final retryErr = isConnectivityFailure(error)
         ? 'Internet aloqasi yo\'q, keyinroq qayta uriniladi'
         : error.toString();
-    for (final item in items) {
-      await queue.markRetry(
-        item.idempotencyKey,
-        calculateBackoffDelay(item.retryCount + 1),
-        retryErr,
-      );
-    }
+    await queue.markRetryBatch([
+      for (final item in items)
+        (
+          key: item.idempotencyKey,
+          delay: calculateBackoffDelay(item.retryCount + 1),
+          error: retryErr,
+        ),
+    ]);
   }
 
   void _scheduleNextBackoffIfNeeded() {
@@ -270,8 +310,12 @@ class ActionSyncEngine with WidgetsBindingObserver {
     final nextAt = queue.earliestNextRetryAt();
     if (nextAt == null) return;
 
-    final waitMs = nextAt.difference(DateTime.now()).inMilliseconds;
-    final delay = Duration(milliseconds: waitMs <= 0 ? 500 : waitMs);
+    final delay = nextAt.difference(DateTime.now());
+    if (delay <= Duration.zero) {
+      scheduleSync(debounce: const Duration(milliseconds: 50));
+      return;
+    }
+
     _retryTimer = Timer(delay, () {
       _retryTimer = null;
       if (!_isDisposed) syncNow();

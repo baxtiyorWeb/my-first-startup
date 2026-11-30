@@ -46,7 +46,8 @@ class CommunityScreen extends StatefulWidget {
   State<CommunityScreen> createState() => _CommunityScreenState();
 }
 
-class _CommunityScreenState extends State<CommunityScreen> {
+class _CommunityScreenState extends State<CommunityScreen>
+    with WidgetsBindingObserver {
   late final CommunityStreamClient _stream = widget.streamFactory != null
       ? widget.streamFactory!()
       : CommunityStreamClient(
@@ -55,14 +56,18 @@ class _CommunityScreenState extends State<CommunityScreen> {
         );
 
   final TextEditingController _textController = TextEditingController();
+  final ValueNotifier<bool> _hasComposerText = ValueNotifier<bool>(false);
   final ScrollController _scrollController = ScrollController();
   final FocusNode _focusNode = FocusNode();
   final ImagePicker _picker = ImagePicker();
   final Map<String, GlobalKey> _messageKeys = {};
+  final Set<String> _pendingReactions = {};
+  final Set<String> _deletingIds = {};
 
   CommunityOverview? _overview;
   final List<CommunityMessage> _messages = [];
   bool _isLoading = true;
+  bool _isRefreshing = false;
   bool _isLoadingMore = false;
   bool _isSending = false;
   bool _isUploading = false;
@@ -71,6 +76,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
   String? _nextCursor;
   String? _error;
   String? _highlightId;
+  Timer? _highlightTimer;
   CommunityMessage? _replyTo;
   String? _typingLabel;
   Timer? _typingTimer;
@@ -80,6 +86,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _textController.addListener(_onComposerTextChanged);
     _scrollController.addListener(_onScroll);
     _stream.onConnected = () {
       if (mounted) setState(() => _isConnected = true);
@@ -92,12 +100,35 @@ class _CommunityScreenState extends State<CommunityScreen> {
     _loadInitial();
   }
 
+  void _onComposerTextChanged() {
+    final hasText = _textController.text.trim().isNotEmpty;
+    if (_hasComposerText.value != hasText) {
+      _hasComposerText.value = hasText;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _stream.stop();
+    } else if (state == AppLifecycleState.resumed) {
+      _stream.start();
+      _loadInitial(silent: _messages.isNotEmpty);
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _highlightTimer?.cancel();
     _typingTimer?.cancel();
     for (final timer in _typingTimers.values) {
       timer.cancel();
     }
+    _textController.removeListener(_onComposerTextChanged);
+    _hasComposerText.dispose();
     _stream.dispose();
     _textController.dispose();
     _scrollController.dispose();
@@ -105,11 +136,15 @@ class _CommunityScreenState extends State<CommunityScreen> {
     super.dispose();
   }
 
-  Future<void> _loadInitial() async {
-    setState(() {
-      _isLoading = true;
-      _error = null;
-    });
+  Future<void> _loadInitial({bool silent = false}) async {
+    if (_isRefreshing) return;
+    _isRefreshing = true;
+    if (!silent) {
+      setState(() {
+        _isLoading = true;
+        _error = null;
+      });
+    }
     try {
       final results = await Future.wait<dynamic>([
         widget.repository.getMessages(limit: 30),
@@ -118,23 +153,32 @@ class _CommunityScreenState extends State<CommunityScreen> {
       final page = results[0] as CommunityPage;
       final overview = results[1] as CommunityOverview;
       if (!mounted) return;
+      final shouldScrollBottom = !silent || _messages.isEmpty;
       setState(() {
         _messages
           ..clear()
           ..addAll(page.messages);
+        _messageKeys.clear();
         _hasMore = page.hasMore;
         _nextCursor = page.nextCursor;
         _overview = overview;
         _isLoading = false;
+        _error = null;
       });
-      _scrollToBottom(animated: false);
+      if (shouldScrollBottom) {
+        _scrollToBottom(animated: false);
+      }
       _markRead();
     } catch (error) {
       if (!mounted) return;
-      setState(() {
-        _error = error.toString();
-        _isLoading = false;
-      });
+      if (!silent) {
+        setState(() {
+          _error = error.toString();
+          _isLoading = false;
+        });
+      }
+    } finally {
+      _isRefreshing = false;
     }
   }
 
@@ -218,6 +262,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
       case 'message:deleted':
         final id = data['messageId']?.toString();
         if (id != null) {
+          _messageKeys.remove(id);
           setState(() => _messages.removeWhere((item) => item.id == id));
         }
         break;
@@ -251,6 +296,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 })
                 .toList();
             _messages[i] = current.copyWith(reactions: updated);
+            break;
           }
         });
         break;
@@ -278,12 +324,20 @@ class _CommunityScreenState extends State<CommunityScreen> {
   }
 
   void _mergeMessage(CommunityMessage message) {
-    _messages.removeWhere(
-      (item) =>
-          item.id == message.id ||
+    _messages.removeWhere((item) {
+      final matches = item.id == message.id ||
           (message.clientMessageId != null &&
-              item.clientMessageId == message.clientMessageId),
-    );
+              item.clientMessageId == message.clientMessageId);
+      if (matches && item.id != message.id) {
+        _messageKeys.remove(item.id);
+      }
+      return matches;
+    });
+    if (_messages.isEmpty ||
+        !message.createdAt.isBefore(_messages.last.createdAt)) {
+      _messages.add(message);
+      return;
+    }
     _messages.add(message);
     _messages.sort((a, b) => a.createdAt.compareTo(b.createdAt));
   }
@@ -424,7 +478,53 @@ class _CommunityScreenState extends State<CommunityScreen> {
     }
   }
 
+  Future<void> _retryFailedMessage(CommunityMessage message) async {
+    if (!message.failed || _isSending) return;
+    final clientMessageId = message.clientMessageId ??
+        'm_${DateTime.now().microsecondsSinceEpoch}_${Random().nextInt(9999)}';
+    setState(() {
+      final index = _messages.indexWhere((item) => item.id == message.id);
+      if (index >= 0) {
+        _messages[index] = _messages[index].copyWith(
+          pending: true,
+          failed: false,
+        );
+      }
+    });
+    try {
+      final saved = await widget.repository.sendMessage(
+        content: message.content,
+        attachments: message.attachments,
+        replyToId: message.replyTo?.id,
+        clientMessageId: clientMessageId,
+      );
+      if (!mounted) return;
+      setState(() {
+        _messageKeys.remove(message.id);
+        _messages.removeWhere((item) => item.id == message.id);
+        _mergeMessage(saved);
+      });
+      _markRead();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        final index = _messages.indexWhere((item) => item.id == message.id);
+        if (index >= 0) {
+          _messages[index] = _messages[index].copyWith(
+            pending: false,
+            failed: true,
+          );
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.toString())),
+      );
+    }
+  }
+
   Future<void> _toggleReaction(CommunityMessage message, String emoji) async {
+    final opKey = '${message.id}|$emoji';
+    if (!_pendingReactions.add(opKey)) return;
     try {
       final reactions =
           await widget.repository.toggleReaction(message.id, emoji);
@@ -440,10 +540,13 @@ class _CommunityScreenState extends State<CommunityScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(error.toString())),
       );
+    } finally {
+      _pendingReactions.remove(opKey);
     }
   }
 
   Future<void> _deleteMessage(CommunityMessage message) async {
+    if (_deletingIds.contains(message.id)) return;
     final confirmed = await AppConfirmDialog.show(
       context,
       title: 'Xabarni o\'chirish',
@@ -451,46 +554,28 @@ class _CommunityScreenState extends State<CommunityScreen> {
       confirmLabel: 'O\'chirish',
       isDanger: true,
     );
-    if (!confirmed) return;
+    if (!confirmed || !mounted) return;
+    _deletingIds.add(message.id);
     try {
       await widget.repository.deleteMessage(message.id);
       if (!mounted) return;
+      _messageKeys.remove(message.id);
       setState(() => _messages.removeWhere((item) => item.id == message.id));
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(error.toString())),
       );
+    } finally {
+      _deletingIds.remove(message.id);
     }
   }
 
   Future<void> _editMessage(CommunityMessage message) async {
-    final controller = TextEditingController(text: message.content);
     final result = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Xabarni tahrirlash'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLines: 4,
-          minLines: 1,
-          decoration: const InputDecoration(hintText: 'Yangi matn'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Bekor qilish'),
-          ),
-          TextButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(controller.text.trim()),
-            child: const Text('Saqlash'),
-          ),
-        ],
-      ),
+      builder: (_) => _EditMessageDialog(initialText: message.content),
     );
-    controller.dispose();
     if (result == null || result.isEmpty || result == message.content) return;
     try {
       final updated =
@@ -520,7 +605,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
       alignment: 0.4,
     );
     setState(() => _highlightId = messageId);
-    Future.delayed(const Duration(milliseconds: 2000), () {
+    _highlightTimer?.cancel();
+    _highlightTimer = Timer(const Duration(milliseconds: 2000), () {
       if (mounted && _highlightId == messageId) {
         setState(() => _highlightId = null);
       }
@@ -576,7 +662,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
               onTap: () {
                 Navigator.of(sheetContext).pop();
                 setState(() => _replyTo = message);
-                _focusNode.requestFocus();
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _focusNode.requestFocus();
+                });
               },
             ),
             if (message.canEdit && message.messageType == 'text')
@@ -658,8 +746,10 @@ class _CommunityScreenState extends State<CommunityScreen> {
     final overview = _overview;
     if (overview == null) return;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final membersFuture = widget.repository.getMembers(limit: 20);
     showModalBottomSheet<void>(
       context: context,
+      useSafeArea: true,
       isScrollControlled: true,
       backgroundColor: isDark ? AppColors.surfaceDarkElevated : Colors.white,
       shape: const RoundedRectangleBorder(
@@ -732,7 +822,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
             ),
             const SizedBox(height: 8),
             FutureBuilder<List<CommunityMember>>(
-              future: widget.repository.getMembers(limit: 20),
+              future: membersFuture,
               builder: (context, snapshot) {
                 final members = snapshot.data ?? const <CommunityMember>[];
                 if (snapshot.connectionState == ConnectionState.waiting) {
@@ -835,6 +925,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
               clipBehavior: Clip.antiAlias,
               child: Image.asset(
                 'assets/images/logo.png',
+                cacheWidth: 102,
                 fit: BoxFit.cover,
                 errorBuilder: (_, _, _) => const Icon(
                   Icons.groups_rounded,
@@ -904,7 +995,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
             tooltip: 'Guruh haqida',
           ),
           IconButton(
-            onPressed: _loadInitial,
+            onPressed: _isRefreshing ? null : _loadInitial,
             icon: const Icon(Icons.refresh_rounded, size: 20),
             tooltip: 'Yangilash',
           ),
@@ -951,6 +1042,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
                           )
                         : ListView.builder(
                             controller: _scrollController,
+                            keyboardDismissBehavior:
+                                ScrollViewKeyboardDismissBehavior.onDrag,
                             padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
                             itemCount: _messages.length + (_hasMore ? 1 : 0),
                             itemBuilder: (context, index) {
@@ -1049,6 +1142,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
               ),
             ),
           KeyboardInsetPadding(
+            includeBottomSafeArea: true,
             child: RepaintBoundary(child: _buildComposer(isDark)),
           ),
         ],
@@ -1147,16 +1241,43 @@ class _CommunityScreenState extends State<CommunityScreen> {
                     ],
                     if (message.failed) ...[
                       const SizedBox(width: 6),
-                      const Icon(
-                        Icons.error_outline,
-                        size: 12,
-                        color: AppColors.danger,
+                      InkWell(
+                        onTap: () => _retryFailedMessage(message),
+                        borderRadius: BorderRadius.circular(10),
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 2,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.error_outline,
+                                size: 12,
+                                color: AppColors.danger,
+                              ),
+                              SizedBox(width: 3),
+                              Text(
+                                'Qayta yuborish',
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.danger,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ],
                   ],
                 ),
                 const SizedBox(height: 4),
                 GestureDetector(
+                  onTap: message.failed
+                      ? () => _retryFailedMessage(message)
+                      : null,
                   onLongPress: () => _showMessageActions(message),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
@@ -1257,71 +1378,77 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     ...message.reactions.map(
-                      (reaction) => InkWell(
-                        onTap: () => _toggleReaction(message, reaction.emoji),
-                        borderRadius: BorderRadius.circular(20),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(20),
+                      (reaction) => Material(
+                        color: reaction.reacted
+                            ? AppColors.primary.withAlpha(35)
+                            : (isDark
+                                ? AppColors.surfaceDarkSubtle
+                                : AppColors.surfaceLightSubtle),
+                        shape: StadiumBorder(
+                          side: BorderSide(
                             color: reaction.reacted
-                                ? AppColors.primary.withAlpha(35)
-                                : (isDark
-                                    ? AppColors.surfaceDarkSubtle
-                                    : AppColors.surfaceLightSubtle),
-                            border: Border.all(
-                              color: reaction.reacted
-                                  ? AppColors.primary.withAlpha(90)
-                                  : Colors.transparent,
+                                ? AppColors.primary.withAlpha(90)
+                                : Colors.transparent,
+                          ),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () => _toggleReaction(message, reaction.emoji),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                            child: Text(
+                              '${reaction.emoji} ${reaction.count}',
+                              style: const TextStyle(fontSize: 11),
                             ),
                           ),
-                          child: Text(
-                            '${reaction.emoji} ${reaction.count}',
-                            style: const TextStyle(fontSize: 10.5),
-                          ),
                         ),
                       ),
                     ),
-                    InkWell(
-                      onTap: () => _showMessageActions(message),
-                      borderRadius: BorderRadius.circular(20),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: isDark
-                                ? AppColors.borderDark
-                                : AppColors.borderLight,
-                          ),
-                        ),
-                        child: Icon(
-                          Icons.add_reaction_outlined,
-                          size: 12,
+                    Material(
+                      color: Colors.transparent,
+                      shape: StadiumBorder(
+                        side: BorderSide(
                           color: isDark
-                              ? AppColors.textMutedDark
-                              : AppColors.textMutedLight,
+                              ? AppColors.borderDark
+                              : AppColors.borderLight,
+                        ),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => _showMessageActions(message),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 4,
+                          ),
+                          child: Icon(
+                            Icons.add_reaction_outlined,
+                            size: 13,
+                            color: isDark
+                                ? AppColors.textMutedDark
+                                : AppColors.textMutedLight,
+                          ),
                         ),
                       ),
                     ),
-                    const SizedBox(width: 2),
                     InkWell(
                       onTap: () {
                         setState(() => _replyTo = message);
                         _focusNode.requestFocus();
                       },
-                      child: Icon(
-                        Icons.reply_rounded,
-                        size: 14,
-                        color: isDark
-                            ? AppColors.textMutedDark
-                            : AppColors.textMutedLight,
+                      borderRadius: BorderRadius.circular(16),
+                      child: Padding(
+                        padding: const EdgeInsets.all(6),
+                        child: Icon(
+                          Icons.reply_rounded,
+                          size: 15,
+                          color: isDark
+                              ? AppColors.textMutedDark
+                              : AppColors.textMutedLight,
+                        ),
                       ),
                     ),
                   ],
@@ -1439,12 +1566,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
   Widget _buildComposer(bool isDark) {
     return Container(
-      padding: EdgeInsets.fromLTRB(
-        10,
-        8,
-        10,
-        8 + MediaQuery.paddingOf(context).bottom,
-      ),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
       decoration: BoxDecoration(
         color: isDark ? AppColors.sidebarDark : Colors.white,
         border: Border(
@@ -1564,30 +1686,107 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 ),
               ),
               const SizedBox(width: 6),
-              IconButton.filled(
-                onPressed: _isSending ? null : _send,
-                style: IconButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  foregroundColor: AppColors.onPrimary,
-                  disabledBackgroundColor:
-                      isDark ? AppColors.surfaceDarkSubtle : AppColors.borderLight,
+              ValueListenableBuilder<bool>(
+                valueListenable: _hasComposerText,
+                builder: (context, hasText, _) => IconButton.filled(
+                  onPressed: (_isSending || !hasText) ? null : _send,
+                  style: IconButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: AppColors.onPrimary,
+                    disabledBackgroundColor:
+                        isDark ? AppColors.surfaceDarkSubtle : AppColors.borderLight,
+                  ),
+                  icon: _isSending
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: AppColors.onPrimary,
+                          ),
+                        )
+                      : const Icon(Icons.send_rounded, size: 18),
+                  tooltip: 'Yuborish',
                 ),
-                icon: _isSending
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: AppColors.onPrimary,
-                        ),
-                      )
-                    : const Icon(Icons.send_rounded, size: 18),
-                tooltip: 'Yuborish',
               ),
             ],
           ),
         ],
       ),
+    );
+  }
+}
+
+class _EditMessageDialog extends StatefulWidget {
+  final String initialText;
+
+  const _EditMessageDialog({required this.initialText});
+
+  @override
+  State<_EditMessageDialog> createState() => _EditMessageDialogState();
+}
+
+class _EditMessageDialogState extends State<_EditMessageDialog> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.initialText);
+  final FocusNode _focusNode = FocusNode();
+  bool _focusScheduled = false;
+  VoidCallback? _routeStatusRemover;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_focusScheduled) return;
+    _focusScheduled = true;
+    final anim = ModalRoute.of(context)?.animation;
+    if (anim == null || anim.status == AnimationStatus.completed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusNode.requestFocus();
+      });
+      return;
+    }
+    void onStatus(AnimationStatus status) {
+      if (status == AnimationStatus.completed) {
+        anim.removeStatusListener(onStatus);
+        _routeStatusRemover = null;
+        if (mounted) _focusNode.requestFocus();
+      }
+    }
+    _routeStatusRemover = () => anim.removeStatusListener(onStatus);
+    anim.addStatusListener(onStatus);
+  }
+
+  @override
+  void dispose() {
+    _routeStatusRemover?.call();
+    _routeStatusRemover = null;
+    _focusNode.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      scrollable: true,
+      title: const Text('Xabarni tahrirlash'),
+      content: TextField(
+        controller: _controller,
+        focusNode: _focusNode,
+        maxLines: 4,
+        minLines: 1,
+        decoration: const InputDecoration(hintText: 'Yangi matn'),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Bekor qilish'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+          child: const Text('Saqlash'),
+        ),
+      ],
     );
   }
 }

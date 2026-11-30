@@ -92,6 +92,7 @@ class VideoPosterBackdrop extends StatelessWidget {
         children: [
           Image.memory(
             thumbnailBytes!,
+            cacheWidth: 720,
             fit: BoxFit.cover,
             gaplessPlayback: true,
           ),

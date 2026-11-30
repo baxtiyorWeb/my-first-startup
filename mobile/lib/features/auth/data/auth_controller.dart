@@ -1,10 +1,11 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/cache/local_cache_store.dart';
 import '../../../core/constants/api_constants.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/storage/token_store.dart';
 import '../../feed/models/author.dart';
+import '../../pricing/data/revenuecat_service.dart';
 import '../../profile/models/user_profile.dart';
 
 class AuthController extends ChangeNotifier {
@@ -13,9 +14,11 @@ class AuthController extends ChangeNotifier {
   final ApiClient _apiClient;
   final LocalCacheStore _cacheStore;
   final TokenStore _tokenStore;
+  final ValueNotifier<bool> _isAuthenticatedNotifier;
   bool _isAuthenticated;
   bool _isRestoringSession = false;
   bool _isBusy = false;
+  bool _disposed = false;
   String? _errorMessage;
   String _locale = 'uz';
 
@@ -44,7 +47,8 @@ class AuthController extends ChangeNotifier {
   })  : _apiClient = apiClient ?? ApiClient(),
         _cacheStore = cacheStore ?? LocalCacheStore(),
         _tokenStore = tokenStore ?? TokenStore(),
-        _isAuthenticated = initialAuthenticated {
+        _isAuthenticated = initialAuthenticated,
+        _isAuthenticatedNotifier = ValueNotifier<bool>(initialAuthenticated) {
     _apiClient.onUnauthorized = _handleUnauthorized;
   }
 
@@ -52,6 +56,8 @@ class AuthController extends ChangeNotifier {
   LocalCacheStore get cacheStore => _cacheStore;
   String? get authToken => _apiClient.authToken;
   bool get isAuthenticated => _isAuthenticated;
+  ValueListenable<bool> get isAuthenticatedListenable =>
+      _isAuthenticatedNotifier;
   bool get isRestoringSession => _isRestoringSession;
   bool get isBusy => _isBusy;
   String? get errorMessage => _errorMessage;
@@ -67,6 +73,17 @@ class AuthController extends ChangeNotifier {
         verified: _currentUser.verified,
         intent: _currentUser.intent,
       );
+
+  void _setAuthenticated(bool value) {
+    _isAuthenticated = value;
+    if (!_disposed && _isAuthenticatedNotifier.value != value) {
+      _isAuthenticatedNotifier.value = value;
+    }
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
 
   Future<void> _persistSessionMeta(String? token, String? userId) async {
     // The JWT itself lives in the platform keystore; only the non-secret user id
@@ -88,13 +105,19 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<({String? token, String? userId})> _readStoredMeta() async {
-    final token = await _tokenStore.readToken();
+    final tokenFuture = _tokenStore.readToken();
+    final prefsFuture = SharedPreferences.getInstance().then<SharedPreferences?>(
+      (p) => p,
+      onError: (_) => null,
+    );
+    final results = await Future.wait<dynamic>([tokenFuture, prefsFuture]);
+    final token = results[0] as String?;
+    final prefs = results[1] as SharedPreferences?;
+    String? userId;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      return (token: token, userId: prefs.getString(_lastUserIdKey));
-    } catch (_) {
-      return (token: token, userId: null);
-    }
+      userId = prefs?.getString(_lastUserIdKey);
+    } catch (_) {}
+    return (token: token, userId: userId);
   }
 
   Future<void> _cacheUserProfile(UserProfile profile) async {
@@ -128,25 +151,28 @@ class AuthController extends ChangeNotifier {
   }
 
   void _handleUnauthorized() {
+    if (!_isAuthenticated && _apiClient.authToken == null) return;
     final prevUserId = _currentUser.id;
     _apiClient.setAuthToken(null);
     _persistSessionMeta(null, null);
     _cacheStore.clearUserScope(prevUserId);
     _cacheStore.setUserScope('guest');
     _currentUser = _guestProfile();
-    _isAuthenticated = false;
-    notifyListeners();
+    _setAuthenticated(false);
+    _notify();
   }
 
   void setLocale(String locale) {
     if (_locale == locale) return;
     _locale = locale;
-    notifyListeners();
+    _notify();
   }
 
   Future<bool> restoreSession() async {
     _isRestoringSession = true;
-    notifyListeners();
+    var notifiedState = false;
+    final prevAuth = _isAuthenticated;
+    final prevUserId = _currentUser.id;
 
     try {
       final stored = await _readStoredMeta();
@@ -156,17 +182,20 @@ class AuthController extends ChangeNotifier {
       }
 
       if (_apiClient.authToken == null || _apiClient.authToken!.isEmpty) {
-        _isAuthenticated = false;
+        _setAuthenticated(false);
         return false;
       }
 
       if (stored.userId != null && stored.userId!.isNotEmpty) {
         _cacheStore.setUserScope(stored.userId);
-        final cached = await _cacheStore.readJson('auth_profile', allowStale: true);
+        final cached =
+            await _cacheStore.readJson('auth_profile', allowStale: true);
         if (cached != null && cached.data is Map<String, dynamic>) {
-          _currentUser = UserProfile.fromJson(cached.data as Map<String, dynamic>);
-          _isAuthenticated = true;
-          notifyListeners();
+          _currentUser =
+              UserProfile.fromJson(cached.data as Map<String, dynamic>);
+          _setAuthenticated(true);
+          _notify();
+          notifiedState = true;
         }
       }
 
@@ -174,16 +203,20 @@ class AuthController extends ChangeNotifier {
       final data = decoded['data'] as Map<String, dynamic>? ?? const {};
       final isAuth = data['isAuthenticated'] as bool? ?? false;
       if (isAuth && data['user'] is Map<String, dynamic>) {
-        _currentUser = UserProfile.fromJson(data['user'] as Map<String, dynamic>);
-        _isAuthenticated = true;
-        await _persistSessionMeta(_apiClient.authToken, _currentUser.id);
+        _currentUser =
+            UserProfile.fromJson(data['user'] as Map<String, dynamic>);
+        _setAuthenticated(true);
+        if (stored.token != _apiClient.authToken ||
+            stored.userId != _currentUser.id) {
+          await _persistSessionMeta(_apiClient.authToken, _currentUser.id);
+        }
         await _cacheUserProfile(_currentUser);
         return true;
       }
 
       await _persistSessionMeta(null, null);
       _apiClient.setAuthToken(null);
-      _isAuthenticated = false;
+      _setAuthenticated(false);
       return false;
     } catch (e) {
       if (isConnectivityFailure(e) && _isAuthenticated) {
@@ -192,7 +225,11 @@ class AuthController extends ChangeNotifier {
       return false;
     } finally {
       _isRestoringSession = false;
-      notifyListeners();
+      if (!notifiedState ||
+          prevAuth != _isAuthenticated ||
+          prevUserId != _currentUser.id) {
+        _notify();
+      }
     }
   }
 
@@ -202,7 +239,7 @@ class AuthController extends ChangeNotifier {
   }) async {
     _isBusy = true;
     _errorMessage = null;
-    notifyListeners();
+    _notify();
 
     try {
       final decoded = await _apiClient.post(
@@ -219,18 +256,19 @@ class AuthController extends ChangeNotifier {
       }
       _apiClient.setAuthToken(token);
       if (data['user'] is Map<String, dynamic>) {
-        _currentUser = UserProfile.fromJson(data['user'] as Map<String, dynamic>);
+        _currentUser =
+            UserProfile.fromJson(data['user'] as Map<String, dynamic>);
         await _cacheUserProfile(_currentUser);
       }
       await _persistSessionMeta(token, _currentUser.id);
-      _isAuthenticated = true;
+      _setAuthenticated(true);
       return true;
     } catch (e) {
       _errorMessage = e.toString();
       return false;
     } finally {
       _isBusy = false;
-      notifyListeners();
+      _notify();
     }
   }
 
@@ -264,9 +302,10 @@ class AuthController extends ChangeNotifier {
     final decoded =
         await _apiClient.patch(ApiConstants.currentUserEndpoint, body: payload);
     if (decoded['data'] is Map<String, dynamic>) {
-      _currentUser = UserProfile.fromJson(decoded['data'] as Map<String, dynamic>);
+      _currentUser =
+          UserProfile.fromJson(decoded['data'] as Map<String, dynamic>);
       await _cacheUserProfile(_currentUser);
-      notifyListeners();
+      _notify();
     }
   }
 
@@ -283,12 +322,21 @@ class AuthController extends ChangeNotifier {
     try {
       await _apiClient.post(ApiConstants.authLogoutEndpoint);
     } catch (_) {}
+    await RevenueCatService.logOut();
     await _persistSessionMeta(null, null);
     await _cacheStore.clearUserScope(prevUserId);
     _cacheStore.setUserScope('guest');
     _apiClient.setAuthToken(null);
     _currentUser = _guestProfile();
-    _isAuthenticated = false;
-    notifyListeners();
+    _setAuthenticated(false);
+    _notify();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _apiClient.close();
+    _isAuthenticatedNotifier.dispose();
+    super.dispose();
   }
 }

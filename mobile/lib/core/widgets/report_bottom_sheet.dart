@@ -33,6 +33,7 @@ class ReportBottomSheet extends StatefulWidget {
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => ReportBottomSheet(
         targetId: targetId,
@@ -129,19 +130,20 @@ class _ReportBottomSheetState extends State<ReportBottomSheet> {
     final maxHeight = MediaQuery.sizeOf(context).height * 0.88;
     final borderColor = isDark ? AppColors.borderDark : AppColors.borderLight;
 
-    return KeyboardInsetPadding(
+    return RepaintBoundary(
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight),
-        child: Container(
-          decoration: BoxDecoration(
-            color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+        child: Material(
+          color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+          shape: RoundedRectangleBorder(
             borderRadius: const BorderRadius.vertical(
               top: Radius.circular(AppTheme.radiusXl),
             ),
-            border: Border(top: BorderSide(color: borderColor)),
+            side: BorderSide(color: borderColor),
           ),
-          child: SafeArea(
-            top: false,
+          clipBehavior: Clip.antiAlias,
+          child: KeyboardInsetPadding(
+            includeBottomSafeArea: true,
             child: SingleChildScrollView(
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
@@ -257,6 +259,7 @@ class _ReportBottomSheetState extends State<ReportBottomSheet> {
                   const SizedBox(height: 8),
                   TextField(
                     controller: _noteController,
+                    keyboardType: TextInputType.text,
                     maxLines: 2,
                     minLines: 1,
                     enabled: !_isSubmitting,
@@ -284,8 +287,9 @@ class _ReportBottomSheetState extends State<ReportBottomSheet> {
                         ? 'Yuborilmoqda...'
                         : 'Shikoyatni yuborish',
                     variant: ButtonVariant.danger,
+                    isLoading: _isSubmitting,
                     isFullWidth: true,
-                    onPressed: _isSubmitting ? null : _submitReport,
+                    onPressed: _submitReport,
                   ),
                   const SizedBox(height: 8),
                   Text(

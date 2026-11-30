@@ -21,19 +21,23 @@ class AppCard extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final defaultBg = isDark ? AppColors.surfaceDark : AppColors.surfaceLight;
 
+    final body = Padding(
+      padding: padding,
+      child: child,
+    );
+
     return Material(
       color: color ?? defaultBg,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppTheme.radiusLg),
       ),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: padding,
-          child: child,
-        ),
-      ),
+      child: onTap == null
+          ? body
+          : InkWell(
+              onTap: onTap,
+              child: body,
+            ),
     );
   }
 }

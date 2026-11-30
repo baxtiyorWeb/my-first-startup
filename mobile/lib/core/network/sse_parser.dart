@@ -26,14 +26,20 @@ class SseEvent {
 /// Handles events split across chunks, `\r\n` line endings and heartbeat
 /// comment frames (`: ping`), all of which the backend emits.
 class SseFrameParser {
+  static const int maxBufferLength = 256 * 1024;
+
   String _buffer = '';
 
   List<SseEvent> add(String chunk) {
     if (chunk.isEmpty) return const [];
-    _buffer += chunk;
-    if (_buffer.contains('\r')) {
-      _buffer = _buffer.replaceAll('\r\n', '\n');
+    final normalized = chunk.contains('\r')
+        ? chunk.replaceAll('\r\n', '\n').replaceAll('\r', '\n')
+        : chunk;
+    if (_buffer.length + normalized.length > maxBufferLength) {
+      // Guard against unbounded memory growth from malformed streams.
+      _buffer = '';
     }
+    _buffer += normalized;
 
     final events = <SseEvent>[];
     while (true) {
@@ -70,7 +76,6 @@ class SseFrameParser {
       } else if (field == 'data') {
         dataLines.add(value);
       }
-      // `id:` and `retry:` are not emitted by this backend.
     }
 
     if (type == null || dataLines.isEmpty) return null;

@@ -3,6 +3,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/date_formatter.dart';
 import '../../../core/widgets/app_button.dart';
+import '../../../core/widgets/confirm_dialog.dart';
 import '../data/pricing_repository.dart';
 import '../data/revenuecat_service.dart';
 
@@ -104,7 +105,7 @@ class _PricingScreenState extends State<PricingScreen> {
   bool get _usesGooglePlay => _purchasesEnabled && widget.userId != null;
 
   Future<void> _selectPlan(PricingPlan plan) async {
-    if (!_purchasesEnabled) return;
+    if (!_purchasesEnabled || _busySlug != null) return;
 
     final price =
         _billingCycle == 'yearly' ? plan.priceYearlyUzs : plan.priceMonthlyUzs;
@@ -206,6 +207,16 @@ class _PricingScreenState extends State<PricingScreen> {
   }
 
   Future<void> _cancelSub() async {
+    if (_busySlug != null) return;
+    final confirmed = await AppConfirmDialog.show(
+      context,
+      title: 'Obunani bekor qilish',
+      message:
+          'Avtomatik yangilanish to\'xtatiladi, lekin joriy davr oxirigacha Pro imkoniyatlaridan foydalanishingiz mumkin.',
+      confirmLabel: 'Bekor qilish',
+      isDanger: true,
+    );
+    if (!confirmed || !mounted) return;
     setState(() => _busySlug = 'cancel');
     try {
       await widget.repository.cancelSubscription();
@@ -264,7 +275,12 @@ class _PricingScreenState extends State<PricingScreen> {
       );
     } else {
       content = ListView(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          16,
+          16,
+          MediaQuery.paddingOf(context).bottom + 16,
+        ),
         physics: const BouncingScrollPhysics(),
         children: [
           Center(
@@ -345,6 +361,9 @@ class _PricingScreenState extends State<PricingScreen> {
             ? (isDark ? AppColors.surfaceDarkElevated : const Color(0xFF0F1419))
             : (isDark ? AppColors.surfaceDark : AppColors.surfaceLightElevated),
         borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+        border: isDark && !isPro
+            ? Border.all(color: AppColors.borderDark)
+            : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -372,7 +391,9 @@ class _PricingScreenState extends State<PricingScreen> {
                     style: TextStyle(
                       color: isDark
                           ? AppColors.success
-                          : AppColors.successTextLight,
+                          : (isPro
+                              ? AppColors.primaryLight
+                              : AppColors.successTextLight),
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
                     ),
@@ -425,7 +446,7 @@ class _PricingScreenState extends State<PricingScreen> {
             text: actionLabel,
             isFullWidth: true,
             isLoading: _busySlug == plan.slug,
-            onPressed: (plan.isCurrent || !_purchasesEnabled)
+            onPressed: (plan.isCurrent || !_purchasesEnabled || _busySlug != null)
                 ? null
                 : () => _selectPlan(plan),
           ),
@@ -456,6 +477,7 @@ class _SubscriptionBanner extends StatelessWidget {
       decoration: BoxDecoration(
         color: isDark ? AppColors.surfaceDark : AppColors.surfaceLightElevated,
         borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+        border: isDark ? Border.all(color: AppColors.borderDark) : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -480,7 +502,7 @@ class _SubscriptionBanner extends StatelessWidget {
               variant: ButtonVariant.danger,
               size: ButtonSize.sm,
               isLoading: busySlug == 'cancel',
-              onPressed: onCancel,
+              onPressed: busySlug != null ? null : onCancel,
             ),
           ],
         ],

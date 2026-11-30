@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:material_ui/material_ui.dart';
 import '../../feed/models/author.dart';
@@ -13,6 +14,8 @@ import 'messages_stream_client.dart';
 /// retryable bubble instead of silently disappearing. Live updates arrive over
 /// the `/api/messages/stream` SSE endpoint, with a resync after every reconnect.
 class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
+  static const int _maxCachedConversations = 20;
+
   final MessagesRepository? repository;
   final MessagesStream? stream;
 
@@ -21,12 +24,19 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
   String? _activeConversationId;
 
   final List<Conversation> _conversations = [];
-  final Map<String, List<DirectMessage>> _messagesByConv = {};
+  final Map<String, Conversation> _conversationsById = {};
+  List<Conversation> _unmodifiableConversations = const [];
+  int _totalUnreadCount = 0;
+
+  final LinkedHashMap<String, List<DirectMessage>> _messagesByConv =
+      LinkedHashMap<String, List<DirectMessage>>();
+  final Map<String, List<DirectMessage>> _unmodifiableMessageViews = {};
   final Map<String, DateTime?> _peerLastReadAt = {};
   final Map<String, bool> _typingByConv = {};
   final Map<String, Timer> _typingTimers = {};
 
   bool _isLoading = false;
+  bool _hasConnectedOnce = false;
   String? _errorMessage;
   String? _lastSendError;
   DateTime? _lastSyncAt;
@@ -47,36 +57,64 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  List<Conversation> get conversations => List.unmodifiable(_conversations);
+  List<Conversation> get conversations => _unmodifiableConversations;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
   String? get lastSendError => _lastSendError;
   bool get isLive => stream?.isConnected ?? false;
-
-  int get totalUnreadCount =>
-      _conversations.fold(0, (sum, c) => sum + c.unreadCount);
+  int get totalUnreadCount => _totalUnreadCount;
 
   bool isPeerTyping(String conversationId) =>
       _typingByConv[conversationId] ?? false;
 
   /// Latest known snapshot of a conversation (presence and unread counts move
   /// with live events, so screens must not keep their own stale copy).
-  Conversation? conversationById(String conversationId) {
-    for (final conversation in _conversations) {
-      if (conversation.id == conversationId) return conversation;
-    }
-    return null;
-  }
+  Conversation? conversationById(String conversationId) =>
+      _conversationsById[conversationId];
 
   /// True when the signed-in user authored [message].
   bool isMine(DirectMessage message) =>
       _currentUserId != null && message.senderId == _currentUserId;
 
+  void _rebuildConversationIndices() {
+    _conversationsById.clear();
+    var unread = 0;
+    for (final c in _conversations) {
+      _conversationsById[c.id] = c;
+      unread += c.unreadCount;
+    }
+    _totalUnreadCount = unread;
+    _unmodifiableConversations = List.unmodifiable(_conversations);
+  }
+
+  void _invalidateMessagesView(String conversationId) {
+    final list = _messagesByConv.remove(conversationId);
+    if (list != null) {
+      _messagesByConv[conversationId] = list;
+      _unmodifiableMessageViews[conversationId] = List.unmodifiable(list);
+    } else {
+      _unmodifiableMessageViews.remove(conversationId);
+    }
+    while (_messagesByConv.length > _maxCachedConversations) {
+      String? evictKey;
+      for (final k in _messagesByConv.keys) {
+        if (k != _activeConversationId) {
+          evictKey = k;
+          break;
+        }
+      }
+      if (evictKey == null) break;
+      _messagesByConv.remove(evictKey);
+      _unmodifiableMessageViews.remove(evictKey);
+      _peerLastReadAt.remove(evictKey);
+    }
+  }
+
   void clearError() {
     if (_errorMessage == null && _lastSendError == null) return;
     _errorMessage = null;
     _lastSendError = null;
-    notifyListeners();
+    _emit();
   }
 
   /// Marks which chat is on screen, so incoming messages for it are not
@@ -97,13 +135,16 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
 
     if (changed) {
       _conversations.clear();
+      _rebuildConversationIndices();
       _messagesByConv.clear();
+      _unmodifiableMessageViews.clear();
       _peerLastReadAt.clear();
       _clearTyping();
       _lastSyncAt = null;
+      _hasConnectedOnce = false;
       _errorMessage = null;
     }
-    notifyListeners();
+    _emit();
 
     if (userId == null || userId.isEmpty) {
       stopLiveUpdates();
@@ -122,24 +163,29 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
 
     if (_conversations.isEmpty) {
       _isLoading = true;
-      notifyListeners();
+      _emit();
     }
     try {
       final remote = await repo.getConversations();
+      if (_disposed) return;
       _conversations
         ..clear()
         ..addAll(remote);
+      _rebuildConversationIndices();
       _errorMessage = null;
     } catch (e) {
+      if (_disposed) return;
       _errorMessage = e.toString();
     } finally {
-      _isLoading = false;
-      _emit();
+      if (!_disposed) {
+        _isLoading = false;
+        _emit();
+      }
     }
   }
 
   List<DirectMessage> messagesFor(String conversationId) {
-    return List.unmodifiable(_messagesByConv[conversationId] ?? const []);
+    return _unmodifiableMessageViews[conversationId] ?? const [];
   }
 
   Future<void> loadMessages(
@@ -152,20 +198,66 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
 
     try {
       final page = await repo.getMessages(conversationId);
+      if (_disposed) return;
+      final prevReadAt = _peerLastReadAt[conversationId];
       _peerLastReadAt[conversationId] = page.peerLastReadAt;
-      _messagesByConv[conversationId] =
-          page.messages.map(_applyReadState).toList();
+
+      final existing = _messagesByConv[conversationId];
+      final localUnsent = existing == null
+          ? const <DirectMessage>[]
+          : existing.where((m) => m.isPending || m.isFailed).toList();
+
+      final merged = page.messages.map(_applyReadState).toList();
+      for (final local in localUnsent) {
+        final matched = merged.any(
+          (m) =>
+              m.id == local.id ||
+              (local.clientMessageId != null &&
+                  m.clientMessageId == local.clientMessageId),
+        );
+        if (!matched) merged.add(local);
+      }
+      if (localUnsent.isNotEmpty && merged.length >= 2) {
+        merged.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+      }
+
+      if (existing != null &&
+          prevReadAt == page.peerLastReadAt &&
+          _sameMessageList(existing, merged)) {
+        return;
+      }
+
+      _messagesByConv[conversationId] = merged;
+      _invalidateMessagesView(conversationId);
       _emit();
     } catch (e) {
+      if (_disposed) return;
       _errorMessage = e.toString();
       _emit();
     }
+  }
+
+  bool _sameMessageList(List<DirectMessage> a, List<DirectMessage> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      final x = a[i];
+      final y = b[i];
+      if (x.id != y.id ||
+          x.isRead != y.isRead ||
+          x.isPending != y.isPending ||
+          x.isFailed != y.isFailed ||
+          x.text != y.text) {
+        return false;
+      }
+    }
+    return true;
   }
 
   Future<void> markConversationRead(String conversationId) async {
     final idx = _conversations.indexWhere((c) => c.id == conversationId);
     if (idx != -1 && _conversations[idx].unreadCount > 0) {
       _conversations[idx] = _conversations[idx].copyWith(unreadCount: 0);
+      _rebuildConversationIndices();
       _emit();
     }
 
@@ -189,8 +281,12 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _handleStreamConnected() {
-    // Anything emitted while we were away has to be pulled explicitly.
-    _syncMissedMessages();
+    // Initial connect immediately follows loadConversations(); only run catch-up
+    // sync on subsequent reconnects or if initial conversations never loaded.
+    if (_hasConnectedOnce || _conversations.isEmpty) {
+      _syncMissedMessages();
+    }
+    _hasConnectedOnce = true;
     _emit();
   }
 
@@ -219,6 +315,7 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _onConnectedAck(Map<String, dynamic> data) {
+    bool changed = false;
     final online = data['onlineUserIds'];
     if (online is List) {
       final ids = online.map((e) => e.toString()).toSet();
@@ -227,11 +324,13 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
         final isOnline = ids.contains(conv.peer.id);
         if (conv.isOnline != isOnline) {
           _conversations[i] = conv.copyWith(isOnline: isOnline);
+          changed = true;
         }
       }
+      if (changed) _rebuildConversationIndices();
     }
     _lastSyncAt ??= DateTime.now();
-    _emit();
+    if (changed) _emit();
   }
 
   void _onMessageNew(Map<String, dynamic> data) {
@@ -241,7 +340,10 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
 
     final incoming = DirectMessage.fromJson(raw);
     final mine = isMine(incoming);
-    _upsertMessage(conversationId, incoming.copyWith(isRead: mine ? incoming.isRead : true));
+    _upsertMessage(
+      conversationId,
+      incoming.copyWith(isRead: mine ? incoming.isRead : true),
+    );
     _bumpConversation(conversationId, incoming.text, incrementUnread: !mine);
     _touchSyncCursor(incoming.createdAt);
     _emit();
@@ -252,21 +354,27 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     if (conversationId.isEmpty) return;
 
     final rawAt = data['lastReadAt']?.toString();
-    final readAt = (rawAt == null || rawAt.isEmpty) ? null : DateTime.tryParse(rawAt);
+    final readAt =
+        (rawAt == null || rawAt.isEmpty) ? null : DateTime.tryParse(rawAt);
     _peerLastReadAt[conversationId] = readAt;
     if (readAt == null) return;
 
     final list = _messagesByConv[conversationId];
     if (list == null) return;
+    bool changed = false;
     for (var i = 0; i < list.length; i++) {
       final message = list[i];
       if (!isMine(message) || message.isPending) continue;
       final isRead = !message.createdAt.isAfter(readAt);
       if (message.isRead != isRead) {
         list[i] = message.copyWith(isRead: isRead);
+        changed = true;
       }
     }
-    _emit();
+    if (changed) {
+      _invalidateMessagesView(conversationId);
+      _emit();
+    }
   }
 
   void _onPresence(Map<String, dynamic> data) {
@@ -282,7 +390,10 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
         changed = true;
       }
     }
-    if (changed) _emit();
+    if (changed) {
+      _rebuildConversationIndices();
+      _emit();
+    }
   }
 
   void _onTyping(Map<String, dynamic> data) {
@@ -291,17 +402,26 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     if (conversationId.isEmpty || userId == _currentUserId) return;
 
     final isTyping = data['isTyping'] == true;
-    _typingByConv[conversationId] = isTyping;
+    final wasTyping = _typingByConv[conversationId] ?? false;
+    if (isTyping) {
+      _typingByConv[conversationId] = true;
+    } else {
+      _typingByConv.remove(conversationId);
+    }
 
     _typingTimers.remove(conversationId)?.cancel();
     if (isTyping) {
       // Server expires typing after 3.5s; this guards against a lost stop event.
       _typingTimers[conversationId] = Timer(const Duration(seconds: 5), () {
-        _typingByConv[conversationId] = false;
-        _emit();
+        _typingTimers.remove(conversationId);
+        if (_typingByConv.remove(conversationId) != null) {
+          _emit();
+        }
       });
     }
-    _emit();
+    if (wasTyping != isTyping) {
+      _emit();
+    }
   }
 
   Future<void> _syncMissedMessages() async {
@@ -310,8 +430,9 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     if (repo == null || since == null) return;
 
     try {
-      final missed = await repo.syncMissedMessages(since.toUtc().toIso8601String());
-      if (missed.isEmpty) return;
+      final missed =
+          await repo.syncMissedMessages(since.toUtc().toIso8601String());
+      if (_disposed || missed.isEmpty) return;
 
       for (final message in missed) {
         if (message.conversationId.isEmpty) continue;
@@ -319,7 +440,6 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
         _touchSyncCursor(message.createdAt);
       }
       await loadConversations();
-      _emit();
     } catch (_) {
       // The poll fallback and the next reconnect will cover this.
     }
@@ -347,6 +467,7 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     );
 
     _messagesByConv.putIfAbsent(conversationId, () => []).add(optimistic);
+    _invalidateMessagesView(conversationId);
     _bumpConversation(conversationId, clean, incrementUnread: false);
     _lastSendError = null;
     _emit();
@@ -363,6 +484,7 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     if (idx < 0) return false;
 
     list[idx] = list[idx].copyWith(isPending: true, isFailed: false);
+    _invalidateMessagesView(conversationId);
     _lastSendError = null;
     _emit();
     return _deliver(conversationId, messageId);
@@ -383,24 +505,34 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
         pending.text,
         clientMessageId: pending.clientMessageId ?? tempId,
       );
-      // Realtime may already have replaced the optimistic copy.
-      final at = list.indexWhere(
-        (m) =>
-            m.id == tempId ||
-            (saved.clientMessageId != null &&
-                m.clientMessageId == saved.clientMessageId),
-      );
-      if (at >= 0) {
-        list[at] = saved;
-      } else {
-        list.add(saved);
+      if (_disposed) return false;
+      final currentList = _messagesByConv[conversationId];
+      if (currentList != null) {
+        final at = currentList.indexWhere(
+          (m) =>
+              m.id == tempId ||
+              (saved.clientMessageId != null &&
+                  m.clientMessageId == saved.clientMessageId),
+        );
+        if (at >= 0) {
+          currentList[at] = saved;
+        } else {
+          currentList.add(saved);
+        }
+        _invalidateMessagesView(conversationId);
       }
       _emit();
       return true;
     } catch (e) {
-      final at = list.indexWhere((m) => m.id == tempId);
-      if (at >= 0) {
-        list[at] = list[at].copyWith(isPending: false, isFailed: true);
+      if (_disposed) return false;
+      final currentList = _messagesByConv[conversationId];
+      if (currentList != null) {
+        final at = currentList.indexWhere((m) => m.id == tempId);
+        if (at >= 0) {
+          currentList[at] =
+              currentList[at].copyWith(isPending: false, isFailed: true);
+          _invalidateMessagesView(conversationId);
+        }
       }
       _lastSendError = e.toString();
       _emit();
@@ -431,6 +563,7 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     final conversation = await repo.getOrCreateDirectConversation(cleanHandle);
     _conversations.removeWhere((c) => c.id == conversation.id);
     _conversations.insert(0, conversation);
+    _rebuildConversationIndices();
     _emit();
     return conversation;
   }
@@ -451,14 +584,16 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
 
     if (idx >= 0) {
       list[idx] = message;
+      _invalidateMessagesView(conversationId);
       return;
     }
 
     list.add(message);
-    final last = list.length > 2 ? list[list.length - 2] : null;
-    if (last != null && last.createdAt.isAfter(message.createdAt)) {
+    final prev = list.length >= 2 ? list[list.length - 2] : null;
+    if (prev != null && prev.createdAt.isAfter(message.createdAt)) {
       list.sort((a, b) => a.createdAt.compareTo(b.createdAt));
     }
+    _invalidateMessagesView(conversationId);
   }
 
   DirectMessage _applyReadState(DirectMessage message) {
@@ -488,9 +623,12 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
       existing.copyWith(
         lastMessageText: lastText,
         lastMessageAt: DateTime.now(),
-        unreadCount: shouldCountUnread ? existing.unreadCount + 1 : existing.unreadCount,
+        unreadCount: shouldCountUnread
+            ? existing.unreadCount + 1
+            : existing.unreadCount,
       ),
     );
+    _rebuildConversationIndices();
   }
 
   void _touchSyncCursor(DateTime createdAt) {
@@ -518,7 +656,9 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     if (_currentUserId == null || _disposed) return;
     if (state == AppLifecycleState.resumed) {
       startLiveUpdates();
-    } else if (state == AppLifecycleState.paused) {
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
       // Backgrounding drops the socket; the next resume resyncs.
       stopLiveUpdates();
     }

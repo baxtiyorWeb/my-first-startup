@@ -6,7 +6,7 @@ import '../models/post.dart';
 class FeedCacheHelper {
   FeedCacheHelper._();
 
-  static Future<List<Post>?> readCachedPosts(
+  static Future<({List<Post> posts, bool isStale})?> readCachedPostsWithMeta(
     LocalCacheStore store,
     String key,
   ) async {
@@ -16,7 +16,17 @@ class FeedCacheHelper {
         .whereType<Map<String, dynamic>>()
         .map(Post.fromJson)
         .toList();
-    return decoded.isEmpty ? null : decoded;
+    return decoded.isEmpty
+        ? null
+        : (posts: decoded, isStale: cached.isStale);
+  }
+
+  static Future<List<Post>?> readCachedPosts(
+    LocalCacheStore store,
+    String key,
+  ) async {
+    final res = await readCachedPostsWithMeta(store, key);
+    return res?.posts;
   }
 
   static Future<void> writeCachedPosts(

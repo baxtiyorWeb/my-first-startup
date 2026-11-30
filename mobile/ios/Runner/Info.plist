@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Mobile</string>
+	<string>Geters</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -15,7 +15,20 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>mobile</string>
+	<string>Geters</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>https</string>
+		<string>http</string>
+		<string>mailto</string>
+		<string>tg</string>
+	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Post va profil uchun rasm yoki video olish uchun kamera ruxsati kerak.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Video yozishda ovozni yozib olish uchun mikrofon ruxsati kerak.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Post, guruh chat va profil uchun rasm hamda video tanlash uchun galereya ruxsati kerak.</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

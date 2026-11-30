@@ -33,8 +33,13 @@ class OfflineActionQueue {
   List<PendingAction> get failedItems => List.unmodifiable(
         _items.where((i) => i.status == PendingActionStatus.failed),
       );
-  int get activeCount =>
-      _items.where((i) => i.status != PendingActionStatus.failed).length;
+  int get activeCount {
+    var count = 0;
+    for (final item in _items) {
+      if (item.status != PendingActionStatus.failed) count++;
+    }
+    return count;
+  }
 
   static String _normalizeScope(String? scope) {
     final trimmed = scope?.trim() ?? '';
@@ -92,12 +97,36 @@ class OfflineActionQueue {
   }
 
   bool hasActiveOverride(String postId, SocialActionType type) {
-    return _items.any(
-      (i) =>
-          i.postId == postId &&
+    for (final i in _items) {
+      if (i.postId == postId &&
           i.type == type &&
-          i.status != PendingActionStatus.failed,
-    );
+          i.status != PendingActionStatus.failed) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool hasPendingOverride(String postId, SocialActionType type) {
+    for (final i in _items) {
+      if (i.postId == postId &&
+          i.type == type &&
+          i.status == PendingActionStatus.pending) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Set<String> activeOverrideKeys() {
+    if (_items.isEmpty) return const <String>{};
+    final keys = <String>{};
+    for (final i in _items) {
+      if (i.status != PendingActionStatus.failed) {
+        keys.add('${i.postId}:${i.type.name}');
+      }
+    }
+    return keys;
   }
 
   /// Enqueues an action, coalescing repeated pending toggle states
@@ -149,18 +178,17 @@ class OfflineActionQueue {
     return earliest;
   }
 
+  /// Marks items syncing in memory only (avoiding extra disk rewrites on every
+  /// normal online tap; items remain `pending` on disk until synced/failed).
   Future<void> markSyncing(Iterable<String> keys) async {
     await ensureLoaded();
     final keySet = keys.toSet();
-    bool changed = false;
     for (var i = 0; i < _items.length; i++) {
       if (keySet.contains(_items[i].idempotencyKey) &&
           _items[i].status != PendingActionStatus.syncing) {
         _items[i] = _items[i].copyWith(status: PendingActionStatus.syncing);
-        changed = true;
       }
     }
-    if (changed) await _persist();
   }
 
   Future<void> markSucceeded(Iterable<String> keys) async {
@@ -178,32 +206,62 @@ class OfflineActionQueue {
     Duration delay,
     String error,
   ) async {
+    await markRetryBatch([
+      (key: idempotencyKey, delay: delay, error: error),
+    ]);
+  }
+
+  Future<void> markRetryBatch(
+    List<({String key, Duration delay, String error})> updates,
+  ) async {
+    if (updates.isEmpty) return;
     await ensureLoaded();
-    final idx = _items.indexWhere((i) => i.idempotencyKey == idempotencyKey);
-    if (idx < 0) return;
-    final nextRetries = _items[idx].retryCount + 1;
-    if (nextRetries >= maxRetries) {
-      await markFailed(idempotencyKey, error);
-      return;
+    final byKey = {for (final u in updates) u.key: u};
+    final now = DateTime.now();
+    bool changed = false;
+    for (var i = 0; i < _items.length; i++) {
+      final update = byKey[_items[i].idempotencyKey];
+      if (update == null) continue;
+      final nextRetries = _items[i].retryCount + 1;
+      if (nextRetries >= maxRetries) {
+        _items[i] = _items[i].copyWith(
+          status: PendingActionStatus.failed,
+          lastError: update.error,
+        );
+      } else {
+        _items[i] = _items[i].copyWith(
+          retryCount: nextRetries,
+          status: PendingActionStatus.pending,
+          nextRetryAt: now.add(update.delay),
+          lastError: update.error,
+        );
+      }
+      changed = true;
     }
-    _items[idx] = _items[idx].copyWith(
-      retryCount: nextRetries,
-      status: PendingActionStatus.pending,
-      nextRetryAt: DateTime.now().add(delay),
-      lastError: error,
-    );
-    await _persist();
+    if (changed) await _persist();
   }
 
   Future<void> markFailed(String idempotencyKey, String error) async {
+    await markFailedBatch([(key: idempotencyKey, error: error)]);
+  }
+
+  Future<void> markFailedBatch(
+    List<({String key, String error})> updates,
+  ) async {
+    if (updates.isEmpty) return;
     await ensureLoaded();
-    final idx = _items.indexWhere((i) => i.idempotencyKey == idempotencyKey);
-    if (idx < 0) return;
-    _items[idx] = _items[idx].copyWith(
-      status: PendingActionStatus.failed,
-      lastError: error,
-    );
-    await _persist();
+    final byKey = {for (final u in updates) u.key: u};
+    bool changed = false;
+    for (var i = 0; i < _items.length; i++) {
+      final update = byKey[_items[i].idempotencyKey];
+      if (update == null) continue;
+      _items[i] = _items[i].copyWith(
+        status: PendingActionStatus.failed,
+        lastError: update.error,
+      );
+      changed = true;
+    }
+    if (changed) await _persist();
   }
 
   Future<void> retryFailed() async {
