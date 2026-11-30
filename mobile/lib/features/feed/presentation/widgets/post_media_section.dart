@@ -59,6 +59,9 @@ class PostMediaSection extends StatelessWidget {
                   children: [
                     AppMediaImage(
                       source: post.mediaUrls.first,
+                      width: (MediaQuery.sizeOf(context).width - 28)
+                          .clamp(240.0, 960.0),
+                      height: 170,
                       fit: BoxFit.cover,
                     ),
                     if (post.mediaUrls.length > 1)

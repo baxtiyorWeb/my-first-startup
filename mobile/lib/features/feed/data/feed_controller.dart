@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../../core/cache/local_cache_store.dart';
 import '../../../core/network/api_client.dart';
@@ -26,12 +27,23 @@ class FeedController extends ChangeNotifier {
   List<Post>? _cachedVisiblePosts;
   String? _cachedVisibleTopic;
   int _cachedVisibleRevision = -1;
+  Map<String, int>? _cachedVisibleIndexById;
+  int _cachedVisibleIndexRevision = -1;
   List<Post>? _cachedResolvedShorts;
   int _cachedShortsRevision = -1;
   List<Post>? _cachedBookmarkedPosts;
   int _cachedBookmarksRevision = -1;
   Map<String, Post>? _postIndexById;
   int _postIndexRevision = -1;
+
+  /// Granular notifiers so Home Feed slivers only rebuild when feed data or
+  /// filter controls actually change (ignoring Shorts/Bookmarks/single-post
+  /// bookmark updates).
+  final ValueNotifier<int> _feedVersion = ValueNotifier<int>(0);
+  final ValueNotifier<int> _filterVersion = ValueNotifier<int>(0);
+
+  ValueListenable<int> get feedListenable => _feedVersion;
+  ValueListenable<int> get filterListenable => _filterVersion;
 
   String? _postsNextCursor;
   String? _shortsNextCursor;
@@ -156,8 +168,25 @@ class FeedController extends ChangeNotifier {
     }
     _cachedVisibleTopic = _selectedTopicFilter;
     _cachedVisibleRevision = rev;
+    _cachedVisibleIndexById = null;
     return _cachedVisiblePosts =
         FeedCacheHelper.filterByTopic(posts, _selectedTopicFilter);
+  }
+
+  /// O(1) index lookup for [SliverChildBuilderDelegate.findChildIndexCallback],
+  /// letting Flutter reuse post elements cleanly on refresh, sort, or delete.
+  Map<String, int> get visiblePostIndexById {
+    final list = visiblePosts;
+    final rev = _combinedRevision;
+    if (_cachedVisibleIndexById != null && _cachedVisibleIndexRevision == rev) {
+      return _cachedVisibleIndexById!;
+    }
+    final indexMap = <String, int>{};
+    for (var i = 0; i < list.length; i++) {
+      indexMap[list[i].id] = i;
+    }
+    _cachedVisibleIndexRevision = rev;
+    return _cachedVisibleIndexById = indexMap;
   }
 
   List<Post> get bookmarkedPosts {
@@ -189,17 +218,20 @@ class FeedController extends ChangeNotifier {
 
   void _onBookmarksChanged() {
     _cachedBookmarkedPosts = null;
-    _notify();
+    _notify(feedChanged: false, filterChanged: false);
   }
 
-  void _notify() {
+  void _notify({bool feedChanged = true, bool filterChanged = false}) {
     if (!_disposed) {
       _structuralRevision++;
       _cachedResolvedPosts = null;
       _cachedVisiblePosts = null;
+      _cachedVisibleIndexById = null;
       _cachedResolvedShorts = null;
       _cachedBookmarkedPosts = null;
       _postIndexById = null;
+      if (filterChanged) _filterVersion.value++;
+      if (feedChanged) _feedVersion.value++;
       notifyListeners();
     }
   }
@@ -213,7 +245,7 @@ class FeedController extends ChangeNotifier {
       _shortsLoadSeq++;
       _categoriesLoadSeq++;
       _resetInMemoryLists();
-      _notify();
+      _notify(feedChanged: true, filterChanged: true);
     }
     await actionController.setActiveUser(nextScope);
   }
@@ -228,7 +260,7 @@ class FeedController extends ChangeNotifier {
     await _cacheStore.clearUserScope(scope);
     _cacheStore.setUserScope('guest');
     await actionController.clearUserState(scope);
-    _notify();
+    _notify(feedChanged: true, filterChanged: true);
   }
 
   void _resetInMemoryLists() {
@@ -251,7 +283,7 @@ class FeedController extends ChangeNotifier {
           !list.any((c) => c.slug == _selectedCategoryFilter)) {
         _selectedCategoryFilter = null;
       }
-      _notify();
+      _notify(feedChanged: false, filterChanged: true);
     } catch (_) {
       // Categories are optional UI: keep whatever we already have on failure.
     }
@@ -283,6 +315,23 @@ class FeedController extends ChangeNotifier {
     required int seq,
     required bool forceRefresh,
   }) async {
+    if (!forceRefresh && _rawPosts.isEmpty) {
+      // Fast synchronous memory-cache hit prevents skeleton flash on tab/filter switches.
+      final memHit = _cacheStore.peekMemory(cacheKey, allowStale: true);
+      if (memHit != null && memHit.data is List) {
+        final decoded = (memHit.data as List)
+            .whereType<Map<String, dynamic>>()
+            .map(Post.fromJson)
+            .toList();
+        if (decoded.isNotEmpty) {
+          actionController.ingestPosts(decoded, notify: false);
+          _rawPosts = _sortPostsList(decoded, _activeSort);
+          _isLoading = false;
+          _notify();
+          if (!memHit.isStale) return;
+        }
+      }
+    }
     if (!forceRefresh && _rawPosts.isEmpty) {
       final cached =
           await FeedCacheHelper.readCachedPostsWithMeta(_cacheStore, cacheKey);
@@ -407,14 +456,14 @@ class FeedController extends ChangeNotifier {
           actionController.ingestPosts(decoded, notify: false);
           _rawShorts = decoded;
           _isShortsLoading = false;
-          _notify();
+          _notify(feedChanged: false);
           if (!memHit.isStale) return;
         }
       }
     }
     if (_rawShorts.isEmpty) {
       _isShortsLoading = true;
-      _notify();
+      _notify(feedChanged: false);
       if (!forceRefresh) {
         final cached =
             await FeedCacheHelper.readCachedPostsWithMeta(_cacheStore, cacheKey);
@@ -423,7 +472,7 @@ class FeedController extends ChangeNotifier {
           actionController.ingestPosts(cached.posts, notify: false);
           _rawShorts = cached.posts;
           _isShortsLoading = false;
-          _notify();
+          _notify(feedChanged: false);
           if (!cached.isStale) return;
         }
       }
@@ -450,7 +499,7 @@ class FeedController extends ChangeNotifier {
     } finally {
       if (!_disposed && seq == _shortsLoadSeq) {
         _isShortsLoading = false;
-        _notify();
+        _notify(feedChanged: false);
       }
     }
   }
@@ -463,7 +512,7 @@ class FeedController extends ChangeNotifier {
     }
     final seq = _shortsLoadSeq;
     _isLoadingMoreShorts = true;
-    _notify();
+    _notify(feedChanged: false);
     try {
       final page = await _repository.getShortsPage(
         filter: _activeShortsFilter,
@@ -478,7 +527,7 @@ class FeedController extends ChangeNotifier {
     } finally {
       if (!_disposed) {
         _isLoadingMoreShorts = false;
-        _notify();
+        _notify(feedChanged: false);
       }
     }
   }
@@ -492,12 +541,12 @@ class FeedController extends ChangeNotifier {
       if (cached != null) {
         actionController.ingestPosts(cached.posts, notify: false);
         _rawBookmarks = cached.posts;
-        _notify();
+        _notify(feedChanged: false);
         if (!cached.isStale) return;
       }
     }
     _isBookmarksLoading = true;
-    _notify();
+    _notify(feedChanged: false);
     try {
       final saved = await _repository.getBookmarks(limit: 40);
       if (_disposed) return;
@@ -508,7 +557,7 @@ class FeedController extends ChangeNotifier {
     } finally {
       if (!_disposed) {
         _isBookmarksLoading = false;
-        _notify();
+        _notify(feedChanged: false);
       }
     }
   }
@@ -518,6 +567,7 @@ class FeedController extends ChangeNotifier {
     _activeTab = tab;
     _rawPosts = [];
     _postsNextCursor = null;
+    _notify(feedChanged: false, filterChanged: true);
     loadCategories();
     loadPosts();
   }
@@ -528,6 +578,7 @@ class FeedController extends ChangeNotifier {
     _selectedCategoryFilter = next;
     _rawPosts = [];
     _postsNextCursor = null;
+    _notify(feedChanged: false, filterChanged: true);
     loadPosts();
   }
 
@@ -548,8 +599,9 @@ class FeedController extends ChangeNotifier {
     _activeSort = sort;
     if (_rawPosts.isNotEmpty) {
       _rawPosts = _sortPostsList(_rawPosts, sort);
-      _notify();
+      _notify(feedChanged: true, filterChanged: true);
     } else {
+      _notify(feedChanged: false, filterChanged: true);
       loadPosts();
     }
   }
@@ -560,6 +612,7 @@ class FeedController extends ChangeNotifier {
     _selectedTopicFilter = next;
     _rawPosts = [];
     _postsNextCursor = null;
+    _notify(feedChanged: false, filterChanged: true);
     loadPosts();
   }
 
@@ -699,6 +752,8 @@ class FeedController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     actionController.bookmarksVersion.removeListener(_onBookmarksChanged);
+    _feedVersion.dispose();
+    _filterVersion.dispose();
     if (_ownsActionController) actionController.dispose();
     super.dispose();
   }

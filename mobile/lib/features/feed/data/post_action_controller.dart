@@ -62,10 +62,17 @@ class PostInteractionState {
   }
 }
 
+class _ManagedPostNotifier extends ValueNotifier<PostInteractionState?> {
+  _ManagedPostNotifier(super.value);
+
+  bool get isObserved => hasListeners;
+}
+
 /// Unified, offline-first social interaction controller shared across
 /// General Feed, Shorts, PostDetail, Bookmarks, Explore, Search, and Profile.
 class PostActionController extends ChangeNotifier {
   static const int _maxStateEntries = 400;
+  static const int _maxNotifierEntries = 200;
 
   final PostActionRepository repository;
   final PostActionService service;
@@ -76,7 +83,8 @@ class PostActionController extends ChangeNotifier {
       LinkedHashMap<String, PostInteractionState>();
   final Map<String, PostInteractionState> _rollbackSnapshots = {};
   final Map<String, Post> _bookmarkedSnapshots = {};
-  final Map<String, ValueNotifier<PostInteractionState?>> _postNotifiers = {};
+  final LinkedHashMap<String, _ManagedPostNotifier> _postNotifiers =
+      LinkedHashMap<String, _ManagedPostNotifier>();
 
   final ValueNotifier<int> pendingSyncCountListenable = ValueNotifier<int>(0);
   final ValueNotifier<int> bookmarksVersion = ValueNotifier<int>(0);
@@ -110,11 +118,35 @@ class PostActionController extends ChangeNotifier {
 
   /// Returns a per-post [ValueListenable] so UI cards only rebuild the affected
   /// post's counters/icons rather than triggering global list rebuilds.
+  ///
+  /// Uses LRU promotion + idle-notifier eviction so unbounded scrolling never
+  /// leaks [ValueNotifier] instances or blocks [_states] eviction.
   ValueListenable<PostInteractionState?> notifierFor(String postId) {
-    return _postNotifiers.putIfAbsent(
-      postId,
-      () => ValueNotifier<PostInteractionState?>(_states[postId]),
-    );
+    final existing = _postNotifiers.remove(postId);
+    if (existing != null) {
+      _postNotifiers[postId] = existing;
+      return existing;
+    }
+    final created = _ManagedPostNotifier(_states[postId]);
+    _postNotifiers[postId] = created;
+    _evictIdleNotifiers();
+    return created;
+  }
+
+  void _evictIdleNotifiers() {
+    if (_postNotifiers.length <= _maxNotifierEntries) return;
+    final toDispose = <String>[];
+    for (final entry in _postNotifiers.entries) {
+      if (_postNotifiers.length - toDispose.length <= _maxNotifierEntries) {
+        break;
+      }
+      if (!entry.value.isObserved) {
+        toDispose.add(entry.key);
+      }
+    }
+    for (final key in toDispose) {
+      _postNotifiers.remove(key)?.dispose();
+    }
   }
 
   void _syncPendingCount() {
@@ -148,7 +180,8 @@ class PostActionController extends ChangeNotifier {
       final toRemove = <String>[];
       for (final key in _states.keys) {
         if (_states.length - toRemove.length <= _maxStateEntries) break;
-        if (_postNotifiers.containsKey(key) ||
+        final notifier = _postNotifiers[key];
+        if ((notifier != null && notifier.isObserved) ||
             _bookmarkedSnapshots.containsKey(key) ||
             activeKeys.any((k) => k.startsWith('$key:'))) {
           continue;
@@ -157,6 +190,10 @@ class PostActionController extends ChangeNotifier {
       }
       for (final key in toRemove) {
         _states.remove(key);
+        final idle = _postNotifiers[key];
+        if (idle != null && !idle.isObserved) {
+          _postNotifiers.remove(key)?.dispose();
+        }
       }
     }
 

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_controller.dart';
@@ -11,10 +12,11 @@ import '../data/feed_controller.dart';
 import '../models/author.dart';
 import 'create_post_screen.dart';
 import 'widgets/create_post_composer_bar.dart';
-import 'widgets/feed_filter_toolbar.dart';
+// Vaqtincha izohga olingan (yangi UI/UX uchun saqlab qo'yildi):
+// import 'widgets/feed_filter_toolbar.dart';
 import 'widgets/feed_loading_skeleton.dart';
 import 'widgets/post_card.dart';
-import 'widgets/trending_topics_bar.dart';
+// import 'widgets/trending_topics_bar.dart';
 
 class FeedScreen extends StatefulWidget {
   final FeedController feedController;
@@ -23,6 +25,7 @@ class FeedScreen extends StatefulWidget {
   final MessagesController messagesController;
   final NotificationsController notificationsController;
   final TagsController? tagsController;
+  final ValueListenable<int>? scrollToTopSignal;
   final VoidCallback onMessagesTap;
   final VoidCallback onNotificationsTap;
   final VoidCallback onMenuTap;
@@ -37,6 +40,7 @@ class FeedScreen extends StatefulWidget {
     required this.messagesController,
     required this.notificationsController,
     this.tagsController,
+    this.scrollToTopSignal,
     required this.onMessagesTap,
     required this.onNotificationsTap,
     required this.onMenuTap,
@@ -49,8 +53,85 @@ class FeedScreen extends StatefulWidget {
 }
 
 class _FeedScreenState extends State<FeedScreen> {
-  bool _isGridView = false;
+  final ScrollController _scrollController = ScrollController();
+  final ValueNotifier<bool> _isGridViewNotifier = ValueNotifier<bool>(false);
+  // Vaqtincha izohga olingan (FeedFilterToolbar bilan birga qayta yoqiladi):
+  // late Listenable _filterToolbarListenable;
+  late Listenable _feedBodyListenable;
   bool _isOpeningCreate = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onFeedScroll);
+    widget.scrollToTopSignal?.addListener(_onScrollToTopSignal);
+    _rebuildMergedListenables();
+  }
+
+  void _rebuildMergedListenables() {
+    // _filterToolbarListenable = Listenable.merge([
+    //   widget.feedController.filterListenable,
+    //   _isGridViewNotifier,
+    // ]);
+    _feedBodyListenable = Listenable.merge([
+      widget.feedController.feedListenable,
+      _isGridViewNotifier,
+    ]);
+  }
+
+  @override
+  void didUpdateWidget(covariant FeedScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scrollToTopSignal != widget.scrollToTopSignal) {
+      oldWidget.scrollToTopSignal?.removeListener(_onScrollToTopSignal);
+      widget.scrollToTopSignal?.addListener(_onScrollToTopSignal);
+    }
+    if (oldWidget.feedController != widget.feedController) {
+      _rebuildMergedListenables();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.scrollToTopSignal?.removeListener(_onScrollToTopSignal);
+    _scrollController
+      ..removeListener(_onFeedScroll)
+      ..dispose();
+    _isGridViewNotifier.dispose();
+    super.dispose();
+  }
+
+  void _onScrollToTopSignal() {
+    if (!_scrollController.hasClients) return;
+    if (_scrollController.offset <= 24) {
+      _refreshFeed();
+      return;
+    }
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _onFeedScroll() {
+    if (!_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    if (pos.pixels >= pos.maxScrollExtent - 360) {
+      if (widget.feedController.hasMorePosts &&
+          !widget.feedController.isLoadingMore) {
+        widget.feedController.loadMorePosts();
+      }
+    }
+  }
+
+  Future<void> _refreshFeed() async {
+    await Future.wait([
+      widget.feedController.loadPosts(forceRefresh: true),
+      if (widget.tagsController != null)
+        widget.tagsController!.loadTrending(forceRefresh: true),
+    ]);
+  }
 
   Future<void> _openCreateScreen({
     bool openImageField = false,
@@ -86,20 +167,11 @@ class _FeedScreenState extends State<FeedScreen> {
     return filter;
   }
 
-  bool _handleScroll(ScrollNotification notification) {
-    if (notification.depth != 0 ||
-        notification.metrics.axis != Axis.vertical ||
-        notification is! ScrollUpdateNotification) {
-      return false;
-    }
-    if (notification.metrics.pixels >=
-        notification.metrics.maxScrollExtent - 320) {
-      if (widget.feedController.hasMorePosts &&
-          !widget.feedController.isLoadingMore) {
-        widget.feedController.loadMorePosts();
-      }
-    }
-    return false;
+  int? _findChildIndex(Key key, String prefix, Map<String, int> indexMap) {
+    if (key is! ValueKey<String>) return null;
+    final raw = key.value;
+    if (!raw.startsWith(prefix)) return null;
+    return indexMap[raw.substring(prefix.length)];
   }
 
   @override
@@ -112,10 +184,13 @@ class _FeedScreenState extends State<FeedScreen> {
       appBar: AppBar(
         automaticallyImplyLeading: false,
         titleSpacing: 16,
-        title: const FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: BrandLogo(size: 36, showText: true, showTagline: true),
+        title: GestureDetector(
+          onTap: _onScrollToTopSignal,
+          child: const FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: BrandLogo(size: 36, showText: true, showTagline: true),
+          ),
         ),
         actions: [
           ListenableBuilder(
@@ -161,182 +236,266 @@ class _FeedScreenState extends State<FeedScreen> {
           const SizedBox(width: 16),
         ],
       ),
-      body: ListenableBuilder(
-        listenable: widget.feedController,
-        builder: (context, _) {
-          final posts = widget.feedController.visiblePosts;
+      body: RefreshIndicator(
+        onRefresh: _refreshFeed,
+        color: AppColors.primary,
+        child: CustomScrollView(
+          key: const PageStorageKey<String>('home_feed_scroll'),
+          controller: _scrollController,
+          scrollCacheExtent: const ScrollCacheExtent.pixels(640),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          physics: const AlwaysScrollableScrollPhysics(
+            parent: BouncingScrollPhysics(),
+          ),
+          slivers: [
+            // 1. Offline sync status banner (rebuilds only when queue count changes)
+            SliverToBoxAdapter(
+              child: ValueListenableBuilder<int>(
+                valueListenable: widget.feedController.actionController
+                    .pendingSyncCountListenable,
+                builder: (context, pendingSync, _) {
+                  if (pendingSync <= 0) return const SizedBox.shrink();
+                  return _PendingSyncBanner(
+                    count: pendingSync,
+                    isDark: isDark,
+                    onRetryTap: () => widget
+                        .feedController.actionController.syncEngine
+                        .syncNow(ignoreBackoff: true),
+                  );
+                },
+              ),
+            ),
 
-          return NotificationListener<ScrollNotification>(
-            onNotification: _handleScroll,
-            child: RefreshIndicator(
-              onRefresh: () async {
-                await Future.wait([
-                  widget.feedController.loadPosts(forceRefresh: true),
-                  if (widget.tagsController != null)
-                    widget.tagsController!.loadTrending(forceRefresh: true),
-                ]);
-              },
-              color: AppColors.primary,
-              child: CustomScrollView(
-                scrollCacheExtent: const ScrollCacheExtent.pixels(600),
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                physics: const AlwaysScrollableScrollPhysics(
-                  parent: BouncingScrollPhysics(),
+            // 2. Trending topics strip — vaqtincha izohga olingan (keyinroq yangi UI/UX bilan qaytariladi)
+            // SliverToBoxAdapter(
+            //   child: RepaintBoundary(
+            //     child: ListenableBuilder(
+            //       listenable: widget.feedController.filterListenable,
+            //       builder: (context, _) {
+            //         return TrendingTopicsBar(
+            //           tagsController: widget.tagsController,
+            //           selectedTopic: widget.feedController.selectedTopicFilter,
+            //           onTagSelected: widget.feedController.setTopicFilter,
+            //         );
+            //       },
+            //     ),
+            //   ),
+            // ),
+
+            // 3. Composer shortcut bar (rebuilds only on auth profile change)
+            SliverToBoxAdapter(
+              child: RepaintBoundary(
+                child: ListenableBuilder(
+                  listenable: widget.authController,
+                  builder: (context, _) {
+                    final currentUser = widget.authController.currentUser;
+                    return CreatePostComposerBar(
+                      userName: currentUser.name,
+                      userAvatarUrl: currentUser.avatarUrl,
+                      onTap: () => _openCreateScreen(),
+                      onMediaTap: () => _openCreateScreen(openImageField: true),
+                      onVideoTap: () => _openCreateScreen(openVideoField: true),
+                    );
+                  },
                 ),
-                slivers: [
-                  SliverToBoxAdapter(
-                    child: ValueListenableBuilder<int>(
-                      valueListenable: widget.feedController.actionController
-                          .pendingSyncCountListenable,
-                      builder: (context, pendingSync, _) {
-                        if (pendingSync <= 0) return const SizedBox.shrink();
-                        return _PendingSyncBanner(
-                          count: pendingSync,
-                          isDark: isDark,
-                          onRetryTap: () => widget
-                              .feedController.actionController.syncEngine
-                              .syncNow(ignoreBackoff: true),
-                        );
-                      },
-                    ),
-                  ),
-                  SliverToBoxAdapter(
-                    child: RepaintBoundary(
-                      child: TrendingTopicsBar(
-                        tagsController: widget.tagsController,
-                        selectedTopic: widget.feedController.selectedTopicFilter,
-                        onTagSelected: widget.feedController.setTopicFilter,
-                      ),
-                    ),
-                  ),
-                  SliverToBoxAdapter(
-                    child: RepaintBoundary(
-                      child: ListenableBuilder(
-                        listenable: widget.authController,
-                        builder: (context, _) {
-                          final currentUser = widget.authController.currentUser;
-                          return CreatePostComposerBar(
-                            userName: currentUser.name,
-                            userAvatarUrl: currentUser.avatarUrl,
-                            onTap: () => _openCreateScreen(),
-                            onMediaTap: () =>
-                                _openCreateScreen(openImageField: true),
-                            onVideoTap: () =>
-                                _openCreateScreen(openVideoField: true),
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-                  SliverToBoxAdapter(
-                    child: FeedFilterToolbar(
-                      activeTab: widget.feedController.activeTab,
-                      onTabChanged: widget.feedController.setFilterTab,
-                      activeSort: widget.feedController.activeSort,
-                      onSortChanged: widget.feedController.setSortBy,
-                      isGridView: _isGridView,
-                      onViewModeChanged: (val) =>
-                          setState(() => _isGridView = val),
-                      selectedTopic: _resolveTopicDisplayLabel(
-                        widget.feedController.selectedTopicFilter,
-                      ),
-                      onClearTopic: () =>
-                          widget.feedController.setTopicFilter(null),
-                      categories: widget.feedController.categories,
-                      selectedCategory:
-                          widget.feedController.selectedCategoryFilter,
-                      onCategorySelected:
-                          widget.feedController.setCategoryFilter,
-                    ),
-                  ),
-                  if (widget.feedController.isLoading && posts.isEmpty)
-                    const SliverToBoxAdapter(child: FeedLoadingSkeleton())
-                  else if (posts.isEmpty)
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: Padding(
-                        padding: EdgeInsets.only(
-                          bottom: MediaQuery.paddingOf(context).bottom + 16,
+              ),
+            ),
+
+            // 4. Filter & sort toolbar — vaqtincha izohga olingan (keyinroq yangi UI/UX bilan qaytariladi)
+            // SliverToBoxAdapter(
+            //   child: RepaintBoundary(
+            //     child: ListenableBuilder(
+            //       listenable: _filterToolbarListenable,
+            //       builder: (context, _) {
+            //         return FeedFilterToolbar(
+            //           activeTab: widget.feedController.activeTab,
+            //           onTabChanged: widget.feedController.setFilterTab,
+            //           activeSort: widget.feedController.activeSort,
+            //           onSortChanged: widget.feedController.setSortBy,
+            //           isGridView: _isGridViewNotifier.value,
+            //           onViewModeChanged: (val) =>
+            //               _isGridViewNotifier.value = val,
+            //           selectedTopic: _resolveTopicDisplayLabel(
+            //             widget.feedController.selectedTopicFilter,
+            //           ),
+            //           onClearTopic: () =>
+            //               widget.feedController.setTopicFilter(null),
+            //           categories: widget.feedController.categories,
+            //           selectedCategory:
+            //               widget.feedController.selectedCategoryFilter,
+            //           onCategorySelected:
+            //               widget.feedController.setCategoryFilter,
+            //         );
+            //       },
+            //     ),
+            //   ),
+            // ),
+
+            // Post ichidagi #teg bosilganda filtrni tozalash uchun ixcham chip (odatda ko'rinmaydi)
+            SliverToBoxAdapter(
+              child: ListenableBuilder(
+                listenable: widget.feedController.filterListenable,
+                builder: (context, _) {
+                  final topicLabel = _resolveTopicDisplayLabel(
+                    widget.feedController.selectedTopicFilter,
+                  );
+                  if (topicLabel == null) return const SizedBox(height: 8);
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: InputChip(
+                        label: Text(
+                          '#$topicLabel',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.primary,
+                          ),
                         ),
-                        child: EmptyStateWidget(
-                          icon: Icons.article_outlined,
-                          title: 'Hozircha postlar topilmadi',
-                          description:
-                              'Tanlangan filtr bo\'yicha postlar yo\'q. Boshqa bo\'limni tanlang yoki yangi post yarating.',
-                          actionText: 'Post yaratish',
-                          onAction: () => _openCreateScreen(),
+                        deleteIcon: const Icon(
+                          Icons.close_rounded,
+                          size: 16,
+                          color: AppColors.primary,
                         ),
+                        onDeleted: () =>
+                            widget.feedController.setTopicFilter(null),
+                        backgroundColor: isDark
+                            ? AppColors.primarySurfaceDark
+                            : AppColors.primarySurface,
+                        side: BorderSide(
+                          color: AppColors.primary.withAlpha(70),
+                        ),
+                        visualDensity: VisualDensity.compact,
                       ),
-                    )
-                  else if (_isGridView)
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-                      sliver: SliverGrid(
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 2,
-                          mainAxisSpacing: 10,
-                          crossAxisSpacing: 10,
-                          childAspectRatio: 0.74,
-                        ),
-                        delegate: SliverChildBuilderDelegate(
-                          (context, index) {
-                            final p = posts[index];
-                            return PostGridCard(
-                              key: ValueKey('grid_${p.id}'),
-                              post: p,
-                              feedController: widget.feedController,
-                              onTap: () => widget.onPostTap(p.id),
-                            );
-                          },
-                          childCount: posts.length,
-                          addAutomaticKeepAlives: false,
-                        ),
+                    ),
+                  );
+                },
+              ),
+            ),
+
+            // 5. Posts Sliver (rebuilds ONLY when feed posts/loading/grid change)
+            ListenableBuilder(
+              listenable: _feedBodyListenable,
+              builder: (context, _) {
+                final posts = widget.feedController.visiblePosts;
+
+                if (widget.feedController.isLoading && posts.isEmpty) {
+                  return const SliverToBoxAdapter(child: FeedLoadingSkeleton());
+                }
+
+                if (posts.isEmpty) {
+                  final hasError = widget.feedController.errorMessage != null;
+                  return SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Padding(
+                      padding: EdgeInsets.only(
+                        bottom: MediaQuery.paddingOf(context).bottom + 16,
                       ),
-                    )
-                  else
-                    SliverList(
+                      child: EmptyStateWidget(
+                        icon: hasError
+                            ? Icons.wifi_off_rounded
+                            : Icons.article_outlined,
+                        title: hasError
+                            ? 'Postlarni yuklab bo\'lmadi'
+                            : 'Hozircha postlar topilmadi',
+                        description: hasError
+                            ? 'Internet ulanishini tekshiring va qaytadan urinib ko\'ring.'
+                            : 'Tanlangan filtr bo\'yicha postlar yo\'q. Boshqa bo\'limni tanlang yoki yangi post yarating.',
+                        actionText: hasError ? 'Qayta urinish' : 'Post yaratish',
+                        onAction: hasError
+                            ? () => widget.feedController
+                                .loadPosts(forceRefresh: true)
+                            : () => _openCreateScreen(),
+                      ),
+                    ),
+                  );
+                }
+
+                final indexMap = widget.feedController.visiblePostIndexById;
+
+                if (_isGridViewNotifier.value) {
+                  return SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                    sliver: SliverGrid(
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 2,
+                        mainAxisSpacing: 10,
+                        crossAxisSpacing: 10,
+                        childAspectRatio: 0.74,
+                      ),
                       delegate: SliverChildBuilderDelegate(
                         (context, index) {
                           final p = posts[index];
-                          return PostCard(
-                            key: ValueKey('feed_${p.id}'),
+                          return PostGridCard(
+                            key: ValueKey('grid_${p.id}'),
                             post: p,
                             feedController: widget.feedController,
-                            authController: widget.authController,
-                            onPostTap: () => widget.onPostTap(p.id),
-                            onAuthorTap: widget.onAuthorTap,
-                            onTagTap: widget.feedController.setTopicFilter,
+                            onTap: () => widget.onPostTap(p.id),
                           );
                         },
                         childCount: posts.length,
+                        findChildIndexCallback: (key) =>
+                            _findChildIndex(key, 'grid_', indexMap),
                         addAutomaticKeepAlives: false,
                       ),
                     ),
-                  if (widget.feedController.isLoadingMore)
-                    const SliverToBoxAdapter(
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(vertical: 18),
-                        child: Center(
-                          child: SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        ),
+                  );
+                }
+
+                return SliverList(
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) {
+                      final p = posts[index];
+                      return PostCard(
+                        key: ValueKey('feed_${p.id}'),
+                        post: p,
+                        feedController: widget.feedController,
+                        authController: widget.authController,
+                        onPostTap: () => widget.onPostTap(p.id),
+                        onAuthorTap: widget.onAuthorTap,
+                        onTagTap: widget.feedController.setTopicFilter,
+                      );
+                    },
+                    childCount: posts.length,
+                    findChildIndexCallback: (key) =>
+                        _findChildIndex(key, 'feed_', indexMap),
+                    addAutomaticKeepAlives: false,
+                  ),
+                );
+              },
+            ),
+
+            // 6. Pagination footer (isolated so appending spinner never touches headers)
+            SliverToBoxAdapter(
+              child: ListenableBuilder(
+                listenable: widget.feedController.feedListenable,
+                builder: (context, _) {
+                  if (!widget.feedController.isLoadingMore) {
+                    return const SizedBox.shrink();
+                  }
+                  return const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 18),
+                    child: Center(
+                      child: SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2),
                       ),
                     ),
-                  SliverToBoxAdapter(
-                    child: SizedBox(
-                      height: MediaQuery.paddingOf(context).bottom + 16,
-                    ),
-                  ),
-                ],
+                  );
+                },
               ),
             ),
-          );
-        },
+
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: MediaQuery.paddingOf(context).bottom + 16,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -445,7 +604,8 @@ class _AppBarCircleAction extends StatelessWidget {
         clipBehavior: Clip.none,
         children: [
           Material(
-            color: isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLight,
+            color:
+                isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLight,
             shape: shape,
             clipBehavior: Clip.antiAlias,
             child: InkWell(

@@ -46,7 +46,7 @@ export async function sendOneSignalPush(
   const cleanApiKey = apiKey.trim().replace(/^Basic\s+/i, "").replace(/^Key\s+/i, "");
   const authHeader = `Key ${cleanApiKey}`;
 
-  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/$/, "");
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "https://geters.uz").replace(/\/$/, "");
   const fullLink = link.startsWith("http") ? link : `${appUrl}${link.startsWith("/") ? "" : "/"}${link}`;
   const iconUrl = `${appUrl}/logo.png`;
 

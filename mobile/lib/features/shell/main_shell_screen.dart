@@ -55,6 +55,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final List<Widget?> _tabWidgets = List<Widget?>.filled(4, null);
   final ValueNotifier<bool> _shortsActiveNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<int> _feedScrollToTopSignal = ValueNotifier<int>(0);
   late final TagsController _tagsController = widget.tagsController ??
       TagsController(
         repository: TagsRepositoryImpl(apiClient: widget.authController.apiClient),
@@ -108,6 +109,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
   void dispose() {
     widget.pendingDeepLink?.removeListener(_consumePendingDeepLink);
     _shortsActiveNotifier.dispose();
+    _feedScrollToTopSignal.dispose();
     if (_ownsTagsController) _tagsController.dispose();
     super.dispose();
   }
@@ -176,7 +178,12 @@ class _MainShellScreenState extends State<MainShellScreen> {
   }
 
   void _onTabSelected(int index) {
-    if (index == _currentIndex) return;
+    if (index == _currentIndex) {
+      if (index == 0) {
+        _feedScrollToTopSignal.value++;
+      }
+      return;
+    }
     if (index == 2 && _currentIndex != 2) {
       _previousIndex = _currentIndex;
     }
@@ -379,6 +386,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
           messagesController: widget.messagesController,
           notificationsController: widget.notificationsController,
           tagsController: _tagsController,
+          scrollToTopSignal: _feedScrollToTopSignal,
           onMessagesTap: _openMessages,
           onNotificationsTap: _openNotifications,
           onMenuTap: () => _scaffoldKey.currentState?.openEndDrawer(),

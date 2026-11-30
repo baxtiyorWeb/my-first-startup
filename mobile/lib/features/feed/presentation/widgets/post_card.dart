@@ -13,7 +13,7 @@ import 'post_media_section.dart';
 
 export 'post_grid_card.dart';
 
-class PostCard extends StatefulWidget {
+class PostCard extends StatelessWidget {
   final Post post;
   final FeedController feedController;
   final AuthController authController;
@@ -31,23 +31,15 @@ class PostCard extends StatefulWidget {
     this.onTagTap,
   });
 
-  @override
-  State<PostCard> createState() => _PostCardState();
-}
-
-class _PostCardState extends State<PostCard> {
-  bool _isExpanded = false;
-
   bool get _isOwnPost =>
-      widget.post.author.id == widget.authController.currentUser.id ||
-      widget.post.author.handle == widget.authController.currentUser.handle;
+      post.author.id == authController.currentUser.id ||
+      post.author.handle == authController.currentUser.handle;
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final resolved = widget.feedController.resolvePost(widget.post);
+    final resolved = feedController.resolvePost(post);
     final cleanContent = ContentUtils.stripHtml(resolved.content);
-    final isLongContent = cleanContent.length > 200;
     final fallbackTags = resolved.tagItems.isEmpty
         ? ContentUtils.extractDisplayTags(
             explicitTags: resolved.tags,
@@ -56,22 +48,18 @@ class _PostCardState extends State<PostCard> {
             projectStage: resolved.projectStage,
           )
         : const <String>[];
+    final borderColor = isDark ? AppColors.borderDark : AppColors.borderLight;
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-        decoration: BoxDecoration(
-          color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
-          border: Border(
-            top: BorderSide(
-              color: isDark ? AppColors.borderDark : AppColors.borderLight,
-              width: 1,
-            ),
-            bottom: BorderSide(
-              color: isDark ? AppColors.borderDark : AppColors.borderLight,
-              width: 1,
-            ),
-          ),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+        border: Border(
+          top: BorderSide(color: borderColor, width: 1),
+          bottom: BorderSide(color: borderColor, width: 1),
         ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -80,12 +68,12 @@ class _PostCardState extends State<PostCard> {
               cleanContent: cleanContent,
               isOwnPost: _isOwnPost,
               isDark: isDark,
-              feedController: widget.feedController,
-              authController: widget.authController,
-              onAuthorTap: widget.onAuthorTap,
+              feedController: feedController,
+              authController: authController,
+              onAuthorTap: onAuthorTap,
             ),
             GestureDetector(
-              onTap: widget.onPostTap,
+              onTap: onPostTap,
               behavior: HitTestBehavior.opaque,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -106,42 +94,9 @@ class _PostCardState extends State<PostCard> {
                         ),
                       ),
                     ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          cleanContent,
-                          maxLines: _isExpanded ? null : (isLongContent ? 4 : null),
-                          overflow: _isExpanded
-                              ? null
-                              : (isLongContent ? TextOverflow.ellipsis : null),
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            height: 1.5,
-                            color: isDark
-                                ? AppColors.textSecondaryDark
-                                : AppColors.textSecondaryLight,
-                          ),
-                        ),
-                        if (isLongContent)
-                          GestureDetector(
-                            onTap: () => setState(() => _isExpanded = !_isExpanded),
-                            child: Padding(
-                              padding: const EdgeInsets.only(top: 4),
-                              child: Text(
-                                _isExpanded ? 'Yashirish' : 'Ko\'proq o\'qish',
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.primary,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
+                  _ExpandablePostBody(
+                    cleanContent: cleanContent,
+                    isDark: isDark,
                   ),
                 ],
               ),
@@ -158,8 +113,8 @@ class _PostCardState extends State<PostCard> {
                           .map((t) => _TagPill(
                                 label: '#${t.name}',
                                 isDark: isDark,
-                                onTap: widget.onTagTap != null
-                                    ? () => widget.onTagTap!(t.slug)
+                                onTap: onTagTap != null
+                                    ? () => onTagTap!(t.slug)
                                     : null,
                               ))
                           .toList()
@@ -167,8 +122,8 @@ class _PostCardState extends State<PostCard> {
                           .map((tag) => _TagPill(
                                 label: tag,
                                 isDark: isDark,
-                                onTap: widget.onTagTap != null
-                                    ? () => widget.onTagTap!(
+                                onTap: onTagTap != null
+                                    ? () => onTagTap!(
                                           tag.replaceFirst('#', ''),
                                         )
                                     : null,
@@ -177,27 +132,99 @@ class _PostCardState extends State<PostCard> {
                 ),
               ),
             const SizedBox(height: 10),
-            Divider(
-              color: isDark ? AppColors.borderDark : AppColors.borderLight,
-              height: 1,
-            ),
+            Divider(color: borderColor, height: 1),
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
               child: PostInlineActionBar(
                 post: resolved,
-                feedController: widget.feedController,
+                feedController: feedController,
                 onCommentTap: () => DiscussionBottomSheet.show(
                   context,
                   post: resolved,
-                  feedController: widget.feedController,
-                  currentAuthor: widget.authController.currentAuthor,
-                  apiClient: widget.authController.apiClient,
+                  feedController: feedController,
+                  currentAuthor: authController.currentAuthor,
+                  apiClient: authController.apiClient,
                 ),
               ),
             ),
+            Container(
+              height: 8,
+              color: isDark ? AppColors.backgroundDark : AppColors.backgroundLight,
+            ),
           ],
         ),
-      );
+      ),
+    );
+  }
+}
+
+/// Isolated stateful text body so toggling "Ko'proq o'qish" rebuilds only the
+/// text widget without touching PostAuthorHeader, PostMediaSection, or actions.
+class _ExpandablePostBody extends StatefulWidget {
+  final String cleanContent;
+  final bool isDark;
+
+  const _ExpandablePostBody({
+    required this.cleanContent,
+    required this.isDark,
+  });
+
+  @override
+  State<_ExpandablePostBody> createState() => _ExpandablePostBodyState();
+}
+
+class _ExpandablePostBodyState extends State<_ExpandablePostBody> {
+  bool _isExpanded = false;
+
+  @override
+  void didUpdateWidget(covariant _ExpandablePostBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.cleanContent != widget.cleanContent && _isExpanded) {
+      _isExpanded = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isLongContent = widget.cleanContent.length > 200;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            widget.cleanContent,
+            maxLines: _isExpanded ? null : (isLongContent ? 4 : null),
+            overflow: _isExpanded
+                ? null
+                : (isLongContent ? TextOverflow.ellipsis : null),
+            style: TextStyle(
+              fontSize: 13.5,
+              height: 1.5,
+              color: widget.isDark
+                  ? AppColors.textSecondaryDark
+                  : AppColors.textSecondaryLight,
+            ),
+          ),
+          if (isLongContent)
+            GestureDetector(
+              onTap: () => setState(() => _isExpanded = !_isExpanded),
+              child: Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  _isExpanded ? 'Yashirish' : 'Ko\'proq o\'qish',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 }
 
@@ -213,7 +240,9 @@ class _TagPill extends StatelessWidget {
     final pill = Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLightElevated,
+        color: isDark
+            ? AppColors.surfaceDarkElevated
+            : AppColors.surfaceLightElevated,
         borderRadius: BorderRadius.circular(AppTheme.radiusFull),
       ),
       child: Text(
@@ -221,7 +250,9 @@ class _TagPill extends StatelessWidget {
         style: TextStyle(
           fontSize: 11,
           fontWeight: FontWeight.w500,
-          color: isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight,
+          color: isDark
+              ? AppColors.textSecondaryDark
+              : AppColors.textSecondaryLight,
         ),
       ),
     );

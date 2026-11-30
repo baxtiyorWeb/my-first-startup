@@ -1,10 +1,19 @@
 import 'package:flutter/services.dart';
+import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_avatar.dart';
 import '../../auth/data/auth_controller.dart';
 
-class MainBottomNav extends StatelessWidget {
+/// iOS 27-inspired floating Liquid Glass bottom navigation bar powered by
+/// `liquid_glass_renderer` (`whynotmake-it/flutter_liquid_glass`).
+///
+/// Both the tab capsule and the circular create orb share a single
+/// [LiquidGlassLayer] + [LiquidGlassBlendGroup], so they pay only one backdrop
+/// capture per frame and organically melt together when stretched toward each
+/// other. Falls back automatically to [FakeGlass] where Flutter GPU is
+/// unavailable.
+class MainBottomNav extends StatefulWidget {
   final int currentIndex;
   final bool isDark;
   final double? bottomPadding;
@@ -22,314 +31,343 @@ class MainBottomNav extends StatelessWidget {
     required this.onCreateTap,
   });
 
-  // Palette matching reference layout with Geters emerald-teal green
-  static const Color _greenLight = AppColors.primaryActive; // #0D9488
-  static const Color _greenPillLight = AppColors.primarySurface; // #E6FAF7
-  static const Color _inactiveLight = Color(0xFF5A6070);
+  @override
+  State<MainBottomNav> createState() => _MainBottomNavState();
+}
 
-  static const Color _barBgDark = Color(0xFF181C20);
-  static const Color _barBorderDark = Color(0xFF2A3036);
-  static const Color _greenPillDark = Color(0xFF123834);
-  static const Color _greenTextDark = AppColors.primary; // #2DD4BF
-  static const Color _inactiveDark = Color(0xFFD1D5DB);
+class _MainBottomNavState extends State<MainBottomNav> {
+  static const double _barHeight = 64.0;
+  static const double _capsulePadding = 5.0;
+  static const double _segmentGap = 10.0;
+  static const int _tabCount = 4;
+
+  static const List<BoxShadow> _lightShadows = [
+    BoxShadow(
+      color: Color(0x1C000000),
+      blurRadius: 24,
+      offset: Offset(0, 8),
+    ),
+  ];
+
+  static const List<BoxShadow> _darkShadows = [
+    BoxShadow(
+      color: Color(0x52000000),
+      blurRadius: 28,
+      offset: Offset(0, 10),
+    ),
+  ];
+
+  /// Non-null while the user drags horizontally across the tab capsule so the
+  /// luminous selection pill glides live under their finger.
+  double? _dragSlotFraction;
+  int? _lastDragTab;
+
+  double get _effectiveIndex {
+    final raw = _dragSlotFraction ?? widget.currentIndex.toDouble();
+    return raw.clamp(0.0, (_tabCount - 1).toDouble());
+  }
+
+  int _slotFromLocalDx(double dx, double capsuleWidth) {
+    final innerWidth =
+        (capsuleWidth - _capsulePadding * 2).clamp(1.0, double.infinity);
+    final slotWidth = innerWidth / _tabCount;
+    return ((dx - _capsulePadding) / slotWidth)
+        .floor()
+        .clamp(0, _tabCount - 1);
+  }
+
+  double _fractionFromLocalDx(double dx, double capsuleWidth) {
+    final innerWidth =
+        (capsuleWidth - _capsulePadding * 2).clamp(1.0, double.infinity);
+    final slotWidth = innerWidth / _tabCount;
+    return (((dx - _capsulePadding) / slotWidth) - 0.5)
+        .clamp(0.0, (_tabCount - 1).toDouble());
+  }
+
+  void _handleHorizontalDragStart(DragStartDetails details, double width) {
+    final frac = _fractionFromLocalDx(details.localPosition.dx, width);
+    final slot = _slotFromLocalDx(details.localPosition.dx, width);
+    _lastDragTab = slot;
+    setState(() => _dragSlotFraction = frac);
+  }
+
+  void _handleHorizontalDragUpdate(DragUpdateDetails details, double width) {
+    final frac = _fractionFromLocalDx(details.localPosition.dx, width);
+    final slot = _slotFromLocalDx(details.localPosition.dx, width);
+    if (_lastDragTab != slot) {
+      _lastDragTab = slot;
+      HapticFeedback.selectionClick();
+    }
+    setState(() => _dragSlotFraction = frac);
+  }
+
+  void _handleHorizontalDragEnd(DragEndDetails details) {
+    final target = (_dragSlotFraction ?? widget.currentIndex.toDouble())
+        .round()
+        .clamp(0, _tabCount - 1);
+    setState(() {
+      _dragSlotFraction = null;
+      _lastDragTab = null;
+    });
+    widget.onSelectTab(target);
+  }
+
+  void _handleHorizontalDragCancel() {
+    if (_dragSlotFraction == null) return;
+    setState(() {
+      _dragSlotFraction = null;
+      _lastDragTab = null;
+    });
+  }
+
+  void _selectTab(int index) {
+    HapticFeedback.selectionClick();
+    widget.onSelectTab(index);
+  }
 
   @override
   Widget build(BuildContext context) {
+    final isDark = widget.isDark;
+    final brightness = isDark ? Brightness.dark : Brightness.light;
     final effectiveBottomPadding =
-        bottomPadding ?? MediaQuery.viewPaddingOf(context).bottom;
-    final barBgColor = isDark ? _barBgDark : Colors.white;
-    final barBorderColor =
-        isDark ? _barBorderDark : Colors.black.withValues(alpha: 0.05);
+        widget.bottomPadding ?? MediaQuery.viewPaddingOf(context).bottom;
 
-    final activePillColor = isDark ? _greenPillDark : _greenPillLight;
-    final activeIconColor = isDark ? Colors.white : _greenLight;
-    final activeTextColor = isDark ? _greenTextDark : _greenLight;
-    final inactiveColor = isDark ? _inactiveDark : _inactiveLight;
+    final shadows = isDark ? _darkShadows : _lightShadows;
+    final activeColor = isDark ? AppColors.primary : AppColors.primaryActive;
+    final inactiveColor = isDark
+        ? Colors.white.withValues(alpha: 0.78)
+        : const Color(0xFF334155);
+    final glowColor = isDark
+        ? AppColors.primary.withValues(alpha: 0.24)
+        : Colors.white.withValues(alpha: 0.55);
+
+    final activePillFill = isDark
+        ? AppColors.primary.withValues(alpha: 0.20)
+        : AppColors.primary.withValues(alpha: 0.14);
+    final activePillBorder = isDark
+        ? AppColors.primary.withValues(alpha: 0.36)
+        : AppColors.primaryActive.withValues(alpha: 0.24);
+
+    final highlightedIndex = _effectiveIndex.round();
 
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 0, 16, effectiveBottomPadding + 10),
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 68),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-        decoration: BoxDecoration(
-          color: barBgColor,
-          borderRadius: BorderRadius.circular(34),
-          border: Border.all(
-            color: barBorderColor,                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  
-            width: 1,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.08),
-              blurRadius: 24,
-              offset: const Offset(0, 6),
-            ),
-            if (!isDark)
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.04),
-                blurRadius: 6,
-                offset: const Offset(0, 2),
-              ),
-          ],
+      child: LiquidGlassLayer(
+        settings: LiquidGlassSettings.ios27Regular(
+          brightness: brightness,
+          tintAmount: isDark ? 0.26 : 0.18,
         ),
-        child: Row(
-          children: [
-            _NavItem(
-              icon: Icons.home_outlined,
-              label: 'Asosiy',
-              isActive: currentIndex == 0,
-              activePillColor: activePillColor,
-              activeIconColor: activeIconColor,
-              activeTextColor: activeTextColor,
-              inactiveColor: inactiveColor,
-              onTap: () => onSelectTab(0),
-            ),
-            _NavItem(
-              icon: Icons.search_rounded,
-              label: 'Kashf et',
-              isActive: currentIndex == 1,
-              activePillColor: activePillColor,
-              activeIconColor: activeIconColor,
-              activeTextColor: activeTextColor,
-              inactiveColor: inactiveColor,
-              onTap: () => onSelectTab(1),
-            ),
-            Expanded(
-              child: Center(
-                heightFactor: 1.0,
-                child: RepaintBoundary(
-                  child: _CreateButton(
-                    isDark: isDark,
-                    onTap: onCreateTap,
-                  ),
-                ),
-              ),
-            ),
-            _NavItem(
-              icon: Icons.smart_display_outlined,
-              label: 'Shorts',
-              isActive: currentIndex == 2,
-              activePillColor: activePillColor,
-              activeIconColor: activeIconColor,
-              activeTextColor: activeTextColor,
-              inactiveColor: inactiveColor,
-              onTap: () => onSelectTab(2),
-            ),
-            ListenableBuilder(
-              listenable: authController,
-              builder: (context, _) {
-                final user = authController.currentUser;
-                final isActive = currentIndex == 3;
-                final ringColor = isActive
-                    ? activeTextColor
-                    : (isDark
-                        ? AppColors.primary.withValues(alpha: 0.45)
-                        : AppColors.primaryActive.withValues(alpha: 0.28));
+        defaultAppearance: LiquidGlassAppearance.ios27Regular(
+          brightness: brightness,
+        ),
+        child: LiquidGlassBlendGroup(
+          blend: 8.0,
+          child: Row(
+            children: [
+              // 1. Main Floating Liquid Glass Tab Capsule
+              Expanded(
+                child: LiquidStretch(
+                  interactionScale: 1.028,
+                  stretch: 0.30,
+                  resistance: 0.12,
+                  child: LiquidGlass.grouped(
+                    shape: const LiquidRoundedSuperellipse(
+                      borderRadius: _barHeight / 2,
+                    ),
+                    shadows: shadows,
+                    child: GlassGlowLayer(
+                      child: GlassGlow(
+                        glowColor: glowColor,
+                        glowRadius: 1.15,
+                        child: SizedBox(
+                          height: _barHeight,
+                          child: LayoutBuilder(
+                            builder: (context, constraints) {
+                              final capsuleWidth = constraints.maxWidth;
+                              final innerWidth =
+                                  (capsuleWidth - _capsulePadding * 2)
+                                      .clamp(1.0, double.infinity);
+                              final slotWidth = innerWidth / _tabCount;
+                              final pillLeft =
+                                  _capsulePadding + _effectiveIndex * slotWidth;
+                              final isDragging = _dragSlotFraction != null;
 
-                return Expanded(
-                  child: GestureDetector(
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      onSelectTab(3);
-                    },
-                    behavior: HitTestBehavior.opaque,
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      curve: Curves.easeOutCubic,
-                      margin: const EdgeInsets.symmetric(horizontal: 2),
-                      padding: const EdgeInsets.symmetric(vertical: 5),
-                      decoration: BoxDecoration(
-                        color: isActive ? activePillColor : Colors.transparent,
-                        borderRadius: BorderRadius.circular(24),
-                      ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(1.5),
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: ringColor,
-                                width: 1.5,
-                              ),
-                            ),
-                            child: AppAvatar(
-                              imageUrl: user.avatarUrl,
-                              name: user.name,
-                              size: 21,
-                            ),
+                              return GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onHorizontalDragStart: (d) =>
+                                    _handleHorizontalDragStart(d, capsuleWidth),
+                                onHorizontalDragUpdate: (d) =>
+                                    _handleHorizontalDragUpdate(
+                                      d,
+                                      capsuleWidth,
+                                    ),
+                                onHorizontalDragEnd: _handleHorizontalDragEnd,
+                                onHorizontalDragCancel:
+                                    _handleHorizontalDragCancel,
+                                child: Stack(
+                                  children: [
+                                    // Smooth sliding frosted emerald active platter
+                                    AnimatedPositioned(
+                                      duration: isDragging
+                                          ? Duration.zero
+                                          : const Duration(milliseconds: 280),
+                                      curve: Curves.easeOutCubic,
+                                      left: pillLeft,
+                                      top: _capsulePadding,
+                                      bottom: _capsulePadding,
+                                      width: slotWidth,
+                                      child: IgnorePointer(
+                                        child: AnimatedScale(
+                                          scale: isDragging ? 1.05 : 1.0,
+                                          duration:
+                                              const Duration(milliseconds: 160),
+                                          curve: Curves.easeOutCubic,
+                                          child: DecoratedBox(
+                                            decoration: BoxDecoration(
+                                              color: activePillFill,
+                                              borderRadius:
+                                                  BorderRadius.circular(27),
+                                              border: Border.all(
+                                                color: activePillBorder,
+                                                width: 1,
+                                              ),
+                                              gradient: LinearGradient(
+                                                begin: Alignment.topCenter,
+                                                end: Alignment.bottomCenter,
+                                                colors: isDark
+                                                    ? [
+                                                        Colors.white.withValues(
+                                                          alpha: 0.10,
+                                                        ),
+                                                        activePillFill,
+                                                      ]
+                                                    : [
+                                                        Colors.white.withValues(
+                                                          alpha: 0.45,
+                                                        ),
+                                                        activePillFill,
+                                                      ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    // 4 Tab Items (rendered once each for clean semantics & tests)
+                                    Padding(
+                                      padding: const EdgeInsets.all(
+                                        _capsulePadding,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          _LiquidNavItem(
+                                            icon: Icons.home_outlined,
+                                            activeIcon: Icons.home_rounded,
+                                            label: 'Asosiy',
+                                            isActive: highlightedIndex == 0,
+                                            activeColor: activeColor,
+                                            inactiveColor: inactiveColor,
+                                            onTap: () => _selectTab(0),
+                                          ),
+                                          _LiquidNavItem(
+                                            icon: Icons.search_rounded,
+                                            activeIcon: Icons.explore_rounded,
+                                            label: 'Kashf et',
+                                            isActive: highlightedIndex == 1,
+                                            activeColor: activeColor,
+                                            inactiveColor: inactiveColor,
+                                            onTap: () => _selectTab(1),
+                                          ),
+                                          _LiquidNavItem(
+                                            icon: Icons.smart_display_outlined,
+                                            activeIcon:
+                                                Icons.smart_display_rounded,
+                                            label: 'Shorts',
+                                            isActive: highlightedIndex == 2,
+                                            activeColor: activeColor,
+                                            inactiveColor: inactiveColor,
+                                            onTap: () => _selectTab(2),
+                                          ),
+                                          _LiquidProfileNavItem(
+                                            authController:
+                                                widget.authController,
+                                            isActive: highlightedIndex == 3,
+                                            isDark: isDark,
+                                            activeColor: activeColor,
+                                            inactiveColor: inactiveColor,
+                                            onTap: () => _selectTab(3),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Profil',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: isActive ? activeTextColor : inactiveColor,
-                              letterSpacing: -0.1,
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
-                );
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _CreateButton extends StatefulWidget {
-  final bool isDark;
-  final VoidCallback onTap;
-
-  const _CreateButton({
-    required this.isDark,
-    required this.onTap,
-  });
-
-  @override
-  State<_CreateButton> createState() => _CreateButtonState();
-}
-
-class _CreateButtonState extends State<_CreateButton>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-  late final CurvedAnimation _curvedAnimation;
-  late final Animation<double> _scaleAnimation;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 90),
-      reverseDuration: const Duration(milliseconds: 220),
-    );
-    _curvedAnimation = CurvedAnimation(
-      parent: _controller,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeOutBack,
-    );
-    _scaleAnimation = Tween<double>(begin: 1.0, end: 0.90).animate(
-      _curvedAnimation,
-    );
-  }
-
-  @override
-  void dispose() {
-    _curvedAnimation.dispose();
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTapDown: (_) => _controller.forward(),
-      onTapUp: (_) {
-        _controller.reverse();
-        HapticFeedback.lightImpact();
-        widget.onTap();
-      },
-      onTapCancel: () => _controller.reverse(),
-      behavior: HitTestBehavior.opaque,
-      child: AnimatedBuilder(
-        animation: _scaleAnimation,
-        builder: (context, child) => Transform.scale(
-          scale: _scaleAnimation.value,
-          child: child,
-        ),
-        child: Container(
-          width: 50,
-          height: 50,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                Color(0xFF2DD4BF),
-                Color(0xFF14B8A6),
-                Color(0xFF0D9488),
-              ],
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: AppColors.primaryHover.withValues(
-                  alpha: widget.isDark ? 0.45 : 0.35,
                 ),
-                blurRadius: 12,
-                offset: const Offset(0, 4),
+              ),
+              const SizedBox(width: _segmentGap),
+              // 2. Floating Liquid Glass Create (+) Orb that melts with the capsule
+              _LiquidCreateOrb(
+                size: _barHeight,
+                isDark: isDark,
+                brightness: brightness,
+                shadows: shadows,
+                onTap: widget.onCreateTap,
               ),
             ],
           ),
-          child: const Icon(
-            Icons.add_rounded,
-            size: 30,
-            color: Colors.white,
-          ),
         ),
       ),
     );
   }
 }
 
-class _NavItem extends StatelessWidget {
+class _LiquidNavItem extends StatelessWidget {
   final IconData icon;
+  final IconData activeIcon;
   final String label;
   final bool isActive;
-  final Color activePillColor;
-  final Color activeIconColor;
-  final Color activeTextColor;
+  final Color activeColor;
   final Color inactiveColor;
   final VoidCallback onTap;
 
-  const _NavItem({
+  const _LiquidNavItem({
     required this.icon,
+    required this.activeIcon,
     required this.label,
     required this.isActive,
-    required this.activePillColor,
-    required this.activeIconColor,
-    required this.activeTextColor,
+    required this.activeColor,
     required this.inactiveColor,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
+    final color = isActive ? activeColor : inactiveColor;
     return Expanded(
       child: GestureDetector(
-        onTap: () {
-          HapticFeedback.selectionClick();
-          onTap();
-        },
+        onTap: onTap,
         behavior: HitTestBehavior.opaque,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOutCubic,
-          margin: const EdgeInsets.symmetric(horizontal: 2),
-          padding: const EdgeInsets.symmetric(vertical: 5),
-          decoration: BoxDecoration(
-            color: isActive ? activePillColor : Colors.transparent,
-            borderRadius: BorderRadius.circular(24),
-          ),
+        child: SizedBox.expand(
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                icon,
-                size: 24,
-                color: isActive ? activeIconColor : inactiveColor,
+              AnimatedScale(
+                scale: isActive ? 1.08 : 1.0,
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
+                child: Icon(
+                  isActive ? activeIcon : icon,
+                  size: 23,
+                  color: color,
+                ),
               ),
               const SizedBox(height: 2),
               Text(
@@ -337,13 +375,160 @@ class _NavItem extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: isActive ? activeTextColor : inactiveColor,
+                  fontSize: 10.5,
+                  fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
+                  color: color,
                   letterSpacing: -0.1,
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LiquidProfileNavItem extends StatelessWidget {
+  final AuthController authController;
+  final bool isActive;
+  final bool isDark;
+  final Color activeColor;
+  final Color inactiveColor;
+  final VoidCallback onTap;
+
+  const _LiquidProfileNavItem({
+    required this.authController,
+    required this.isActive,
+    required this.isDark,
+    required this.activeColor,
+    required this.inactiveColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: ListenableBuilder(
+        listenable: authController,
+        builder: (context, _) {
+          final user = authController.currentUser;
+          final ringColor = isActive
+              ? activeColor
+              : (isDark
+                  ? AppColors.primary.withValues(alpha: 0.45)
+                  : AppColors.primaryActive.withValues(alpha: 0.30));
+
+          return GestureDetector(
+            onTap: onTap,
+            behavior: HitTestBehavior.opaque,
+            child: SizedBox.expand(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnimatedScale(
+                    scale: isActive ? 1.08 : 1.0,
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    child: Container(
+                      padding: const EdgeInsets.all(1.5),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: ringColor,
+                          width: 1.5,
+                        ),
+                      ),
+                      child: AppAvatar(
+                        imageUrl: user.avatarUrl,
+                        name: user.name,
+                        size: 20,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Profil',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
+                      color: isActive ? activeColor : inactiveColor,
+                      letterSpacing: -0.1,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _LiquidCreateOrb extends StatelessWidget {
+  final double size;
+  final bool isDark;
+  final Brightness brightness;
+  final List<BoxShadow> shadows;
+  final VoidCallback onTap;
+
+  const _LiquidCreateOrb({
+    required this.size,
+    required this.isDark,
+    required this.brightness,
+    required this.shadows,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final orbShadows = [
+      ...shadows,
+      BoxShadow(
+        color: AppColors.primary.withValues(alpha: isDark ? 0.34 : 0.24),
+        blurRadius: 18,
+        offset: const Offset(0, 6),
+      ),
+    ];
+
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.lightImpact();
+        onTap();
+      },
+      behavior: HitTestBehavior.opaque,
+      child: LiquidStretch(
+        interactionScale: 1.09,
+        stretch: 0.45,
+        resistance: 0.09,
+        child: LiquidGlass.grouped(
+          shape: const LiquidOval(),
+          shadows: orbShadows,
+          appearance: LiquidGlassAppearance.ios27Regular(
+            brightness: brightness,
+            tint: AppColors.primaryActive.withValues(
+              alpha: isDark ? 0.72 : 0.85,
+            ),
+          ),
+          child: GlassGlowLayer(
+            child: GlassGlow(
+              glowColor: Colors.white.withValues(alpha: 0.38),
+              glowRadius: 1.25,
+              child: SizedBox.square(
+                dimension: size,
+                child: const Center(
+                  child: Icon(
+                    Icons.add_rounded,
+                    size: 30,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ),

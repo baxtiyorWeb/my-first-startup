@@ -38,7 +38,7 @@ jobs:
         env:
           # Placeholder values only — the build must not need real production secrets.
           JWT_SECRET: ci-build-only-secret-min-32-characters
-          NEXT_PUBLIC_APP_URL: http://localhost:3000
+          NEXT_PUBLIC_APP_URL: https://geters.uz
         run: pnpm --filter my-first-startup run build
 
       - name: Unit tests

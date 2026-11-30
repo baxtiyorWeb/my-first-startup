@@ -21,9 +21,11 @@ import {
   ArrowRight,
   BookOpen,
   Code2,
+  FileText,
   Layers,
-  Newspaper,
   Terminal,
+  Users,
+  Zap,
 } from "lucide-react";
 
 export const revalidate = 60;
@@ -38,12 +40,15 @@ export async function generateMetadata({
 
   const title =
     locale === "uz"
-      ? "Geters — Dasturchilar, Texnologiyalar va Startaplar Ekotizimi"
+      ? "Geters — Bilim, yangilik va g‘oyalar olami"
       : locale === "ru"
-        ? "Geters — Экосистема знаний для разработчиков и стартапов"
-        : "Geters — Premier Knowledge Ecosystem for Developers & Startups";
+        ? "Geters — Мир знаний, новостей и идей"
+        : "Geters — World of Knowledge, News & Ideas";
 
-  const description = SITE_CONFIG.description[locale];
+  const description =
+    locale === "uz"
+      ? "Texnologiya, biznes, ilm-fan, ta’lim, sport, madaniyat va boshqa ko‘plab yo‘nalishlarda qiziqarli maqolalar, dolzarb yangiliklar va foydali bilimlar bir platformada."
+      : SITE_CONFIG.description[locale];
   const canonicalUrl = getCanonicalUrl("", locale);
   const alternates = getLanguageAlternates("");
 
@@ -111,10 +116,10 @@ export default async function LocaleHomePage({
             : "Who is Geters platform designed for?",
       answer:
         typedLocale === "uz"
-          ? "Platforma dasturchilar, startap asoschilari, DevOps muhandislari va texnologiya sohasida yuqori natijalarga intiluvchi mutaxassislar uchun bilim almashish va professional o'sish maydonidir."
+          ? "Platforma texnologiya, biznes, ilm-fan, ta'lim, sport, madaniyat va boshqa yo'nalishlarda bilim olish, dolzarb yangiliklarni kuzatish hamda o'z tajribasini ulashishni istagan barcha uchun mo'ljallangan."
           : typedLocale === "ru"
-            ? "Платформа объединяет разработчиков программного обеспечения, основателей IT-стартапов, архитекторов и инженеров для обмена практическим опытом и профессионального роста."
-            : "The platform is engineered for software engineers, startup founders, DevOps specialists, and ambitious tech builders seeking authoritative knowledge and collaborative growth.",
+            ? "Платформа объединяет читателей, авторов, исследователей и специалистов из сфер технологий, бизнеса, науки, образования, спорта и культуры."
+            : "The platform is built for curious minds, creators, and professionals seeking insightful articles, timely news, and practical knowledge across technology, business, science, education, sports, and culture.",
     },
     {
       question:
@@ -122,27 +127,27 @@ export default async function LocaleHomePage({
           ? "Bilimlar bazasi (Knowledge Hub) bepulmi?"
           : typedLocale === "ru"
             ? "База знаний (Knowledge Hub) бесплатна?"
-            : "Is the Developer Knowledge Hub free to access?",
+            : "Is the Knowledge Hub free to access?",
       answer:
         typedLocale === "uz"
-          ? "Ha, barcha texnologiya qo'llanmalari, IT-glossary, cheatsheetlar va intervyu tayyorgarlik materiallari mutlaqo bepul va barcha uchun ochiq."
+          ? "Ha, barcha maqolalar, qo'llanmalar, lug'atlar, cheatsheetlar va tayyorgarlik materiallari barcha uchun ochiq."
           : typedLocale === "ru"
-            ? "Да, все технические руководства, шпаргалки, статьи и глоссарий терминов полностью открыты для всех специалистов."
-            : "Yes, all technology deep-dives, cheat sheets, developer glossaries, and interview guides are completely free and open to the global developer community.",
+            ? "Да, все руководства, шпаргалки, статьи и глоссарий терминов полностью открыты для всех читателей."
+            : "Yes, all guides, cheat sheets, glossaries, and learning materials are open to the community.",
     },
     {
       question:
         typedLocale === "uz"
-          ? "Platformada qanday texnologiyalar yoritilgan?"
+          ? "Platformada qanday yo'nalishlar yoritilgan?"
           : typedLocale === "ru"
-            ? "Какие технологии освещаются на платформе?"
-            : "Which technologies are covered on the platform?",
+            ? "Какие направления освещаются на платформе?"
+            : "Which topics are covered on the platform?",
       answer:
         typedLocale === "uz"
-          ? "Next.js 16, React, Python, TypeScript, PostgreSQL, Docker, Git, Linux, Sun'iy intellekt (LLM/Gemini) va System Design yo'nalishlari chuqur tahlil qilingan."
+          ? "Texnologiya, biznes, ilm-fan, ta'lim, sport, madaniyat, sun'iy intellekt, dasturlash va boshqa ko'plab dolzarb mavzular yoritib boriladi."
           : typedLocale === "ru"
-            ? "Next.js 16, React, TypeScript, Python, PostgreSQL, Docker, Linux, современные LLM/AI модели и системный дизайн распределенных систем."
-            : "Next.js 16, React 19, TypeScript, Python, PostgreSQL, Docker, Linux, modern AI/LLMs, and scalable distributed system design.",
+            ? "Технологии, бизнес, наука, образование, спорт, культура, искусственный интеллект, разработка и многие другие актуальные направления."
+            : "Technology, business, science, education, sports, culture, AI, software engineering, and many more areas of knowledge.",
     },
   ];
 
@@ -157,69 +162,118 @@ export default async function LocaleHomePage({
 
   const heroTexts = {
     uz: {
-      titleStart: "Maqolalar va",
-      titleHighlight: "IT Texnologiyalar",
-      titleEnd: "Ekotizimi",
+      badge: "Bilim va Media Platforma",
+      titleStart: "Bilim,",
+      titleHighlight: "yangilik va g‘oyalar",
+      titleEnd: "olami",
       description:
-        "O‘zbekistondagi dasturchilar va texnologiya mutaxassislari uchun chuqur maqolalar, tezkor IT yangiliklar va mukammal bilimlar bazasi.",
+        "Texnologiya, biznes, ilm-fan, ta’lim, sport, madaniyat va boshqa ko‘plab yo‘nalishlarda qiziqarli maqolalar, dolzarb yangiliklar va foydali bilimlar bir platformada.",
       exploreArticles: "Maqolalarni O‘qish",
-      exploreNews: "IT Yangiliklar",
-      techHeading: "Zamonaviy Texnologiyalar Katalogi",
-      techSub: "Har bir texnologiya bo‘yicha chuqur arxitektura va amaliy misollar",
-      glossaryHeading: "Dasturlash va IT Atamalar Lug‘ati",
-      glossarySub: "Murakkab dasturlash tushunchalarining sodda va aniq izohlari",
-      cheatsheetsHeading: "Dasturchilar Cheat Sheetlari",
-      cheatsheetsSub: "Ishingizni 10x tezlashtiruvchi buyruqlar va andozalar",
-      interviewsHeading: "Texnik Intervyu Tayyorgarligi",
-      interviewsSub: "Junior‘dan Senior‘gacha: real intervyu savollari va tahlillari",
+      exploreNews: "Yangiliklar",
+      statReadersLabel: "O‘quvchilar",
+      statArticlesLabel: "Maqolalar",
+      statTopicsLabel: "Yo‘nalishlar",
+      articlesEyebrow: "Maqolalar",
+      articlesHeading: "So‘nggi Maqolalar",
+      allArticles: "Barcha maqolalar",
+      newsEyebrow: "Yangiliklar",
+      newsHeading: "Dolzarb Yangiliklar",
+      allNews: "Barcha yangiliklar",
+      techHeading: "Bilimlar va Yo‘nalishlar Katalogi",
+      techSub: "Har bir mavzu bo‘yicha chuqur tahlil, qo‘llanmalar va amaliy misollar",
+      viewAll: "Barchasini ko‘rish",
+      readMore: "Batafsil o‘qish",
+      glossaryHeading: "Atamalar va Tushunchalar Lug‘ati",
+      glossarySub: "Murakkab tushunchalarning sodda va aniq izohlari",
+      goGlossary: "Lug‘atga o‘tish",
+      cheatsheetsHeading: "Foydali Cheat Sheetlar",
+      cheatsheetsSub: "Ishingizni tezlashtiruvchi qisqa qo‘llanmalar va andozalar",
+      interviewsHeading: "Intervyu Tayyorgarligi",
+      interviewsSub: "Real savollar, amaliy tahlillar va tayyorgarlik yo‘riqnomalari",
       faqHeading: "Ko‘p So‘raladigan Savollar",
       ctaTitle: "O‘z tajribangiz va bilimlaringizni ulashing",
-      ctaSub: "Geters Studio orqali maqola yoki IT yangilik joylang va minglab mutaxassislarga yetib boring.",
+      ctaSub:
+        "Geters Studio orqali maqola yoki yangilik joylang va minglab o‘quvchilarga yetib boring.",
       ctaBtn: "Studio‘da Yozish",
+      knowledgeBase: "Bilimlar Bazasi",
     },
     ru: {
-      titleStart: "Технические статьи и",
-      titleHighlight: "IT-Экосистема",
-      titleEnd: "знаний",
+      badge: "Медиа и Платформа Знаний",
+      titleStart: "Мир",
+      titleHighlight: "знаний, новостей",
+      titleEnd: "и идей",
       description:
-        "Профессиональный центр знаний: глубокие технические статьи, свежие новости IT и справочники для разработчиков.",
+        "Интересные статьи, актуальные новости и полезные знания о технологиях, бизнесе, науке, образовании, спорте, культуре и многом другом на одной платформе.",
       exploreArticles: "Читать Статьи",
-      exploreNews: "IT-Новости",
-      techHeading: "Каталог современных технологий",
-      techSub: "Глубокий разбор архитектуры и примеры внедрения",
-      glossaryHeading: "IT-Глоссарий терминов",
-      glossarySub: "Понятные объяснения ключевых концепций программирования",
-      cheatsheetsHeading: "Шпаргалки для разработчиков",
-      cheatsheetsSub: "Справочники команд и сниппетов для повседневной работы",
+      exploreNews: "Новости",
+      statReadersLabel: "Читателей",
+      statArticlesLabel: "Статей",
+      statTopicsLabel: "Направлений",
+      articlesEyebrow: "Статьи",
+      articlesHeading: "Последние Статьи",
+      allArticles: "Все статьи",
+      newsEyebrow: "Новости",
+      newsHeading: "Актуальные Новости",
+      allNews: "Все новости",
+      techHeading: "Каталог знаний и направлений",
+      techSub: "Глубокий разбор тем, руководства и практические примеры",
+      viewAll: "Смотреть все",
+      readMore: "Подробнее",
+      glossaryHeading: "Глоссарий терминов",
+      glossarySub: "Понятные объяснения ключевых концепций",
+      goGlossary: "Открыть глоссарий",
+      cheatsheetsHeading: "Полезные шпаргалки",
+      cheatsheetsSub: "Справочники команд и шаблонов для повседневной работы",
       interviewsHeading: "Подготовка к собеседованиям",
-      interviewsSub: "От Junior до Senior: реальные технические вопросы с разбором",
+      interviewsSub: "Реальные вопросы и разбор практических кейсов",
       faqHeading: "Часто задаваемые вопросы",
-      ctaTitle: "Делитесь опытом и обучайте тысячи разработчиков",
-      ctaSub: "Публикуйте статьи и обзоры в Geters Studio с автоматической SEO-оптимизацией.",
+      ctaTitle: "Делитесь опытом и знаниями с тысячами читателей",
+      ctaSub: "Публикуйте статьи и новости в Geters Studio с автоматической SEO-оптимизацией.",
       ctaBtn: "Начать публикацию",
+      knowledgeBase: "База Знаний",
     },
     en: {
-      titleStart: "Technical Articles &",
-      titleHighlight: "IT News",
-      titleEnd: "Ecosystem",
+      badge: "Knowledge & Media Platform",
+      titleStart: "World of",
+      titleHighlight: "Knowledge, News",
+      titleEnd: "& Ideas",
       description:
-        "The premier knowledge platform for software engineers: in-depth engineering articles, industry news, and developer guides.",
+        "Engaging articles, timely news, and practical knowledge across technology, business, science, education, sports, culture, and many more fields — all in one platform.",
       exploreArticles: "Read Articles",
-      exploreNews: "Tech News",
-      techHeading: "Modern Technology Directory",
-      techSub: "In-depth architecture analysis, code examples, and best practices",
-      glossaryHeading: "Developer & IT Glossary",
-      glossarySub: "Crystal clear definitions and analogies for complex computer science topics",
-      cheatsheetsHeading: "Developer Cheat Sheets",
-      cheatsheetsSub: "Quick-reference command sheets to 10x your engineering velocity",
-      interviewsHeading: "Technical Interview Preparation",
-      interviewsSub: "From Junior to Staff: rigorous technical questions and architecture trade-offs",
+      exploreNews: "Latest News",
+      statReadersLabel: "Readers",
+      statArticlesLabel: "Articles",
+      statTopicsLabel: "Topics",
+      articlesEyebrow: "Articles",
+      articlesHeading: "Latest Articles",
+      allArticles: "All articles",
+      newsEyebrow: "News",
+      newsHeading: "Trending News",
+      allNews: "All news",
+      techHeading: "Knowledge & Topics Directory",
+      techSub: "In-depth guides, practical analyses, and curated examples",
+      viewAll: "View all",
+      readMore: "Read more",
+      glossaryHeading: "Terms & Concepts Glossary",
+      glossarySub: "Crystal-clear definitions and explanations for complex topics",
+      goGlossary: "Open glossary",
+      cheatsheetsHeading: "Practical Cheat Sheets",
+      cheatsheetsSub: "Quick-reference guides and templates to accelerate your workflow",
+      interviewsHeading: "Interview Preparation",
+      interviewsSub: "Real questions, deep-dives, and structured study guides",
       faqHeading: "Frequently Asked Questions",
-      ctaTitle: "Share your engineering knowledge globally",
-      ctaSub: "Publish SEO-optimized technical articles and news straight from Geters Studio.",
+      ctaTitle: "Share your knowledge and ideas with the world",
+      ctaSub: "Publish articles and news directly from Geters Studio with built-in SEO.",
       ctaBtn: "Open Studio",
+      knowledgeBase: "Knowledge Base",
     },
   }[typedLocale];
+
+  const heroStats = [
+    { icon: Users, value: "12.5K+", label: heroTexts.statReadersLabel },
+    { icon: FileText, value: "3.2K+", label: heroTexts.statArticlesLabel },
+    { icon: Layers, value: "15+", label: heroTexts.statTopicsLabel },
+  ];
 
   return (
     <>
@@ -237,44 +291,89 @@ export default async function LocaleHomePage({
         dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
       />
 
-      <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#000000] text-slate-900 dark:text-slate-100 transition-colors">
+      <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#020809] text-slate-900 dark:text-slate-100 transition-colors">
         <PublicNavbar />
 
         <main className="flex-1">
-          {/* Hero Section */}
-          <section className="relative overflow-hidden pt-12 pb-16 md:pt-20 md:pb-24 border-b border-slate-200/80 dark:border-[#2f3336]">
-            <div className="absolute inset-0 bg-gradient-to-b from-[#2dd4bf]/8 via-transparent to-transparent pointer-events-none" />
-            <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 relative">
-              <div className="text-center max-w-3xl mx-auto space-y-6">
-                <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-slate-950 dark:text-white leading-[1.15]">
-                  {heroTexts.titleStart}{" "}
-                  <span className="bg-gradient-to-r from-blue-600 to-[#2dd4bf] dark:from-[#2dd4bf] dark:to-[#5eead4] bg-clip-text text-transparent">
-                    {heroTexts.titleHighlight}
-                  </span>{" "}
-                  {heroTexts.titleEnd}
-                </h1>
+          {/* Hero Section with uploaded background image */}
+          <section className="relative overflow-hidden bg-[#020a0b] text-white">
+            {/* Uploaded Atmospheric Background Image */}
+            <div aria-hidden="true" className="absolute inset-0 pointer-events-none select-none">
+              <Image
+                src="/images/hero-bg.jpg"
+                alt=""
+                fill
+                priority
+                sizes="100vw"
+                className="object-cover object-center scale-[1.02]"
+              />
+              {/* Readability gradient on left + seamless top/bottom blend */}
+              <div className="absolute inset-0 bg-gradient-to-r from-[#02090a]/85 via-[#02090a]/45 to-transparent" />
+              <div className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-[#02090a]/75 to-transparent" />
+              <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-slate-50 dark:from-[#020809] via-transparent to-transparent" />
+            </div>
 
-                <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed font-normal max-w-2xl mx-auto">
-                  {heroTexts.description}
-                </p>
+            <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pt-12 pb-16 sm:pt-16 sm:pb-20 lg:pt-20 lg:pb-24">
+              <div className="min-h-[380px] sm:min-h-[420px] lg:min-h-[460px] flex items-center">
+                <div className="max-w-2xl space-y-6">
+                  {/* Pill Badge */}
+                  <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-emerald-400/25 bg-[#051d1f]/75 backdrop-blur-md text-xs font-semibold text-[#5eead4] shadow-[0_0_24px_rgba(45,212,191,0.12)]">
+                    <Zap className="h-3.5 w-3.5 text-[#2dd4bf]" />
+                    <span>{heroTexts.badge}</span>
+                  </div>
 
-                <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-                  <Link
-                    href={`/${locale}/articles`}
-                    className="inline-flex items-center gap-2 px-5 py-3 text-sm font-bold rounded-xl bg-[#2dd4bf] hover:bg-blue-600 text-white shadow-md shadow-[#2dd4bf]/20 transition-all hover:scale-[1.02]"
-                  >
-                    <BookOpen className="h-4 w-4" />
-                    <span>{heroTexts.exploreArticles}</span>
-                    <ArrowRight className="h-4 w-4" />
-                  </Link>
+                  {/* Headline */}
+                  <h1 className="text-4xl sm:text-5xl lg:text-[56px] font-extrabold tracking-tight text-white leading-[1.08]">
+                    {heroTexts.titleStart}{" "}
+                    <span className="bg-gradient-to-r from-[#2dd4bf] via-[#34d399] to-[#5eead4] bg-clip-text text-transparent">
+                      {heroTexts.titleHighlight}
+                    </span>{" "}
+                    {heroTexts.titleEnd}
+                  </h1>
 
-                  <Link
-                    href={`/${locale}/news`}
-                    className="inline-flex items-center gap-2 px-5 py-3 text-sm font-bold rounded-xl border border-slate-200 dark:border-[#2f3336] bg-white dark:bg-[#000000] hover:border-amber-500/50 text-slate-900 dark:text-white shadow-xs transition-all"
-                  >
-                    <Newspaper className="h-4 w-4 text-amber-500" />
-                    <span>{heroTexts.exploreNews}</span>
-                  </Link>
+                  {/* Description */}
+                  <p className="text-sm sm:text-base lg:text-[16px] text-slate-300/90 leading-relaxed max-w-xl font-normal">
+                    {heroTexts.description}
+                  </p>
+
+                  {/* CTA Buttons */}
+                  <div className="flex flex-wrap items-center gap-3.5 pt-1">
+                    <Link
+                      href={`/${locale}/articles`}
+                      className="inline-flex items-center gap-2.5 px-6 py-3 text-sm font-bold rounded-full bg-gradient-to-r from-[#14b8a6] to-[#2dd4bf] hover:brightness-110 text-[#031312] shadow-[0_0_28px_rgba(45,212,191,0.35)] hover:shadow-[0_0_38px_rgba(45,212,191,0.5)] transition-all hover:scale-[1.02]"
+                    >
+                      <BookOpen className="h-4 w-4" />
+                      <span>{heroTexts.exploreArticles}</span>
+                      <ArrowRight className="h-4 w-4" />
+                    </Link>
+
+                    <Link
+                      href={`/${locale}/news`}
+                      className="inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold rounded-full border border-white/15 bg-white/[0.05] hover:bg-white/[0.1] hover:border-[#2dd4bf]/45 text-white backdrop-blur-md transition-all"
+                    >
+                      <Layers className="h-4 w-4 text-[#2dd4bf]" />
+                      <span>{heroTexts.exploreNews}</span>
+                    </Link>
+                  </div>
+
+                  {/* Stats Row */}
+                  <div className="flex flex-wrap items-center gap-6 sm:gap-9 pt-4">
+                    {heroStats.map(({ icon: StatIcon, value, label }) => (
+                      <div key={label} className="flex items-center gap-3">
+                        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] backdrop-blur-sm text-slate-300">
+                          <StatIcon className="h-4 w-4 text-[#2dd4bf]" />
+                        </div>
+                        <div>
+                          <div className="text-base sm:text-lg font-extrabold text-white leading-tight">
+                            {value}
+                          </div>
+                          <div className="text-[11px] font-medium text-slate-400">
+                            {label}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
@@ -282,27 +381,32 @@ export default async function LocaleHomePage({
 
           {/* Live Editorial Showcase: Maqolalar & Yangiliklar */}
           {(articlesRes.items.length > 0 || newsRes.items.length > 0) && (
-            <section className="py-14 md:py-20 border-b border-slate-200/80 dark:border-[#2f3336] space-y-14">
+            <section className="relative py-14 md:py-20 border-b border-slate-200/80 dark:border-white/[0.06] space-y-16">
               {articlesRes.items.length > 0 && (
-                <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-6">
-                  <div className="flex items-end justify-between gap-4">
+                <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-7">
+                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                     <div>
-                      <span className="text-xs font-bold uppercase tracking-wider text-[#2dd4bf]">
-                        Maqolalar
-                      </span>
-                      <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-950 dark:text-white mt-1">
-                        So‘nggi Texnik Maqolalar
+                      <div className="inline-flex items-center gap-3">
+                        <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-teal-600 dark:text-[#2dd4bf]">
+                          {heroTexts.articlesEyebrow}
+                        </span>
+                        <span className="h-[1.5px] w-10 bg-gradient-to-r from-[#2dd4bf] to-transparent" />
+                      </div>
+                      <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 dark:text-white mt-1.5">
+                        {heroTexts.articlesHeading}
                       </h2>
                     </div>
+
                     <Link
                       href={`/${locale}/articles`}
-                      className="inline-flex items-center gap-1 text-xs font-bold text-[#2dd4bf] hover:underline shrink-0"
+                      className="inline-flex items-center gap-2 self-start sm:self-auto px-4 py-2 rounded-full border border-slate-200 dark:border-emerald-400/20 bg-white dark:bg-white/[0.03] hover:border-teal-500/50 dark:hover:border-[#2dd4bf]/50 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-teal-600 dark:hover:text-[#2dd4bf] transition-all shrink-0"
                     >
-                      <span>Barcha maqolalar</span>
+                      <span>{heroTexts.allArticles}</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </Link>
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                     {articlesRes.items.map((item) => (
                       <ContentCard key={item.id} item={item} locale={typedLocale} />
                     ))}
@@ -311,25 +415,30 @@ export default async function LocaleHomePage({
               )}
 
               {newsRes.items.length > 0 && (
-                <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-6">
-                  <div className="flex items-end justify-between gap-4">
+                <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-7">
+                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                     <div>
-                      <span className="text-xs font-bold uppercase tracking-wider text-amber-500">
-                        Yangiliklar
-                      </span>
-                      <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-950 dark:text-white mt-1">
-                        IT va Texnologiya Yangiliklari
+                      <div className="inline-flex items-center gap-3">
+                        <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-amber-600 dark:text-amber-400">
+                          {heroTexts.newsEyebrow}
+                        </span>
+                        <span className="h-[1.5px] w-10 bg-gradient-to-r from-amber-400 to-transparent" />
+                      </div>
+                      <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 dark:text-white mt-1.5">
+                        {heroTexts.newsHeading}
                       </h2>
                     </div>
+
                     <Link
                       href={`/${locale}/news`}
-                      className="inline-flex items-center gap-1 text-xs font-bold text-amber-500 hover:underline shrink-0"
+                      className="inline-flex items-center gap-2 self-start sm:self-auto px-4 py-2 rounded-full border border-slate-200 dark:border-amber-400/20 bg-white dark:bg-white/[0.03] hover:border-amber-500/50 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-amber-600 dark:hover:text-amber-400 transition-all shrink-0"
                     >
-                      <span>Barcha yangiliklar</span>
+                      <span>{heroTexts.allNews}</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </Link>
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                     {newsRes.items.map((item) => (
                       <ContentCard key={item.id} item={item} locale={typedLocale} />
                     ))}
@@ -339,23 +448,23 @@ export default async function LocaleHomePage({
             </section>
           )}
 
-          {/* Section 1: Technologies & Frameworks */}
-          <section className="py-16 md:py-24 border-b border-slate-200/80 dark:border-white/10">
+          {/* Section 1: Knowledge & Topics Directory */}
+          <section className="py-16 md:py-24 border-b border-slate-200/80 dark:border-white/[0.06]">
             <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
               <div className="flex flex-col md:flex-row md:items-end justify-between mb-10 gap-4">
                 <div>
                   <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
                     {heroTexts.techHeading}
                   </h2>
-                  <p className="text-sm text-slate-600 dark:text-zinc-400 mt-1.5 font-normal">
+                  <p className="text-sm text-slate-600 dark:text-slate-400 mt-1.5 font-normal">
                     {heroTexts.techSub}
                   </p>
                 </div>
                 <Link
                   href={`/${locale}/hub`}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                  className="inline-flex items-center gap-2 self-start md:self-auto px-4 py-2 rounded-full border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.03] hover:border-[#2dd4bf]/50 text-xs font-semibold text-teal-700 dark:text-[#2dd4bf] transition-all"
                 >
-                  <span>Barchasini ko‘rish</span>
+                  <span>{heroTexts.viewAll}</span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
               </div>
@@ -365,25 +474,25 @@ export default async function LocaleHomePage({
                   <Link
                     key={topic.slug}
                     href={`/${locale}/hub/${topic.slug}`}
-                    className="group relative flex flex-col justify-between p-6 rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-zinc-900/50 hover:border-blue-500/50 dark:hover:border-blue-400/50 hover:shadow-lg dark:hover:bg-zinc-900/80 transition-all"
+                    className="group relative flex flex-col justify-between p-6 rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#071214]/85 hover:border-teal-500/50 dark:hover:border-[#2dd4bf]/45 hover:shadow-lg dark:hover:shadow-[0_18px_36px_-18px_rgba(45,212,191,0.2)] transition-all"
                   >
                     <div>
                       <div className="flex items-center justify-between mb-4">
                         <span className="text-3xl">{topic.icon}</span>
-                        <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300">
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-emerald-200/80 border border-transparent dark:border-white/[0.06]">
                           {topic.category}
                         </span>
                       </div>
-                      <h3 className="text-base font-bold text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+                      <h3 className="text-base font-bold text-slate-900 dark:text-white group-hover:text-teal-600 dark:group-hover:text-[#2dd4bf] transition-colors">
                         {topic.title[typedLocale]}
                       </h3>
-                      <p className="text-xs text-slate-600 dark:text-zinc-300 mt-2.5 line-clamp-3 leading-relaxed">
+                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-2.5 line-clamp-3 leading-relaxed">
                         {topic.shortDescription[typedLocale]}
                       </p>
                     </div>
 
-                    <div className="mt-5 flex items-center gap-1 text-xs font-semibold text-blue-600 dark:text-blue-400">
-                      <span>Batafsil o‘qish</span>
+                    <div className="mt-5 flex items-center gap-1 text-xs font-semibold text-teal-600 dark:text-[#2dd4bf]">
+                      <span>{heroTexts.readMore}</span>
                       <ArrowRight className="h-3 w-3 group-hover:translate-x-1 transition-transform" />
                     </div>
                   </Link>
@@ -392,23 +501,23 @@ export default async function LocaleHomePage({
             </div>
           </section>
 
-          {/* Section 2: Developer Glossary */}
-          <section className="py-16 md:py-24 bg-slate-100/50 dark:bg-zinc-950/40 border-b border-slate-200/80 dark:border-white/10">
+          {/* Section 2: Glossary */}
+          <section className="py-16 md:py-24 bg-slate-100/50 dark:bg-[#040d0f]/70 border-b border-slate-200/80 dark:border-white/[0.06]">
             <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
               <div className="flex flex-col md:flex-row md:items-end justify-between mb-10 gap-4">
                 <div>
                   <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
                     {heroTexts.glossaryHeading}
                   </h2>
-                  <p className="text-sm text-slate-600 dark:text-zinc-400 mt-1.5 font-normal">
+                  <p className="text-sm text-slate-600 dark:text-slate-400 mt-1.5 font-normal">
                     {heroTexts.glossarySub}
                   </p>
                 </div>
                 <Link
                   href={`/${locale}/glossary`}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                  className="inline-flex items-center gap-2 self-start md:self-auto px-4 py-2 rounded-full border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.03] hover:border-[#2dd4bf]/50 text-xs font-semibold text-teal-700 dark:text-[#2dd4bf] transition-all"
                 >
-                  <span>Lug‘atga o‘tish</span>
+                  <span>{heroTexts.goGlossary}</span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
               </div>
@@ -418,25 +527,25 @@ export default async function LocaleHomePage({
                   <Link
                     key={item.slug}
                     href={`/${locale}/glossary/${item.slug}`}
-                    className="p-5 rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-zinc-900/50 hover:border-blue-500/50 dark:hover:border-blue-400/50 hover:shadow-md transition-all flex flex-col justify-between"
+                    className="group p-5 rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#071214]/85 hover:border-teal-500/50 dark:hover:border-[#2dd4bf]/45 hover:shadow-md transition-all flex flex-col justify-between"
                   >
                     <div>
                       <div className="flex items-center justify-between mb-2">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-teal-600 dark:text-[#2dd4bf]">
                           {item.category}
                         </span>
-                        <BookOpen className="h-4 w-4 text-slate-400 dark:text-zinc-500" />
+                        <BookOpen className="h-4 w-4 text-slate-400 dark:text-slate-500" />
                       </div>
-                      <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-white group-hover:text-teal-600 dark:group-hover:text-[#2dd4bf] transition-colors">
                         {item.term[typedLocale]}
                       </h3>
-                      <p className="text-xs text-slate-600 dark:text-zinc-300 mt-2 line-clamp-3 leading-relaxed">
+                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-2 line-clamp-3 leading-relaxed">
                         {item.shortDefinition[typedLocale]}
                       </p>
                     </div>
-                    <div className="mt-4 flex items-center gap-1 text-xs font-semibold text-blue-600 dark:text-blue-400">
-                      <span>Ta'rif & Misol</span>
-                      <ArrowRight className="h-3 w-3" />
+                    <div className="mt-4 flex items-center gap-1 text-xs font-semibold text-teal-600 dark:text-[#2dd4bf]">
+                      <span>{heroTexts.readMore}</span>
+                      <ArrowRight className="h-3 w-3 group-hover:translate-x-1 transition-transform" />
                     </div>
                   </Link>
                 ))}
@@ -445,7 +554,7 @@ export default async function LocaleHomePage({
           </section>
 
           {/* Section 3: Cheatsheets & Interview */}
-          <section className="py-16 md:py-24 border-b border-slate-200/80 dark:border-white/10">
+          <section className="py-16 md:py-24 border-b border-slate-200/80 dark:border-white/[0.06]">
             <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-12">
                 {/* Cheatsheets */}
@@ -455,39 +564,39 @@ export default async function LocaleHomePage({
                       <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
                         {heroTexts.cheatsheetsHeading}
                       </h2>
-                      <p className="text-xs text-slate-600 dark:text-zinc-400 mt-1 font-normal">
+                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 font-normal">
                         {heroTexts.cheatsheetsSub}
                       </p>
                     </div>
                     <Link
                       href={`/${locale}/cheatsheets`}
-                      className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                      className="text-xs font-semibold text-teal-600 dark:text-[#2dd4bf] hover:underline shrink-0"
                     >
-                      Barchasi
+                      {heroTexts.viewAll}
                     </Link>
                   </div>
 
-                  <div className="space-y-4">
+                  <div className="space-y-3.5">
                     {CHEATSHEETS_DATA.map((sheet) => (
                       <Link
                         key={sheet.slug}
                         href={`/${locale}/cheatsheets/${sheet.slug}`}
-                        className="flex items-center justify-between p-4 rounded-xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-zinc-900/50 hover:border-blue-500/50 dark:hover:border-blue-400/50 shadow-2xs hover:shadow-sm transition-all"
+                        className="group flex items-center justify-between p-4 rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#071214]/85 hover:border-teal-500/50 dark:hover:border-[#2dd4bf]/45 shadow-2xs hover:shadow-sm transition-all"
                       >
-                        <div className="flex items-center gap-3">
-                          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400">
+                        <div className="flex items-center gap-3.5">
+                          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 dark:bg-[#2dd4bf]/10 border border-teal-200/60 dark:border-[#2dd4bf]/20 text-teal-600 dark:text-[#2dd4bf] shrink-0">
                             <Terminal className="h-5 w-5" />
                           </div>
                           <div>
-                            <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                            <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white group-hover:text-teal-600 dark:group-hover:text-[#2dd4bf] transition-colors">
                               {sheet.title[typedLocale]}
                             </h3>
-                            <p className="text-[11px] text-slate-600 dark:text-zinc-400 line-clamp-1 mt-0.5">
+                            <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-1 mt-0.5">
                               {sheet.shortDescription[typedLocale]}
                             </p>
                           </div>
                         </div>
-                        <ArrowRight className="h-4 w-4 text-slate-400 dark:text-zinc-500" />
+                        <ArrowRight className="h-4 w-4 text-slate-400 dark:text-slate-500 group-hover:text-[#2dd4bf] group-hover:translate-x-0.5 transition-all shrink-0" />
                       </Link>
                     ))}
                   </div>
@@ -500,39 +609,39 @@ export default async function LocaleHomePage({
                       <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
                         {heroTexts.interviewsHeading}
                       </h2>
-                      <p className="text-xs text-slate-600 dark:text-zinc-400 mt-1 font-normal">
+                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 font-normal">
                         {heroTexts.interviewsSub}
                       </p>
                     </div>
                     <Link
                       href={`/${locale}/interview-prep`}
-                      className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                      className="text-xs font-semibold text-teal-600 dark:text-[#2dd4bf] hover:underline shrink-0"
                     >
-                      Barchasi
+                      {heroTexts.viewAll}
                     </Link>
                   </div>
 
-                  <div className="space-y-4">
+                  <div className="space-y-3.5">
                     {INTERVIEW_PREP_DATA.map((interview) => (
                       <Link
                         key={interview.slug}
                         href={`/${locale}/interview-prep/${interview.slug}`}
-                        className="flex items-center justify-between p-4 rounded-xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-zinc-900/50 hover:border-blue-500/50 dark:hover:border-blue-400/50 shadow-2xs hover:shadow-sm transition-all"
+                        className="group flex items-center justify-between p-4 rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#071214]/85 hover:border-teal-500/50 dark:hover:border-[#2dd4bf]/45 shadow-2xs hover:shadow-sm transition-all"
                       >
-                        <div className="flex items-center gap-3">
-                          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#2dd4bf]/10 text-[#2dd4bf]">
+                        <div className="flex items-center gap-3.5">
+                          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 dark:bg-[#2dd4bf]/10 border border-teal-200/60 dark:border-[#2dd4bf]/20 text-teal-600 dark:text-[#2dd4bf] shrink-0">
                             <Code2 className="h-5 w-5" />
                           </div>
                           <div>
-                            <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                            <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white group-hover:text-teal-600 dark:group-hover:text-[#2dd4bf] transition-colors">
                               {interview.title[typedLocale]}
                             </h3>
-                            <p className="text-[11px] text-slate-600 dark:text-zinc-400 line-clamp-1 mt-0.5">
+                            <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-1 mt-0.5">
                               Daraja: {interview.level} • {interview.questions.length} ta savol
                             </p>
                           </div>
                         </div>
-                        <ArrowRight className="h-4 w-4 text-slate-400 dark:text-zinc-500" />
+                        <ArrowRight className="h-4 w-4 text-slate-400 dark:text-slate-500 group-hover:text-[#2dd4bf] group-hover:translate-x-0.5 transition-all shrink-0" />
                       </Link>
                     ))}
                   </div>
@@ -542,7 +651,7 @@ export default async function LocaleHomePage({
           </section>
 
           {/* Section 4: FAQ */}
-          <section className="py-16 md:py-24 border-b border-slate-200/80 dark:border-white/10 bg-slate-100/40 dark:bg-zinc-950/30">
+          <section className="py-16 md:py-24 border-b border-slate-200/80 dark:border-white/[0.06] bg-slate-100/40 dark:bg-[#040d0f]/70">
             <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8">
               <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white text-center mb-10">
                 {heroTexts.faqHeading}
@@ -551,12 +660,12 @@ export default async function LocaleHomePage({
                 {faqs.map((faq, idx) => (
                   <div
                     key={idx}
-                    className="p-5 sm:p-6 rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-zinc-900/60 shadow-2xs"
+                    className="p-5 sm:p-6 rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#071214]/90 shadow-2xs"
                   >
                     <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
                       {faq.question}
                     </h3>
-                    <p className="text-xs sm:text-sm text-slate-600 dark:text-zinc-300 mt-2.5 leading-relaxed font-normal">
+                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-2.5 leading-relaxed font-normal">
                       {faq.answer}
                     </p>
                   </div>
@@ -568,26 +677,30 @@ export default async function LocaleHomePage({
           {/* Section 5: CTA */}
           <section className="py-16 md:py-20 relative overflow-hidden">
             <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8">
-              <div className="relative rounded-3xl border border-slate-200/90 dark:border-[#2f3336] bg-gradient-to-r from-blue-50/70 via-white to-sky-50/70 dark:from-[#000000] dark:via-[#000000] dark:to-[#000000] p-8 sm:p-12 text-center shadow-lg">
-                <h2 className="text-2xl sm:text-4xl font-extrabold text-slate-900 dark:text-white">
+              <div className="relative overflow-hidden rounded-3xl border border-slate-200/90 dark:border-emerald-400/20 bg-gradient-to-br from-teal-50/70 via-white to-emerald-50/70 dark:from-[#06181a] dark:via-[#041012] dark:to-[#020809] p-8 sm:p-12 text-center shadow-lg">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none hidden dark:block absolute -top-24 left-1/2 -translate-x-1/2 h-48 w-96 rounded-full bg-[#2dd4bf]/15 blur-3xl"
+                />
+                <h2 className="relative text-2xl sm:text-4xl font-extrabold text-slate-900 dark:text-white">
                   {heroTexts.ctaTitle}
                 </h2>
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-xl mx-auto mt-3 font-normal leading-relaxed">
+                <p className="relative text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-xl mx-auto mt-3 font-normal leading-relaxed">
                   {heroTexts.ctaSub}
                 </p>
-                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                <div className="relative mt-6 flex flex-wrap items-center justify-center gap-3">
                   <Link
                     href={`/${locale}/dashboard/create`}
-                    className="inline-flex items-center gap-2 px-6 py-3 text-xs sm:text-sm font-bold rounded-xl bg-[#2dd4bf] hover:bg-blue-600 text-white shadow-md transition-all"
+                    className="inline-flex items-center gap-2 px-6 py-3 text-xs sm:text-sm font-bold rounded-full bg-gradient-to-r from-[#14b8a6] to-[#2dd4bf] hover:brightness-110 text-[#031312] shadow-md dark:shadow-[0_0_24px_rgba(45,212,191,0.3)] transition-all"
                   >
                     <span>{heroTexts.ctaBtn}</span>
                     <ArrowRight className="h-4 w-4" />
                   </Link>
                   <Link
                     href={`/${locale}/hub`}
-                    className="inline-flex items-center gap-2 px-6 py-3 text-xs sm:text-sm font-semibold rounded-xl border border-slate-200 dark:border-[#2f3336] bg-white dark:bg-[#16181c] text-slate-900 dark:text-white hover:border-[#2dd4bf]/50 transition-all"
+                    className="inline-flex items-center gap-2 px-6 py-3 text-xs sm:text-sm font-semibold rounded-full border border-slate-200 dark:border-white/15 bg-white dark:bg-white/[0.04] text-slate-900 dark:text-white hover:border-[#2dd4bf]/50 transition-all"
                   >
-                    <span>Bilimlar Bazasi</span>
+                    <span>{heroTexts.knowledgeBase}</span>
                   </Link>
                 </div>
               </div>

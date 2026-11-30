@@ -6,14 +6,21 @@ import { type NextRequest } from "next/server";
  * X-Forwarded-Host and X-Forwarded-Proto before falling back to local defaults.
  * Prevents production from accidentally redirecting to localhost:3000.
  */
+const DEFAULT_APP_ORIGIN = "https://geters.uz";
+
 export function getAppOrigin(req: NextRequest): string {
+  const isProduction = process.env.NODE_ENV === "production";
+
   // 1. Authoritative environment variable in production
   const envUrl = (
     process.env.NEXT_PUBLIC_APP_URL ||
     process.env.APP_URL
   )?.replace(/\/$/, "");
+  const isLocalEnvUrl = Boolean(
+    envUrl && (envUrl.includes("localhost") || envUrl.includes("127.0.0.1"))
+  );
 
-  if (envUrl && process.env.NODE_ENV === "production" && !envUrl.includes("localhost")) {
+  if (envUrl && isProduction && !isLocalEnvUrl) {
     return envUrl;
   }
 
@@ -29,12 +36,13 @@ export function getAppOrigin(req: NextRequest): string {
   const hostHeader = req.headers.get("host") || req.headers.get("x-forwarded-host");
   if (hostHeader) {
     const cleanHost = hostHeader.split(",")[0].trim();
+    const isLocalHost = cleanHost.includes("localhost") || cleanHost.includes("127.0.0.1");
     // Validate host format (alphanumeric, dots, dashes, optional port)
-    if (/^[a-zA-Z0-9.-]+(:\d+)?$/.test(cleanHost)) {
-      const proto = req.headers.get("x-forwarded-proto") || (cleanHost.includes("localhost") ? "http" : "https");
+    if (/^[a-zA-Z0-9.-]+(:\d+)?$/.test(cleanHost) && !(isProduction && isLocalHost)) {
+      const proto = req.headers.get("x-forwarded-proto") || (isLocalHost ? "http" : "https");
       return `${proto}://${cleanHost}`;
     }
   }
 
-  return envUrl || "http://localhost:3000";
+  return !isProduction && envUrl ? envUrl : DEFAULT_APP_ORIGIN;
 }

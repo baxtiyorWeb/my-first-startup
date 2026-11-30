@@ -168,7 +168,7 @@ export function AuthForm({ mode }: AuthFormProps) {
           )}
 
           {/* Google OAuth */}
-          <Link
+          <a
             href={`/api/auth/google?locale=${encodeURIComponent(
               locale
             )}&mode=${mode}`}
@@ -247,7 +247,7 @@ export function AuthForm({ mode }: AuthFormProps) {
                 />
               </>
             )}
-          </Link>
+          </a>
 
           {/* OAuth information */}
           <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50/80 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-800/40">
