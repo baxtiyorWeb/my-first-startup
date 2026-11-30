@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_controller.dart';
 import '../../../core/widgets/brand_logo.dart';
@@ -16,6 +17,7 @@ import 'widgets/create_post_composer_bar.dart';
 // import 'widgets/feed_filter_toolbar.dart';
 import 'widgets/feed_loading_skeleton.dart';
 import 'widgets/post_card.dart';
+
 // import 'widgets/trending_topics_bar.dart';
 
 class FeedScreen extends StatefulWidget {
@@ -177,7 +179,9 @@ class _FeedScreenState extends State<FeedScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor = isDark ? AppColors.backgroundDark : AppColors.backgroundLight;
+    final bgColor = isDark
+        ? AppColors.backgroundDark
+        : AppColors.backgroundLight;
 
     return Scaffold(
       resizeToAvoidBottomInset: false,
@@ -204,8 +208,9 @@ class _FeedScreenState extends State<FeedScreen> {
                 badgeText: unreadMessages > 0
                     ? (unreadMessages > 99 ? '99+' : '$unreadMessages')
                     : null,
-                badgeColor:
-                    isDark ? AppColors.primary : AppColors.primaryActive,
+                badgeColor: isDark
+                    ? AppColors.primary
+                    : AppColors.primaryActive,
                 badgeTextColor: isDark ? AppColors.onPrimary : Colors.white,
                 onTap: widget.onMessagesTap,
               );
@@ -251,7 +256,9 @@ class _FeedScreenState extends State<FeedScreen> {
             // 1. Offline sync status banner (rebuilds only when queue count changes)
             SliverToBoxAdapter(
               child: ValueListenableBuilder<int>(
-                valueListenable: widget.feedController.actionController
+                valueListenable: widget
+                    .feedController
+                    .actionController
                     .pendingSyncCountListenable,
                 builder: (context, pendingSync, _) {
                   if (pendingSync <= 0) return const SizedBox.shrink();
@@ -259,7 +266,9 @@ class _FeedScreenState extends State<FeedScreen> {
                     count: pendingSync,
                     isDark: isDark,
                     onRetryTap: () => widget
-                        .feedController.actionController.syncEngine
+                        .feedController
+                        .actionController
+                        .syncEngine
                         .syncNow(ignoreBackoff: true),
                   );
                 },
@@ -402,10 +411,13 @@ class _FeedScreenState extends State<FeedScreen> {
                         description: hasError
                             ? 'Internet ulanishini tekshiring va qaytadan urinib ko\'ring.'
                             : 'Tanlangan filtr bo\'yicha postlar yo\'q. Boshqa bo\'limni tanlang yoki yangi post yarating.',
-                        actionText: hasError ? 'Qayta urinish' : 'Post yaratish',
+                        actionText: hasError
+                            ? 'Qayta urinish'
+                            : 'Post yaratish',
                         onAction: hasError
-                            ? () => widget.feedController
-                                .loadPosts(forceRefresh: true)
+                            ? () => widget.feedController.loadPosts(
+                                forceRefresh: true,
+                              )
                             : () => _openCreateScreen(),
                       ),
                     ),
@@ -420,11 +432,11 @@ class _FeedScreenState extends State<FeedScreen> {
                     sliver: SliverGrid(
                       gridDelegate:
                           const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 2,
-                        mainAxisSpacing: 10,
-                        crossAxisSpacing: 10,
-                        childAspectRatio: 0.74,
-                      ),
+                            crossAxisCount: 2,
+                            mainAxisSpacing: 10,
+                            crossAxisSpacing: 10,
+                            childAspectRatio: 0.74,
+                          ),
                       delegate: SliverChildBuilderDelegate(
                         (context, index) {
                           final p = posts[index];
@@ -604,8 +616,9 @@ class _AppBarCircleAction extends StatelessWidget {
         clipBehavior: Clip.none,
         children: [
           Material(
-            color:
-                isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLight,
+            color: isDark
+                ? AppColors.surfaceDarkElevated
+                : AppColors.surfaceLight,
             shape: shape,
             clipBehavior: Clip.antiAlias,
             child: InkWell(
@@ -639,7 +652,8 @@ class _AppBarCircleAction extends StatelessWidget {
                     color: badgeColor ?? AppColors.primaryActive,
                     borderRadius: BorderRadius.circular(999),
                     border: Border.all(
-                      color: dotBorderColor ??
+                      color:
+                          dotBorderColor ??
                           (isDark
                               ? AppColors.backgroundDark
                               : AppColors.backgroundLight),
@@ -671,7 +685,8 @@ class _AppBarCircleAction extends StatelessWidget {
                     color: AppColors.danger,
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: dotBorderColor ??
+                      color:
+                          dotBorderColor ??
                           (isDark
                               ? AppColors.backgroundDark
                               : AppColors.backgroundLight),
