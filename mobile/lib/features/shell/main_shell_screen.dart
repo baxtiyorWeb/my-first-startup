@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
+import '../../core/navigation/deep_link_router.dart';
 import '../../core/theme/theme_controller.dart';
 import '../../core/widgets/app_video_player.dart';
 import '../auth/data/auth_controller.dart';
@@ -11,8 +13,10 @@ import '../feed/presentation/create_post_screen.dart';
 import '../feed/presentation/feed_screen.dart';
 import '../feed/presentation/post_detail_screen.dart';
 import '../messages/data/messages_controller.dart';
+import '../messages/presentation/chat_detail_screen.dart';
 import '../messages/presentation/messages_screen.dart';
 import '../notifications/data/notifications_controller.dart';
+import '../notifications/models/notification_item.dart';
 import '../notifications/presentation/notifications_screen.dart';
 import '../pricing/data/pricing_repository.dart';
 import '../pricing/presentation/pricing_screen.dart';
@@ -30,6 +34,7 @@ class MainShellScreen extends StatefulWidget {
   final TagsController? tagsController;
   final NotificationsController notificationsController;
   final MessagesController messagesController;
+  final ValueNotifier<AppDeepLinkTarget?>? pendingDeepLink;
 
   const MainShellScreen({
     super.key,
@@ -39,6 +44,7 @@ class MainShellScreen extends StatefulWidget {
     this.tagsController,
     required this.notificationsController,
     required this.messagesController,
+    this.pendingDeepLink,
   });
 
   @override
@@ -60,8 +66,28 @@ class _MainShellScreenState extends State<MainShellScreen> {
   bool _isPushingRoute = false;
 
   @override
+  void initState() {
+    super.initState();
+    widget.pendingDeepLink?.addListener(_consumePendingDeepLink);
+    if (widget.pendingDeepLink?.value != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _consumePendingDeepLink();
+      });
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant MainShellScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.pendingDeepLink != widget.pendingDeepLink) {
+      oldWidget.pendingDeepLink?.removeListener(_consumePendingDeepLink);
+      widget.pendingDeepLink?.addListener(_consumePendingDeepLink);
+      if (widget.pendingDeepLink?.value != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _consumePendingDeepLink();
+        });
+      }
+    }
     if (oldWidget.feedController != widget.feedController ||
         oldWidget.authController != widget.authController ||
         oldWidget.themeController != widget.themeController ||
@@ -80,9 +106,73 @@ class _MainShellScreenState extends State<MainShellScreen> {
 
   @override
   void dispose() {
+    widget.pendingDeepLink?.removeListener(_consumePendingDeepLink);
     _shortsActiveNotifier.dispose();
     if (_ownsTagsController) _tagsController.dispose();
     super.dispose();
+  }
+
+  void _consumePendingDeepLink() {
+    final notifier = widget.pendingDeepLink;
+    if (!mounted || notifier == null) return;
+    final target = notifier.value;
+    if (target == null) return;
+    notifier.value = null;
+    _handleDeepLinkTarget(target);
+  }
+
+  String _normalizeHandle(String raw) =>
+      raw.replaceFirst('@', '').trim().toLowerCase();
+
+  void _handleDeepLinkTarget(AppDeepLinkTarget target) {
+    if (!mounted) return;
+    switch (target.route) {
+      case AppDeepLinkRoute.post:
+        final postId = target.postId;
+        if (postId != null && postId.isNotEmpty) {
+          _openPostDetail(postId);
+        }
+        break;
+      case AppDeepLinkRoute.profile:
+        final handle = target.handle;
+        if (handle != null && handle.isNotEmpty) {
+          _openProfileByHandle(handle);
+        }
+        break;
+      case AppDeepLinkRoute.messages:
+        final convId = target.conversationId;
+        if (convId != null && convId.isNotEmpty) {
+          unawaited(_openConversationById(convId));
+        } else {
+          _openMessages();
+        }
+        break;
+      case AppDeepLinkRoute.community:
+        _openCommunity();
+        break;
+      case AppDeepLinkRoute.notifications:
+        _openNotifications();
+        break;
+      case AppDeepLinkRoute.pricing:
+        _openPricing();
+        break;
+      case AppDeepLinkRoute.shorts:
+        _onTabSelected(2);
+        break;
+      case AppDeepLinkRoute.feed:
+        _onTabSelected(0);
+        break;
+    }
+  }
+
+  void _handleNotificationTap(NotificationItem item) {
+    final target =
+        AppDeepLinkParser.parse(item.link) ??
+        (item.actor != null
+            ? AppDeepLinkTarget.profile(item.actor!.handle)
+            : null);
+    if (target == null) return;
+    _handleDeepLinkTarget(target);
   }
 
   void _onTabSelected(int index) {
@@ -106,15 +196,14 @@ class _MainShellScreenState extends State<MainShellScreen> {
     });
   }
 
-  Future<void> _guardRoutePush(Future<void> Function() action) async {
+  void _guardRoutePush(Future<void> Function() action) {
     if (_isPushingRoute) return;
     _isPushingRoute = true;
     AppVideoPlayer.releaseActive();
-    try {
-      await action();
-    } finally {
+    unawaited(action());
+    Future<void>.delayed(const Duration(milliseconds: 300), () {
       _isPushingRoute = false;
-    }
+    });
   }
 
   void _openCreateShortScreen() {
@@ -177,6 +266,54 @@ class _MainShellScreenState extends State<MainShellScreen> {
     );
   }
 
+  void _openProfileByHandle(String rawHandle) {
+    final clean = _normalizeHandle(rawHandle);
+    if (clean.isEmpty) return;
+    if (clean == _normalizeHandle(widget.authController.currentUser.handle)) {
+      _onTabSelected(3);
+      return;
+    }
+    _guardRoutePush(
+      () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ProfileScreen(
+            feedController: widget.feedController,
+            authController: widget.authController,
+            themeController: widget.themeController,
+            messagesController: widget.messagesController,
+            targetHandle: clean,
+            onPostTap: _openPostDetail,
+            onAuthorTap: _openAuthorProfile,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openConversationById(String conversationId) async {
+    var conv = widget.messagesController.conversationById(conversationId);
+    if (conv == null) {
+      await widget.messagesController.loadConversations();
+      if (!mounted) return;
+      conv = widget.messagesController.conversationById(conversationId);
+    }
+    if (conv != null) {
+      final resolved = conv;
+      _guardRoutePush(
+        () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ChatDetailScreen(
+              conversation: resolved,
+              controller: widget.messagesController,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    _openMessages();
+  }
+
   void _openMessages() {
     _guardRoutePush(
       () => Navigator.of(context).push(
@@ -207,8 +344,10 @@ class _MainShellScreenState extends State<MainShellScreen> {
     _guardRoutePush(
       () => Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) =>
-              NotificationsScreen(controller: widget.notificationsController),
+          builder: (_) => NotificationsScreen(
+            controller: widget.notificationsController,
+            onNotificationTap: _handleNotificationTap,
+          ),
         ),
       ),
     );

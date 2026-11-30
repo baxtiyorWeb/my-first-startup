@@ -1,5 +1,7 @@
 package uz.kelishamizgroup.geters
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
@@ -34,6 +36,21 @@ class MainActivity : FlutterActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         super.onCreate(savedInstanceState)
+        createNotificationChannel()
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                "geters_general",
+                "Geters bildirishnomalari",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "Yangi izohlar, reaksiyalar va xabarlar uchun push bildirishnomalar"
+            }
+            val manager = getSystemService(NotificationManager::class.java)
+            manager?.createNotificationChannel(channel)
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {

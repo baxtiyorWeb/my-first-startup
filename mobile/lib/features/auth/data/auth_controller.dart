@@ -21,6 +21,7 @@ class AuthController extends ChangeNotifier {
   bool _disposed = false;
   String? _errorMessage;
   String _locale = 'uz';
+  Future<void> Function()? onBeforeLogout;
 
   UserProfile _currentUser = _guestProfile();
 
@@ -319,6 +320,9 @@ class AuthController extends ChangeNotifier {
 
   Future<void> logout() async {
     final prevUserId = _currentUser.id;
+    try {
+      await onBeforeLogout?.call();
+    } catch (_) {}
     try {
       await _apiClient.post(ApiConstants.authLogoutEndpoint);
     } catch (_) {}

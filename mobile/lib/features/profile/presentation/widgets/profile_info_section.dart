@@ -19,7 +19,7 @@ class ProfileInfoSection extends StatelessWidget {
   final bool isDark;
   final Color activeAccent;
   final Color surfaceBg;
-  final UserProfile selfUser;
+  final UserProfile? profile;
   final int postsCount;
 
   const ProfileInfoSection({
@@ -33,7 +33,7 @@ class ProfileInfoSection extends StatelessWidget {
     required this.isDark,
     required this.activeAccent,
     required this.surfaceBg,
-    required this.selfUser,
+    required this.profile,
     required this.postsCount,
   });
 
@@ -84,41 +84,43 @@ class ProfileInfoSection extends StatelessWidget {
                 fontWeight: FontWeight.w700,
               ),
             ),
-            const SizedBox(height: 6),
-            Text(
-              displayBio,
-              style: AppTypography.body.copyWith(
-                fontSize: 13.5,
-                height: 1.45,
-                color: isDark
-                    ? AppColors.textSecondaryDark
-                    : AppColors.textPrimaryLight,
+            if (displayBio.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                displayBio,
+                style: AppTypography.body.copyWith(
+                  fontSize: 13.5,
+                  height: 1.45,
+                  color: isDark
+                      ? AppColors.textSecondaryDark
+                      : AppColors.textPrimaryLight,
+                ),
               ),
-            ),
+            ],
             const SizedBox(height: 12),
-            if (isSelf)
+            if (profile != null)
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  if (selfUser.location != null && selfUser.location!.isNotEmpty)
+                  if (profile!.location != null && profile!.location!.isNotEmpty)
                     _MetaGlassChip(
                       icon: Icons.location_on_outlined,
-                      label: selfUser.location!,
+                      label: profile!.location!,
                       isDark: isDark,
                     ),
-                  if (selfUser.website != null && selfUser.website!.isNotEmpty)
+                  if (profile!.website != null && profile!.website!.isNotEmpty)
                     _MetaGlassChip(
                       icon: Icons.link_rounded,
-                      label:
-                          selfUser.website!.replaceAll(_profileWebsitePrefixRegex, ''),
+                      label: profile!.website!
+                          .replaceAll(_profileWebsitePrefixRegex, ''),
                       isDark: isDark,
                       accentColor: activeAccent,
                     ),
                   _MetaGlassChip(
                     icon: Icons.calendar_today_outlined,
                     label:
-                        '${DateFormatter.formatShortDate(selfUser.joinedDate)} dan a\'zo',
+                        '${DateFormatter.formatShortDate(profile!.joinedDate)} dan a\'zo',
                     isDark: isDark,
                   ),
                 ],
@@ -143,21 +145,21 @@ class ProfileInfoSection extends StatelessWidget {
                   _StatColumn(
                     icon: Icons.chat_bubble_outline_rounded,
                     label: 'Munozaralar',
-                    value: '${selfUser.discussionsCount}',
+                    value: '${profile?.discussionsCount ?? 0}',
                     isDark: isDark,
                   ),
                   _StatDivider(isDark: isDark),
                   _StatColumn(
                     icon: Icons.groups_outlined,
                     label: 'Obunachilar',
-                    value: '${selfUser.followersCount}',
+                    value: '${profile?.followersCount ?? 0}',
                     isDark: isDark,
                   ),
                   _StatDivider(isDark: isDark),
                   _StatColumn(
                     icon: Icons.person_add_alt_1_outlined,
                     label: 'Obunalar',
-                    value: '${selfUser.followingCount}',
+                    value: '${profile?.followingCount ?? 0}',
                     isDark: isDark,
                   ),
                 ],

@@ -1,8 +1,11 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../../core/constants/api_constants.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_controller.dart';
+import '../../../core/widgets/confirm_dialog.dart';
 import '../../../core/widgets/empty_state.dart';
+import '../../../core/widgets/report_bottom_sheet.dart';
 import '../../auth/data/auth_controller.dart';
 import '../../feed/data/feed_controller.dart';
 import '../../feed/models/author.dart';
@@ -10,6 +13,8 @@ import '../../feed/models/post.dart';
 import '../../feed/presentation/widgets/post_card.dart';
 import '../../messages/data/messages_controller.dart';
 import '../../messages/presentation/chat_detail_screen.dart';
+import '../data/profile_repository.dart';
+import '../models/user_profile.dart';
 import 'profile_edit_sheet.dart';
 import 'widgets/profile_qr_sheet.dart';
 import 'widgets/profile_sliver_header.dart';
@@ -21,6 +26,8 @@ class ProfileScreen extends StatefulWidget {
   final ThemeController themeController;
   final MessagesController messagesController;
   final Author? targetAuthor;
+  final String? targetHandle;
+  final ProfileRepository? profileRepository;
   final ValueChanged<String>? onPostTap;
   final ValueChanged<Author>? onAuthorTap;
 
@@ -31,6 +38,8 @@ class ProfileScreen extends StatefulWidget {
     required this.themeController,
     required this.messagesController,
     this.targetAuthor,
+    this.targetHandle,
+    this.profileRepository,
     this.onPostTap,
     this.onAuthorTap,
   });
@@ -46,16 +55,31 @@ class _ProfileScreenState extends State<ProfileScreen>
   bool? _peerFollowingOverride;
   bool _isTogglingFollow = false;
   bool _isOpeningChat = false;
+  bool _isBlockingPeer = false;
+  bool _isLoadingPeer = false;
+  int _peerLoadGeneration = 0;
+  PublicProfilePayload? _peerPayload;
+
+  ProfileRepository get _repository =>
+      widget.profileRepository ??
+      ProfileRepository(apiClient: widget.authController.apiClient);
+
+  String get _targetHandleClean {
+    final raw = widget.targetAuthor?.handle ?? widget.targetHandle ?? '';
+    return raw.replaceFirst('@', '').trim();
+  }
 
   bool get _isSelf {
-    if (widget.targetAuthor == null) return true;
-    final targetHandle =
-        widget.targetAuthor!.handle.replaceFirst('@', '').trim().toLowerCase();
+    if (widget.targetAuthor == null && _targetHandleClean.isEmpty) return true;
+    final targetHandle = _targetHandleClean.toLowerCase();
     final selfHandle = widget.authController.currentUser.handle
         .replaceFirst('@', '')
         .trim()
         .toLowerCase();
-    return targetHandle == selfHandle ||
+    if (targetHandle.isNotEmpty && targetHandle == selfHandle) {
+      return true;
+    }
+    return widget.targetAuthor != null &&
         widget.targetAuthor!.id == widget.authController.currentUser.id;
   }
 
@@ -63,6 +87,52 @@ class _ProfileScreenState extends State<ProfileScreen>
   void initState() {
     super.initState();
     _tabController = TabController(length: 4, vsync: this);
+    if (!_isSelf && _targetHandleClean.isNotEmpty) {
+      _loadPeerProfile();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ProfileScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldHandle =
+        (oldWidget.targetAuthor?.handle ?? oldWidget.targetHandle ?? '')
+            .replaceFirst('@', '')
+            .trim()
+            .toLowerCase();
+    final nextHandle = _targetHandleClean.toLowerCase();
+    if (oldHandle != nextHandle) {
+      _peerPayload = null;
+      _peerFollowingOverride = null;
+      if (!_isSelf && nextHandle.isNotEmpty) {
+        _loadPeerProfile();
+      }
+    }
+  }
+
+  Future<void> _loadPeerProfile() async {
+    final handle = _targetHandleClean;
+    if (handle.isEmpty) return;
+    final gen = ++_peerLoadGeneration;
+    setState(() => _isLoadingPeer = true);
+    try {
+      final payload = await _repository.getProfileByHandle(handle);
+      if (!mounted || gen != _peerLoadGeneration) return;
+      final combined = <Post>[...payload.posts, ...payload.discussions];
+      if (combined.isNotEmpty) {
+        widget.feedController.actionController.ingestPosts(
+          combined,
+          notify: false,
+        );
+      }
+      setState(() {
+        _peerPayload = payload;
+        _isLoadingPeer = false;
+      });
+    } catch (_) {
+      if (!mounted || gen != _peerLoadGeneration) return;
+      setState(() => _isLoadingPeer = false);
+    }
   }
 
   @override
@@ -73,7 +143,7 @@ class _ProfileScreenState extends State<ProfileScreen>
 
   void _copyProfileLink(String cleanHandle) {
     Clipboard.setData(
-      ClipboardData(text: 'https://thegogetters.uz/profile/$cleanHandle'),
+      ClipboardData(text: ApiConstants.profileUrl(cleanHandle)),
     );
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
@@ -81,6 +151,76 @@ class _ProfileScreenState extends State<ProfileScreen>
         behavior: SnackBarBehavior.floating,
       ),
     );
+  }
+
+  Author _resolvePeerAuthor(
+    UserProfile? peerProfile, {
+    required String displayName,
+    required String cleanHandle,
+    required String displayRole,
+    required String? displayAvatar,
+    required bool isVerified,
+    required bool isFollowingPeer,
+  }) {
+    if (widget.targetAuthor != null &&
+        (peerProfile == null || peerProfile.id == widget.targetAuthor!.id)) {
+      return widget.targetAuthor!;
+    }
+    return Author(
+      id: peerProfile?.id ?? widget.targetAuthor?.id ?? cleanHandle,
+      name: displayName,
+      handle: '@$cleanHandle',
+      role: displayRole,
+      avatarUrl: displayAvatar,
+      verified: isVerified,
+      isFollowing: isFollowingPeer,
+    );
+  }
+
+  Future<void> _handleBlockPeer(Author peer) async {
+    if (_isBlockingPeer) return;
+    final confirmed = await AppConfirmDialog.show(
+      context,
+      title: '${peer.name}ni bloklash',
+      message:
+          'Bloklangan foydalanuvchining postlari va xabarlari sizga ko\'rinmaydi. Keyinchalik Sozlamalar orqali blokdan chiqarishingiz mumkin.',
+      confirmLabel: 'Bloklash',
+      isDanger: true,
+    );
+    if (!confirmed || !mounted) return;
+    _isBlockingPeer = true;
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    try {
+      await _repository.blockUser(peer.id);
+      if (!mounted) return;
+      await widget.feedController.loadPosts(forceRefresh: true);
+      if (!mounted) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('${peer.name} bloklandi'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      if (navigator.canPop()) {
+        navigator.pop();
+      }
+    } catch (e) {
+      if (!mounted) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(e.toString()),
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: AppColors.dangerSurface,
+          ),
+        );
+    } finally {
+      _isBlockingPeer = false;
+    }
   }
 
   @override
@@ -94,21 +234,54 @@ class _ProfileScreenState extends State<ProfileScreen>
           Listenable.merge([widget.authController, widget.feedController]),
       builder: (context, _) {
         final selfUser = widget.authController.currentUser;
-        final displayName = _isSelf ? selfUser.name : widget.targetAuthor!.name;
-        final displayHandle = _isSelf
-            ? selfUser.formattedHandle
-            : widget.targetAuthor!.formattedHandle;
-        final cleanHandle = displayHandle.replaceFirst('@', '');
-        final displayRole = _isSelf ? selfUser.role : widget.targetAuthor!.role;
+        final peerProfile = _isSelf ? null : _peerPayload?.profile;
+        final displayProfile = _isSelf ? selfUser : peerProfile;
+        final cleanHandle =
+            (_isSelf ? selfUser.handle : (peerProfile?.handle ?? _targetHandleClean))
+                .replaceFirst('@', '')
+                .trim();
+        final displayName = _isSelf
+            ? selfUser.name
+            : (peerProfile?.name.isNotEmpty == true
+                ? peerProfile!.name
+                : (widget.targetAuthor?.name ??
+                    (cleanHandle.isNotEmpty ? cleanHandle : 'Foydalanuvchi')));
+        final displayHandle = '@$cleanHandle';
+        final displayRole = _isSelf
+            ? selfUser.role
+            : (peerProfile?.role ?? widget.targetAuthor?.role ?? 'A\'zo');
         final displayBio = _isSelf
             ? selfUser.bio
-            : 'Go-getters hamjamiyatining faol ishtirokchisi va texnologiya ixlosmandi.';
-        final displayAvatar =
-            _isSelf ? selfUser.avatarUrl : widget.targetAuthor!.avatarUrl;
-        final isVerified =
-            _isSelf ? selfUser.verified : widget.targetAuthor!.verified;
+            : (peerProfile?.bio ?? '');
+        final displayAvatar = _isSelf
+            ? selfUser.avatarUrl
+            : (peerProfile?.avatarUrl ?? widget.targetAuthor?.avatarUrl);
+        final displayCover = _isSelf
+            ? selfUser.coverPhotoUrl
+            : peerProfile?.coverPhotoUrl;
+        final isVerified = _isSelf
+            ? selfUser.verified
+            : (peerProfile?.verified ?? widget.targetAuthor?.verified ?? false);
 
-        final authorPosts = widget.feedController.postsByAuthor(cleanHandle);
+        final feedAuthorPosts = widget.feedController.postsByAuthor(cleanHandle);
+        final List<Post> authorPosts;
+        if (_isSelf) {
+          authorPosts = feedAuthorPosts;
+        } else {
+          final seenIds = <String>{};
+          final merged = <Post>[];
+          for (final p in _peerPayload?.posts ?? const <Post>[]) {
+            if (seenIds.add(p.id)) {
+              merged.add(widget.feedController.resolvePost(p));
+            }
+          }
+          for (final p in feedAuthorPosts) {
+            if (seenIds.add(p.id)) {
+              merged.add(p);
+            }
+          }
+          authorPosts = merged;
+        }
         final savedPosts =
             _isSelf ? widget.feedController.bookmarkedPosts : const <Post>[];
         final totalAuthorViews = authorPosts.fold<int>(
@@ -116,13 +289,26 @@ class _ProfileScreenState extends State<ProfileScreen>
           (sum, p) => sum + p.viewsCount,
         );
         final isFollowingPeer = _peerFollowingOverride ??
-            (widget.targetAuthor?.isFollowing ?? false) ||
-                widget.feedController.posts.any(
-                  (p) =>
-                      p.author.handle.replaceFirst('@', '').toLowerCase() ==
-                          cleanHandle.toLowerCase() &&
-                      p.author.isFollowing,
-                );
+            (_peerPayload?.isFollowing ??
+                widget.targetAuthor?.isFollowing ??
+                false) ||
+            widget.feedController.posts.any(
+              (p) =>
+                  p.author.handle.replaceFirst('@', '').toLowerCase() ==
+                      cleanHandle.toLowerCase() &&
+                  p.author.isFollowing,
+            );
+        final peerAuthor = _isSelf
+            ? null
+            : _resolvePeerAuthor(
+                peerProfile,
+                displayName: displayName,
+                cleanHandle: cleanHandle,
+                displayRole: displayRole,
+                displayAvatar: displayAvatar,
+                isVerified: isVerified,
+                isFollowingPeer: isFollowingPeer,
+              );
 
         return Scaffold(
           resizeToAvoidBottomInset: false,
@@ -141,7 +327,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                   displayName: displayName,
                   cleanHandle: cleanHandle,
                   displayAvatar: displayAvatar,
-                  coverPhotoUrl: _isSelf ? selfUser.coverPhotoUrl : null,
+                  coverPhotoUrl: displayCover,
                   activeAccent: activeAccent,
                   surfaceBg: surfaceBg,
                   authController: widget.authController,
@@ -195,13 +381,13 @@ class _ProfileScreenState extends State<ProfileScreen>
                     }
                   },
                   onMessage: () async {
-                    if (_isOpeningChat) return;
+                    if (_isOpeningChat || peerAuthor == null) return;
                     _isOpeningChat = true;
                     final messenger = ScaffoldMessenger.of(context);
                     final navigator = Navigator.of(context);
                     try {
                       final conv = await widget.messagesController
-                          .startOrOpenConversation(widget.targetAuthor!);
+                          .startOrOpenConversation(peerAuthor);
                       if (!mounted) return;
                       navigator.push(
                         MaterialPageRoute(
@@ -223,7 +409,28 @@ class _ProfileScreenState extends State<ProfileScreen>
                       _isOpeningChat = false;
                     }
                   },
+                  onReportPeer: peerAuthor == null
+                      ? null
+                      : () => ReportBottomSheet.show(
+                            context,
+                            targetId: peerAuthor.id,
+                            targetType: 'user',
+                            authorName: displayName,
+                            snippet: displayHandle,
+                            apiClient: widget.authController.apiClient,
+                          ),
+                  onBlockPeer: peerAuthor == null
+                      ? null
+                      : () => _handleBlockPeer(peerAuthor),
                 ),
+                if (_isLoadingPeer && _peerPayload == null)
+                  SliverToBoxAdapter(
+                    child: LinearProgressIndicator(
+                      minHeight: 2,
+                      color: activeAccent,
+                      backgroundColor: Colors.transparent,
+                    ),
+                  ),
                 ProfileInfoSection(
                   displayName: displayName,
                   displayHandle: displayHandle,
@@ -234,8 +441,8 @@ class _ProfileScreenState extends State<ProfileScreen>
                   isDark: isDark,
                   activeAccent: activeAccent,
                   surfaceBg: surfaceBg,
-                  selfUser: selfUser,
-                  postsCount: authorPosts.length,
+                  profile: displayProfile,
+                  postsCount: displayProfile?.postsCount ?? authorPosts.length,
                 ),
                 SliverPersistentHeader(
                   pinned: true,
@@ -301,7 +508,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                 ),
                 ProfileActivityTab(
                   totalViews: totalAuthorViews,
-                  discussionsCount: selfUser.discussionsCount,
+                  discussionsCount: displayProfile?.discussionsCount ?? 0,
                   savedCount: savedPosts.length,
                   isDark: isDark,
                 ),
@@ -310,7 +517,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                   displayHandle: displayHandle,
                   displayRole: displayRole,
                   displayBio: displayBio,
-                  selfUser: _isSelf ? selfUser : null,
+                  selfUser: displayProfile,
                   isDark: isDark,
                 ),
               ],

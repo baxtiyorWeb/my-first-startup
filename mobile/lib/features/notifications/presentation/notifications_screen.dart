@@ -6,11 +6,17 @@ import '../../../core/widgets/app_avatar.dart';
 import '../../../core/widgets/badge_chip.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../data/notifications_controller.dart';
+import '../models/notification_item.dart';
 
 class NotificationsScreen extends StatefulWidget {
   final NotificationsController controller;
+  final ValueChanged<NotificationItem>? onNotificationTap;
 
-  const NotificationsScreen({super.key, required this.controller});
+  const NotificationsScreen({
+    super.key,
+    required this.controller,
+    this.onNotificationTap,
+  });
 
   @override
   State<NotificationsScreen> createState() => _NotificationsScreenState();
@@ -210,8 +216,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                               .withAlpha(120))
                                       : Colors.transparent,
                                   child: InkWell(
-                                    onTap: () =>
-                                        widget.controller.markAsRead(item.id),
+                                    onTap: () {
+                                      if (!item.isRead) {
+                                        widget.controller.markAsRead(item.id);
+                                      }
+                                      widget.onNotificationTap?.call(item);
+                                    },
                                     child: Padding(
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 16,

@@ -7,7 +7,7 @@ export const openApiSpec = {
       "The Go-getters — Intiluvchan insonlar, g‘oyalar va startaplar tarmog‘i uchun ishlab chiqilgan rasmiy RESTful API spetsifikatsiyasi.",
     contact: {
       name: "The Go-getters Engineering Team",
-      url: "https://thegogetters.uz",
+      url: "https://www.geters.uz",
     },
   },
   servers: [

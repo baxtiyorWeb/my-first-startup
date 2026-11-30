@@ -1,0 +1,32 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appID": "TEAMID.uz.kelishamizgroup.geters",
+        "paths": [
+          "/dashboard",
+          "/dashboard/posts/*",
+          "/posts/*",
+          "/dashboard/u/*",
+          "/u/*",
+          "/dashboard/profile*",
+          "/profile/*",
+          "/dashboard/messages*",
+          "/dashboard/community*",
+          "/dashboard/shorts*",
+          "/*/dashboard",
+          "/*/dashboard/posts/*",
+          "/*/posts/*",
+          "/*/dashboard/u/*",
+          "/*/u/*",
+          "/*/dashboard/profile*",
+          "/*/profile/*",
+          "/*/dashboard/messages*",
+          "/*/dashboard/community*",
+          "/*/dashboard/shorts*"
+        ]
+      }
+    ]
+  }
+}

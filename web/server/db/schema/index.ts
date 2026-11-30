@@ -858,4 +858,26 @@ export const accountDeletionRequests = pgTable(
   ]
 );
 
+// 21. Mobile & Web Push Device Tokens Table (FCM)
+export const deviceTokens = pgTable(
+  "device_tokens",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    token: text("token").notNull(),
+    platform: varchar("platform", { length: 16 }).default("android").notNull(),
+    deviceId: varchar("device_id", { length: 128 }),
+    appVersion: varchar("app_version", { length: 32 }),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).defaultNow().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_device_tokens_token").on(table.token),
+    index("idx_device_tokens_user").on(table.userId),
+  ]
+);
+
 

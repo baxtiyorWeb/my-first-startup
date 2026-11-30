@@ -8,7 +8,11 @@ const SESSION_COOKIE_NAME = "gogetters_session";
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
-  if (pathname === "/og" || pathname.startsWith("/og/")) {
+  if (
+    pathname === "/og" ||
+    pathname.startsWith("/og/") ||
+    pathname.startsWith("/.well-known/")
+  ) {
     return NextResponse.next();
   }
 

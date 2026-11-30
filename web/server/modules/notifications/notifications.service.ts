@@ -6,6 +6,7 @@ import {
   users,
 } from "@/server/db/schema";
 import { AppError } from "@/server/common/errors";
+import { sendFcmPush } from "./fcm.service";
 
 export interface NotificationItem {
   id: string;
@@ -108,7 +109,7 @@ export async function sendTelegramNotification(
 
   if (!token || !chatId) return false;
 
-  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "https://gogetters.uz").replace(/\/$/, "");
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "https://www.geters.uz").replace(/\/$/, "");
   const fullLink = link.startsWith("http") ? link : `${appUrl}${link.startsWith("/") ? "" : "/"}${link}`;
 
   const text = `🔔 *${title}*\n\n${message}\n\n👉 [Platformada ko'rish](${fullLink})`;
@@ -230,8 +231,15 @@ export async function triggerNotification(input: {
       isRead: false,
     });
 
-    // 5. Send Web Push via OneSignal (if pushEnabled and not throttled)
+    // 5. Send Push via FCM + OneSignal (if pushEnabled and not throttled)
     if (!skipPushForComment && (!settings || settings.pushEnabled)) {
+      sendFcmPush([recipientId], {
+        title,
+        body: message,
+        link,
+        type,
+        targetId,
+      }).catch(() => null);
       sendOneSignalPush([recipientId], title, message, link).catch(() => null);
     }
 
@@ -371,7 +379,14 @@ export async function notifyFollowersNewPost(
       }
     }
 
-    // 5. Send batch Web Push to all recipients via OneSignal (non-blocking)
+    // 5. Send batch Push via FCM (mobile) + OneSignal (web)
+    sendFcmPush(recipientUserIds, {
+      title: pushTitle,
+      body: pushMessage,
+      link: pushLink,
+      type: "new_post",
+      targetId: postId,
+    }).catch(() => null);
     sendOneSignalPush(recipientUserIds, pushTitle, pushMessage, pushLink)
       .then((res) => {
         if (!res.success) {

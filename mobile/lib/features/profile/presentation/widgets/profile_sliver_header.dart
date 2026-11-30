@@ -31,6 +31,8 @@ class ProfileSliverHeader extends StatelessWidget {
   final VoidCallback onShowQr;
   final VoidCallback onToggleFollow;
   final VoidCallback onMessage;
+  final VoidCallback? onReportPeer;
+  final VoidCallback? onBlockPeer;
 
   const ProfileSliverHeader({
     super.key,
@@ -52,6 +54,8 @@ class ProfileSliverHeader extends StatelessWidget {
     required this.onShowQr,
     required this.onToggleFollow,
     required this.onMessage,
+    this.onReportPeer,
+    this.onBlockPeer,
   });
 
   @override
@@ -93,6 +97,38 @@ class ProfileSliverHeader extends StatelessWidget {
           icon: const Icon(Icons.share_outlined, size: 20),
           tooltip: 'Ulashish',
         ),
+        if (!isSelf && (onReportPeer != null || onBlockPeer != null))
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: LiquidGlassDropdown<String>(
+              onSelected: (value) {
+                if (value == 'report') {
+                  onReportPeer?.call();
+                } else if (value == 'block') {
+                  onBlockPeer?.call();
+                }
+              },
+              options: [
+                if (onReportPeer != null)
+                  const LiquidGlassMenuOption(
+                    value: 'report',
+                    label: 'Shikoyat qilish',
+                    icon: Icons.flag_outlined,
+                  ),
+                if (onBlockPeer != null)
+                  const LiquidGlassMenuOption(
+                    value: 'block',
+                    label: 'Bloklash',
+                    icon: Icons.block_rounded,
+                    color: AppColors.danger,
+                  ),
+              ],
+              child: const Padding(
+                padding: EdgeInsets.all(8),
+                child: Icon(Icons.more_horiz_rounded, size: 20, color: Colors.white),
+              ),
+            ),
+          ),
         if (isSelf)
           IconButton(
             onPressed: () {
@@ -122,7 +158,7 @@ class ProfileSliverHeader extends StatelessWidget {
               bottom: 46,
               child: ProfileCoverBanner(
                 displayName: isSelf ? cleanHandle : displayName,
-                coverPhotoUrl: isSelf ? coverPhotoUrl : null,
+                coverPhotoUrl: coverPhotoUrl,
               ),
             ),
             Positioned(

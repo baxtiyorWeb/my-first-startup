@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import '../../../core/constants/api_constants.dart';
 import '../../../core/utils/formatters.dart';
 import '../models/post.dart';
 
@@ -18,8 +19,7 @@ class PostActionService {
   static const MethodChannel _shareChannel =
       MethodChannel('com.geters.mobile/share');
 
-  String canonicalPostUrl(Post post) =>
-      'https://thegogetters.uz/dashboard/posts/${post.id}';
+  String canonicalPostUrl(Post post) => ApiConstants.postUrl(post.id);
 
   Future<ShareDispatchResult> sharePost(Post post) async {
     final url = canonicalPostUrl(post);

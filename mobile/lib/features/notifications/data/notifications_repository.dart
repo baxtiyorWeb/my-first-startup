@@ -19,9 +19,18 @@ class NotificationsRepositoryImpl implements NotificationsRepository {
   Future<List<NotificationItem>> getNotifications() async {
     try {
       final decoded = await _apiClient.get(ApiConstants.notificationsEndpoint);
-      final rawList = decoded['data'] as List<dynamic>? ?? const [];
+      final data = decoded['data'];
+      final List<dynamic> rawList;
+      if (data is Map<String, dynamic>) {
+        rawList = data['items'] as List<dynamic>? ?? const [];
+      } else if (data is List<dynamic>) {
+        rawList = data;
+      } else {
+        rawList = const [];
+      }
       return rawList
-          .map((item) => NotificationItem.fromJson(item as Map<String, dynamic>))
+          .whereType<Map<String, dynamic>>()
+          .map(NotificationItem.fromJson)
           .toList();
     } catch (_) {
       return const [];

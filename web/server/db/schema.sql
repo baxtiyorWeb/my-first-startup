@@ -401,3 +401,18 @@ CREATE TABLE IF NOT EXISTS "account_deletion_requests" (
 );
 CREATE INDEX IF NOT EXISTS "idx_account_deletion_status" ON "account_deletion_requests"("status");
 CREATE INDEX IF NOT EXISTS "idx_account_deletion_created" ON "account_deletion_requests"("created_at");
+
+-- 21. Mobile & Web Push Device Tokens (FCM)
+CREATE TABLE IF NOT EXISTS "device_tokens" (
+    "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    "user_id" UUID NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+    "token" TEXT NOT NULL,
+    "platform" VARCHAR(16) NOT NULL DEFAULT 'android',
+    "device_id" VARCHAR(128),
+    "app_version" VARCHAR(32),
+    "last_seen_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+    "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+    "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "idx_device_tokens_token" ON "device_tokens"("token");
+CREATE INDEX IF NOT EXISTS "idx_device_tokens_user" ON "device_tokens"("user_id");

@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'core/cache/local_cache_store.dart';
 import 'core/constants/api_constants.dart';
+import 'core/navigation/deep_link_router.dart';
+import 'core/notifications/push_notification_service.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/theme_controller.dart';
 import 'core/widgets/app_video_player.dart';
@@ -32,6 +34,11 @@ class GoGettersApp extends StatefulWidget {
 }
 
 class _GoGettersAppState extends State<GoGettersApp> {
+  final GlobalKey<ScaffoldMessengerState> _scaffoldMessengerKey =
+      GlobalKey<ScaffoldMessengerState>();
+  final ValueNotifier<AppDeepLinkTarget?> _pendingDeepLink =
+      ValueNotifier<AppDeepLinkTarget?>(null);
+
   late final LocalCacheStore _cacheStore;
   late final ThemeController _themeController;
   late final AuthController _authController;
@@ -40,6 +47,8 @@ class _GoGettersAppState extends State<GoGettersApp> {
   late final TagsController _tagsController;
   late final NotificationsController _notificationsController;
   late final MessagesController _messagesController;
+  late final DeepLinkService _deepLinkService;
+  late final PushNotificationService _pushNotificationService;
   late final Listenable _appListenable;
   AppLifecycleListener? _lifecycleListener;
   bool _wasAuthenticated = false;
@@ -88,6 +97,19 @@ class _GoGettersAppState extends State<GoGettersApp> {
       ),
     );
 
+    _deepLinkService = DeepLinkService(
+      onTarget: _enqueueDeepLink,
+    );
+    _pushNotificationService = PushNotificationService(
+      apiClient: _authController.apiClient,
+      isAuthenticated: () => _authController.isAuthenticated,
+      onNotificationTarget: _enqueueDeepLink,
+      onForegroundMessage: _handleForegroundPush,
+    );
+    _authController.onBeforeLogout =
+        _pushNotificationService.unregisterOnLogout;
+    _deepLinkService.start();
+
     try {
       _lifecycleListener = AppLifecycleListener(
         onInactive: AppVideoPlayer.releaseActive,
@@ -103,9 +125,47 @@ class _GoGettersAppState extends State<GoGettersApp> {
       _messagesController.setActiveUser(_authController.currentUser.id);
       _tagsController.loadTrending();
       _notificationsController.load();
+      _pushNotificationService.syncRegistration();
     } else {
       _authController.restoreSession();
     }
+  }
+
+  void _enqueueDeepLink(AppDeepLinkTarget target) {
+    if (!mounted) return;
+    _pendingDeepLink.value = target;
+  }
+
+  void _handleForegroundPush(
+    String title,
+    String body,
+    AppDeepLinkTarget? target,
+  ) {
+    if (!mounted) return;
+    if (_authController.isAuthenticated) {
+      _notificationsController.load();
+    }
+    final messenger = _scaffoldMessengerKey.currentState;
+    if (messenger == null) return;
+    final summary = body.isNotEmpty ? '$title — $body' : title;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            summary,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          behavior: SnackBarBehavior.floating,
+          action: target == null
+              ? null
+              : SnackBarAction(
+                  label: 'Ochish',
+                  onPressed: () => _enqueueDeepLink(target),
+                ),
+        ),
+      );
   }
 
   void _onAuthChanged() {
@@ -113,6 +173,7 @@ class _GoGettersAppState extends State<GoGettersApp> {
     final currentUserId = nowAuth ? _authController.currentUser.id : null;
 
     if (nowAuth && (!_wasAuthenticated || _lastActiveUserId != currentUserId)) {
+      _pushNotificationService.syncRegistration();
       _feedController.setActiveUser(currentUserId).then((_) {
         if (!mounted ||
             !_authController.isAuthenticated ||
@@ -136,6 +197,10 @@ class _GoGettersAppState extends State<GoGettersApp> {
   @override
   void dispose() {
     _lifecycleListener?.dispose();
+    _deepLinkService.dispose();
+    _pushNotificationService.dispose();
+    _pendingDeepLink.dispose();
+    _authController.onBeforeLogout = null;
     _authController.removeListener(_onAuthChanged);
     _themeController.dispose();
     _authController.dispose();
@@ -153,6 +218,7 @@ class _GoGettersAppState extends State<GoGettersApp> {
       listenable: _appListenable,
       builder: (context, _) {
         return MaterialApp(
+          scaffoldMessengerKey: _scaffoldMessengerKey,
           title: 'Geters',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.lightTheme,
@@ -167,6 +233,7 @@ class _GoGettersAppState extends State<GoGettersApp> {
                   tagsController: _tagsController,
                   notificationsController: _notificationsController,
                   messagesController: _messagesController,
+                  pendingDeepLink: _pendingDeepLink,
                 )
               : LoginScreen(authController: _authController),
         );

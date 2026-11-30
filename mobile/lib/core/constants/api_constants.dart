@@ -52,6 +52,14 @@ abstract class ApiConstants {
   static String get termsUrl => '$webBaseUrl/en/terms';
   static String get childSafetyUrl => '$webBaseUrl/en/child-safety';
   static String get accountDeleteUrl => '$webBaseUrl/en/account/delete';
+  static String postUrl(String postId) => '$webBaseUrl/dashboard/posts/$postId';
+  static String profileUrl(String cleanHandle) =>
+      '$webBaseUrl/profile/${cleanHandle.replaceFirst('@', '')}';
+  static const String supportEmail = 'support@geters.uz';
+  static const String settingsBlocksEndpoint = '/settings/blocks';
+  static const String settingsExportEndpoint = '/settings/export';
+  static const String settingsNotificationsEndpoint = '/settings/notifications';
+  static const String notificationDevicesEndpoint = '/notifications/devices';
   static const String pricingEndpoint = '/pricing';
   static const String subscriptionCheckoutEndpoint = '/subscriptions/checkout';
   static const String subscriptionCancelEndpoint = '/subscriptions/cancel';

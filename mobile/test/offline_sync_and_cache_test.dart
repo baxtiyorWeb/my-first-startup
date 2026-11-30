@@ -384,7 +384,7 @@ void main() {
 
     final dispatch = await ctrl.sharePost(post);
     expect(dispatch.usedNativeSheet, isTrue);
-    expect(dispatch.sharedUrl, 'https://thegogetters.uz/dashboard/posts/share_1');
+    expect(dispatch.sharedUrl, 'https://www.geters.uz/dashboard/posts/share_1');
     expect(shareCalls.length, 1);
     expect(ctrl.resolvePost(post).sharesCount, 2);
 

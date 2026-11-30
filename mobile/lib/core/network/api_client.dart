@@ -96,6 +96,34 @@ class ApiClient {
     return _decodeResponse(response, usedToken: usedToken);
   }
 
+  /// Fetches an un-enveloped response body (such as GDPR JSON export) while
+  /// preserving auth headers, 401 session handling, and error decoding.
+  Future<String> getRaw(
+    String path, {
+    Map<String, String>? queryParameters,
+    Map<String, String>? headers,
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final usedToken = authToken;
+    final response = await _client
+        .get(_buildUri(path, queryParameters), headers: _buildHeaders(headers))
+        .timeout(timeout);
+    if (response.statusCode == 401 &&
+        usedToken != null &&
+        usedToken.isNotEmpty &&
+        usedToken == authToken) {
+      onUnauthorized?.call();
+    }
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return response.body;
+    }
+    await _decodeResponse(response, usedToken: usedToken);
+    throw ApiException(
+      'Server xatoligi (HTTP ${response.statusCode})',
+      statusCode: response.statusCode,
+    );
+  }
+
   Future<Map<String, dynamic>> post(
     String path, {
     Object? body,

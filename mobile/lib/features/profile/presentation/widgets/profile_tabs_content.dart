@@ -159,16 +159,18 @@ class ProfileAboutTab extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: 12),
-              Text(
-                displayBio,
-                style: AppTypography.body.copyWith(
-                  fontSize: 13,
-                  height: 1.45,
-                  color: isDark
-                      ? AppColors.textSecondaryDark
-                      : AppColors.textSecondaryLight,
+              if (displayBio.isNotEmpty) ...[
+                Text(
+                  displayBio,
+                  style: AppTypography.body.copyWith(
+                    fontSize: 13,
+                    height: 1.45,
+                    color: isDark
+                        ? AppColors.textSecondaryDark
+                        : AppColors.textSecondaryLight,
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         ),

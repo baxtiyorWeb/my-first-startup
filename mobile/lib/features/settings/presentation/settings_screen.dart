@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -7,15 +8,19 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/theme_controller.dart';
 import '../../../core/widgets/confirm_dialog.dart';
 import '../../auth/data/auth_controller.dart';
+import '../data/settings_repository.dart';
+import 'blocked_users_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   final ThemeController themeController;
   final AuthController authController;
+  final SettingsRepository? settingsRepository;
 
   const SettingsScreen({
     super.key,
     required this.themeController,
     required this.authController,
+    this.settingsRepository,
   });
 
   @override
@@ -23,16 +28,26 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  static const MethodChannel _shareChannel =
+      MethodChannel('com.geters.mobile/share');
+  static const String _kPushMasterKey = 'geters_push_master_v1';
   static const String _kLikesKey = 'geters_push_likes_v1';
   static const String _kCommentsKey = 'geters_push_comments_v1';
   static const String _kFollowsKey = 'geters_push_follows_v1';
 
+  bool _pushEnabled = true;
   bool _pushLikes = true;
   bool _pushComments = true;
   bool _pushFollows = true;
+  bool _isExporting = false;
   bool _isDeleting = false;
   final Map<String, bool> _optimisticPrivacy = {};
   final Set<String> _privacyInFlight = {};
+  final Set<String> _pushPrefInFlight = {};
+
+  SettingsRepository get _repository =>
+      widget.settingsRepository ??
+      SettingsRepository(apiClient: widget.authController.apiClient);
 
   @override
   void initState() {
@@ -45,23 +60,154 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
       setState(() {
+        _pushEnabled = prefs.getBool(_kPushMasterKey) ?? true;
         _pushLikes = prefs.getBool(_kLikesKey) ?? true;
         _pushComments = prefs.getBool(_kCommentsKey) ?? true;
         _pushFollows = prefs.getBool(_kFollowsKey) ?? true;
       });
     } catch (_) {}
+
+    if (!widget.authController.isAuthenticated) return;
+    try {
+      final remote = await _repository.getNotificationPreferences();
+      if (!mounted) return;
+      setState(() {
+        _pushEnabled = remote.pushEnabled;
+        _pushLikes = remote.notifyLikes;
+        _pushComments = remote.notifyComments;
+        _pushFollows = remote.notifyFollows;
+      });
+      await _persistPushPrefsCache();
+    } catch (_) {}
+  }
+
+  Future<void> _persistPushPrefsCache() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await Future.wait([
+        prefs.setBool(_kPushMasterKey, _pushEnabled),
+        prefs.setBool(_kLikesKey, _pushLikes),
+        prefs.setBool(_kCommentsKey, _pushComments),
+        prefs.setBool(_kFollowsKey, _pushFollows),
+      ]);
+    } catch (_) {}
+  }
+
+  bool _readPushPrefValue(String key) {
+    switch (key) {
+      case _kPushMasterKey:
+        return _pushEnabled;
+      case _kLikesKey:
+        return _pushLikes;
+      case _kCommentsKey:
+        return _pushComments;
+      case _kFollowsKey:
+        return _pushFollows;
+      default:
+        return true;
+    }
+  }
+
+  void _assignPushPrefValue(String key, bool val) {
+    if (key == _kPushMasterKey) _pushEnabled = val;
+    if (key == _kLikesKey) _pushLikes = val;
+    if (key == _kCommentsKey) _pushComments = val;
+    if (key == _kFollowsKey) _pushFollows = val;
   }
 
   Future<void> _setPushPref(String key, bool val) async {
+    if (_pushPrefInFlight.contains(key)) return;
+    final previous = _readPushPrefValue(key);
     setState(() {
-      if (key == _kLikesKey) _pushLikes = val;
-      if (key == _kCommentsKey) _pushComments = val;
-      if (key == _kFollowsKey) _pushFollows = val;
+      _pushPrefInFlight.add(key);
+      _assignPushPrefValue(key, val);
     });
+    await _persistPushPrefsCache();
+
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(key, val);
-    } catch (_) {}
+      if (widget.authController.isAuthenticated) {
+        final updated = await _repository.updateNotificationPreferences(
+          pushEnabled: key == _kPushMasterKey ? val : null,
+          notifyLikes: key == _kLikesKey ? val : null,
+          notifyComments: key == _kCommentsKey ? val : null,
+          notifyFollows: key == _kFollowsKey ? val : null,
+        );
+        if (!mounted) return;
+        setState(() {
+          _pushEnabled = updated.pushEnabled;
+          _pushLikes = updated.notifyLikes;
+          _pushComments = updated.notifyComments;
+          _pushFollows = updated.notifyFollows;
+        });
+        await _persistPushPrefsCache();
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _assignPushPrefValue(key, previous));
+      await _persistPushPrefsCache();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(e.toString()),
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: AppColors.dangerSurface,
+          ),
+        );
+    } finally {
+      _pushPrefInFlight.remove(key);
+    }
+  }
+
+  Future<void> _exportUserData() async {
+    if (_isExporting) return;
+    setState(() => _isExporting = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final jsonPayload = await _repository.exportUserDataJson();
+      var sharedNatively = false;
+      try {
+        sharedNatively = await _shareChannel.invokeMethod<bool>('shareText', {
+              'text': jsonPayload,
+              'subject': 'Geters · Hisob ma\'lumotlari (JSON)',
+            }) ??
+            false;
+      } catch (_) {}
+      if (!sharedNatively) {
+        await Clipboard.setData(ClipboardData(text: jsonPayload));
+      }
+      if (!mounted) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              sharedNatively
+                  ? 'Hisob ma\'lumotlari eksport qilindi'
+                  : 'JSON ma\'lumotlar buferga nusxalandi',
+            ),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(e.toString()),
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: AppColors.dangerSurface,
+          ),
+        );
+    } finally {
+      if (mounted) {
+        setState(() => _isExporting = false);
+      } else {
+        _isExporting = false;
+      }
+    }
   }
 
   Future<void> _updatePrivacy({
@@ -282,9 +428,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _buildSectionTitle('Interfeys tili', isDark),
               const SizedBox(height: 8),
               _buildDividedCard(isDark, [
-                _buildLanguageTile('uz', 'O\'zbekcha (Lotin)', '🇺🇿', isDark),
-                _buildLanguageTile('ru', 'Русский', '🇷🇺', isDark),
-                _buildLanguageTile('en', 'English', '🇬🇧', isDark),
+                ListTile(
+                  dense: true,
+                  leading: const Text('🇺🇿', style: TextStyle(fontSize: 20)),
+                  title: const Text(
+                    'O\'zbekcha (Lotin)',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    'Tez orada ko\'p tillilik qo\'shiladi',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: isDark
+                          ? AppColors.textMutedDark
+                          : AppColors.textMutedLight,
+                    ),
+                  ),
+                  trailing: const Icon(
+                    Icons.check_circle,
+                    size: 18,
+                    color: AppColors.primary,
+                  ),
+                ),
               ]),
               const SizedBox(height: 20),
               _buildSectionTitle('Maxfiylik va Xavfsizlik', isDark),
@@ -310,11 +475,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   subtitle: 'Kirishda qo\'shimcha xavfsizlik tekshiruvi',
                   onChanged: (v) => _updatePrivacy(twoFactorEnabled: v),
                 ),
+                _linkTile(
+                  icon: Icons.block_rounded,
+                  title: 'Bloklangan foydalanuvchilar',
+                  subtitle: 'Bloklangan hisoblarni ko\'rish va boshqarish',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          BlockedUsersScreen(repository: _repository),
+                    ),
+                  ),
+                ),
               ]),
               const SizedBox(height: 20),
               _buildSectionTitle('Bildirishnomalar', isDark),
               const SizedBox(height: 8),
               _buildDividedCard(isDark, [
+                _switchTile(
+                  value: _pushEnabled,
+                  title: 'Push bildirishnomalar',
+                  subtitle: 'Qurilmaga tezkor bildirishnomalar olish',
+                  onChanged: (v) => _setPushPref(_kPushMasterKey, v),
+                ),
                 _switchTile(
                   value: _pushLikes,
                   title: 'Likelar va reaksiyalar',
@@ -336,6 +518,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 8),
               _buildDividedCard(isDark, [
                 _linkTile(
+                  icon: Icons.download_outlined,
+                  title: 'Ma\'lumotlarni eksport qilish (JSON)',
+                  subtitle: _isExporting
+                      ? 'Tayyorlanmoqda...'
+                      : 'Hisobingiz arxivi va postlaringizni yuklab olish',
+                  onTap: _isExporting ? () {} : _exportUserData,
+                ),
+                _linkTile(
                   icon: Icons.privacy_tip_outlined,
                   title: 'Maxfiylik siyosati',
                   onTap: () => _openUrl(ApiConstants.privacyPolicyUrl),
@@ -354,8 +544,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 _linkTile(
                   icon: Icons.gavel_outlined,
                   title: 'Shikoyat va qo\'llab-quvvatlash',
-                  subtitle: 'support@thegogetters.uz',
-                  onTap: () => _openUrl('mailto:support@thegogetters.uz'),
+                  subtitle: ApiConstants.supportEmail,
+                  onTap: () => _openUrl('mailto:${ApiConstants.supportEmail}'),
                 ),
                 _linkTile(
                   icon: Icons.delete_forever_outlined,
@@ -499,34 +689,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Widget _buildLanguageTile(String code, String name, String flag, bool isDark) {
-    final isSelected = widget.authController.locale == code;
-    return ListTile(
-      dense: true,
-      onTap: () {
-        widget.authController.setLocale(code);
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(content: Text('Til tanlandi: $name'), duration: const Duration(seconds: 1)),
-          );
-      },
-      leading: Text(flag, style: const TextStyle(fontSize: 20)),
-      title: Text(
-        name,
-        style: TextStyle(
-          fontSize: 13.5,
-          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-          color: isSelected
-              ? AppColors.primary
-              : (isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight),
-        ),
-      ),
-      trailing: isSelected
-          ? const Icon(Icons.check_circle, size: 18, color: AppColors.primary)
-          : null,
-    );
-  }
 }
 
 class _ThemeOptionTile extends StatelessWidget {

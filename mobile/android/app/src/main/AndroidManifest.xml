@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application
         android:label="Geters"
         android:name="${applicationName}"
@@ -7,6 +8,9 @@
         android:enableOnBackInvokedCallback="true"
         android:allowBackup="false"
         android:fullBackupContent="false">
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="geters_general" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -24,9 +28,41 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
+            <meta-data
+                android:name="flutter_deeplinking_enabled"
+                android:value="false" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="www.geters.uz" android:pathPrefix="/dashboard" />
+                <data android:scheme="https" android:host="www.geters.uz" android:pathPrefix="/posts" />
+                <data android:scheme="https" android:host="www.geters.uz" android:pathPrefix="/u" />
+                <data android:scheme="https" android:host="www.geters.uz" android:pathPrefix="/profile" />
+                <data android:scheme="https" android:host="www.geters.uz" android:pathPrefix="/uz" />
+                <data android:scheme="https" android:host="www.geters.uz" android:pathPrefix="/ru" />
+                <data android:scheme="https" android:host="www.geters.uz" android:pathPrefix="/en" />
+                <data android:scheme="https" android:host="www.geters.uz" android:pathPrefix="/pricing" />
+                <data android:scheme="https" android:host="www.geters.uz" android:pathPrefix="/shorts" />
+                <data android:scheme="https" android:host="geters.uz" android:pathPrefix="/dashboard" />
+                <data android:scheme="https" android:host="geters.uz" android:pathPrefix="/posts" />
+                <data android:scheme="https" android:host="geters.uz" android:pathPrefix="/u" />
+                <data android:scheme="https" android:host="geters.uz" android:pathPrefix="/profile" />
+                <data android:scheme="https" android:host="geters.uz" android:pathPrefix="/uz" />
+                <data android:scheme="https" android:host="geters.uz" android:pathPrefix="/ru" />
+                <data android:scheme="https" android:host="geters.uz" android:pathPrefix="/en" />
+                <data android:scheme="https" android:host="geters.uz" android:pathPrefix="/pricing" />
+                <data android:scheme="https" android:host="geters.uz" android:pathPrefix="/shorts" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="geters" />
             </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.

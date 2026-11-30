@@ -1,39 +1,70 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/server/common/auth-guard";
+import {
+  type FcmDispatchResult,
+  isFcmConfigured,
+  sendFcmPush,
+} from "@/server/modules/notifications/fcm.service";
 import { sendOneSignalPush } from "@/server/modules/notifications/notifications.service";
 
 export async function POST(req: NextRequest) {
   try {
     const authUser = await requireAuth(req);
 
-    const appId = process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID;
-    const apiKey = process.env.ONESIGNAL_REST_API_KEY;
+    const hasOneSignal = Boolean(
+      process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID &&
+        process.env.ONESIGNAL_REST_API_KEY
+    );
+    const hasFcm = isFcmConfigured();
 
-    if (!appId || !apiKey) {
+    if (!hasOneSignal && !hasFcm) {
       return NextResponse.json(
         {
           success: false,
           error:
-            "OneSignal kalitlari topilmadi. Iltimos, .env faylida NEXT_PUBLIC_ONESIGNAL_APP_ID va ONESIGNAL_REST_API_KEY parametrlarini sozlang.",
+            "Push kalitlari topilmadi. .env faylida FIREBASE_* (FCM) yoki ONESIGNAL_* parametrlarini sozlang.",
           configured: false,
         },
         { status: 400 }
       );
     }
 
-    const result = await sendOneSignalPush(
-      [authUser.userId],
-      "Geters 🚀",
-      `Salom, ${authUser.name}! Bildirishnoma tizimi muvaffaqiyatli sozlandi.`,
-      "/dashboard/notifications"
-    );
+    const title = "Geters 🚀";
+    const body = `Salom, ${authUser.name}! Bildirishnoma tizimi muvaffaqiyatli sozlandi.`;
+    const link = "/dashboard/notifications";
 
-    if (!result.success) {
+    const [fcmResult, oneSignalResult] = await Promise.all([
+      hasFcm
+        ? sendFcmPush([authUser.userId], {
+            title,
+            body,
+            link,
+            type: "system",
+          })
+        : Promise.resolve<FcmDispatchResult>({
+            success: false,
+            configured: false,
+            sent: 0,
+            pruned: 0,
+          }),
+      hasOneSignal
+        ? sendOneSignalPush([authUser.userId], title, body, link)
+        : Promise.resolve<{ success: boolean; error?: string }>({
+            success: false,
+          }),
+    ]);
+
+    if (!fcmResult.success && !oneSignalResult.success) {
       return NextResponse.json(
         {
           success: false,
-          error: result.error || "OneSignal xizmati xabarni yetkaza olmadi.",
+          error:
+            fcmResult.error ||
+            oneSignalResult.error ||
+            "Push xizmati xabarni yetkaza olmadi.",
           configured: true,
+          fcm: fcmResult,
+          oneSignal: oneSignalResult,
         },
         { status: 502 }
       );
@@ -44,12 +75,19 @@ export async function POST(req: NextRequest) {
       message: "Sinov bildirishnomasi muvaffaqiyatli yuborildi!",
       userId: authUser.userId,
       configured: true,
-      result,
+      fcm: fcmResult,
+      oneSignal: oneSignalResult,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const status =
+      typeof err === "object" && err !== null && "statusCode" in err
+        ? Number((err as { statusCode?: number }).statusCode || 500)
+        : 500;
+    const message =
+      err instanceof Error ? err.message : "Server xatoligi yuz berdi";
     return NextResponse.json(
-      { success: false, error: err?.message || "Server xatoligi yuz berdi" },
-      { status: err?.statusCode || 500 }
+      { success: false, error: message },
+      { status }
     );
   }
 }
