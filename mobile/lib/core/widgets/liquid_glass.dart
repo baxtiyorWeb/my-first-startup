@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart';
+import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import 'package:material_ui/material_ui.dart';
 import '../theme/app_colors.dart';
 
@@ -115,7 +117,8 @@ class LiquidGlassMenuOption<T> {
   });
 }
 
-/// Dropdown trigger + Slate overlay menu with safe-area and edge clamping.
+/// Dropdown trigger + iOS 27-style Liquid Glass overlay menu with smooth
+/// refraction/blur fade-in, edge clamping, and touch glow.
 class LiquidGlassDropdown<T> extends StatelessWidget {
   final T? selectedValue;
   final List<LiquidGlassMenuOption<T>> options;
@@ -130,13 +133,26 @@ class LiquidGlassDropdown<T> extends StatelessWidget {
     required this.child,
   });
 
-  static const double _menuWidth = 204.0;
-  static final Animatable<double> _scaleTween = Tween<double>(
-    begin: 0.94,
-    end: 1.0,
-  ).chain(CurveTween(curve: Curves.easeOutCubic));
+  static const double _menuWidth = 220.0;
+
+  static const List<BoxShadow> _lightShadows = [
+    BoxShadow(
+      color: Color(0x1E000000),
+      blurRadius: 26,
+      offset: Offset(0, 10),
+    ),
+  ];
+
+  static const List<BoxShadow> _darkShadows = [
+    BoxShadow(
+      color: Color(0x5A000000),
+      blurRadius: 30,
+      offset: Offset(0, 12),
+    ),
+  ];
 
   Future<void> _openMenu(BuildContext context) async {
+    HapticFeedback.selectionClick();
     final RenderBox button = context.findRenderObject() as RenderBox;
     final RenderBox overlay =
         Navigator.of(context).overlay!.context.findRenderObject() as RenderBox;
@@ -146,13 +162,14 @@ class LiquidGlassDropdown<T> extends StatelessWidget {
     final viewPadding = MediaQuery.viewPaddingOf(context);
 
     final estimatedHeight =
-        (options.length * 42.0 + 16.0).clamp(80.0, screenSize.height * 0.65);
+        (options.length * 44.0 + 16.0).clamp(80.0, screenSize.height * 0.65);
 
     // Align right edge when triggered near the right side of the screen (e.g. post overflow menu).
     final isRightHalf = position.dx + size.width * 0.5 > screenSize.width * 0.5;
     final rawLeft =
         isRightHalf ? (position.dx + size.width - _menuWidth) : position.dx;
-    final maxLeft = (screenSize.width - _menuWidth - 12.0).clamp(12.0, screenSize.width);
+    final maxLeft =
+        (screenSize.width - _menuWidth - 12.0).clamp(12.0, screenSize.width);
     final double left = rawLeft.clamp(12.0, maxLeft);
 
     final minTop = viewPadding.top + 8.0;
@@ -165,39 +182,77 @@ class LiquidGlassDropdown<T> extends StatelessWidget {
       context: context,
       barrierDismissible: true,
       barrierLabel: 'Menyuni yopish',
-      barrierColor: Colors.black.withAlpha(32),
-      transitionDuration: const Duration(milliseconds: 150),
-      pageBuilder: (ctx, _, _) {
+      barrierColor: Colors.black.withValues(alpha: 0.18),
+      transitionDuration: const Duration(milliseconds: 260),
+      pageBuilder: (ctx, animation, _) {
         final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        final brightness = isDark ? Brightness.dark : Brightness.light;
+        final dividerColor = isDark
+            ? Colors.white.withValues(alpha: 0.08)
+            : Colors.black.withValues(alpha: 0.06);
+        final selectedFill =
+            AppColors.primary.withValues(alpha: isDark ? 0.16 : 0.12);
+        final glowColor = isDark
+            ? AppColors.primary.withValues(alpha: 0.20)
+            : Colors.white.withValues(alpha: 0.48);
+
         return Stack(
           children: [
             Positioned(
               left: left,
               top: top,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(18),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withAlpha(isDark ? 95 : 28),
-                      blurRadius: 22,
-                      offset: const Offset(0, 8),
+              child: AnimatedBuilder(
+                animation: animation,
+                builder: (context, menuChild) {
+                  final t = animation.value;
+                  final visibility = Curves.easeOutCubic.transform(t);
+                  final scaleCurve = animation.status == AnimationStatus.reverse
+                      ? Curves.easeInCubic
+                      : Curves.easeOutBack;
+                  final scale = 0.86 + 0.14 * scaleCurve.transform(t);
+                  final dy = -8.0 * (1.0 - Curves.easeOutCubic.transform(t));
+
+                  return Transform.translate(
+                    offset: Offset(0, dy),
+                    child: Transform.scale(
+                      scale: scale,
+                      alignment:
+                          isRightHalf ? Alignment.topRight : Alignment.topLeft,
+                      child: LiquidGlassLayer(
+                        settings: LiquidGlassSettings.ios27Regular(
+                          brightness: brightness,
+                          tintAmount: isDark ? 0.34 : 0.24,
+                        ),
+                        defaultAppearance: LiquidGlassAppearance.ios27Regular(
+                          brightness: brightness,
+                        ),
+                        child: LiquidGlassVisibility(
+                          visibility: visibility,
+                          child: LiquidStretch(
+                            interactionScale: 1.015,
+                            stretch: 0.18,
+                            resistance: 0.16,
+                            child: LiquidGlass(
+                              shape: const LiquidRoundedSuperellipse(
+                                borderRadius: 22,
+                              ),
+                              shadows: isDark ? _darkShadows : _lightShadows,
+                              child: GlassGlowLayer(
+                                child: GlassGlow(
+                                  glowColor: glowColor,
+                                  glowRadius: 0.95,
+                                  child: menuChild!,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
-                  ],
-                ),
+                  );
+                },
                 child: Material(
-                  color: isDark
-                      ? AppColors.surfaceDarkElevated
-                      : AppColors.surfaceLight,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
-                    side: BorderSide(
-                      color: isDark
-                          ? AppColors.borderDarkElevated
-                          : AppColors.borderLight,
-                    ),
-                  ),
-                  clipBehavior: Clip.antiAlias,
+                  type: MaterialType.transparency,
                   child: SizedBox(
                     width: _menuWidth,
                     child: ConstrainedBox(
@@ -208,52 +263,95 @@ class LiquidGlassDropdown<T> extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(vertical: 6),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
-                          children: options.map((opt) {
-                            final isSelected = selectedValue != null &&
-                                opt.value == selectedValue;
-                            final itemColor = opt.color ??
-                                (isSelected
-                                    ? AppColors.primary
-                                    : (isDark
-                                        ? AppColors.textPrimaryDark
-                                        : AppColors.textPrimaryLight));
-
-                            return InkWell(
-                              onTap: () => Navigator.of(ctx).pop(opt.value),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 10,
+                          children: [
+                            for (var i = 0; i < options.length; i++) ...[
+                              if (i > 0)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                  ),
+                                  child: Divider(
+                                    height: 1,
+                                    thickness: 0.6,
+                                    color: dividerColor,
+                                  ),
                                 ),
-                                child: Row(
-                                  children: [
-                                    if (opt.icon != null) ...[
-                                      Icon(opt.icon, size: 17, color: itemColor),
-                                      const SizedBox(width: 10),
-                                    ],
-                                    Expanded(
-                                      child: Text(
-                                        opt.label,
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: isSelected
-                                              ? FontWeight.w700
-                                              : FontWeight.w500,
-                                          color: itemColor,
+                              Builder(
+                                builder: (context) {
+                                  final opt = options[i];
+                                  final isSelected = selectedValue != null &&
+                                      opt.value == selectedValue;
+                                  final itemColor = opt.color ??
+                                      (isSelected
+                                          ? (isDark
+                                              ? AppColors.primary
+                                              : AppColors.primaryActive)
+                                          : (isDark
+                                              ? AppColors.textPrimaryDark
+                                              : AppColors.textPrimaryLight));
+
+                                  return Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(14),
+                                      onTap: () {
+                                        HapticFeedback.selectionClick();
+                                        Navigator.of(ctx).pop(opt.value);
+                                      },
+                                      child: Container(
+                                        decoration: isSelected
+                                            ? BoxDecoration(
+                                                color: selectedFill,
+                                                borderRadius:
+                                                    BorderRadius.circular(14),
+                                              )
+                                            : null,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 9,
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            if (opt.icon != null) ...[
+                                              Icon(
+                                                opt.icon,
+                                                size: 17,
+                                                color: itemColor,
+                                              ),
+                                              const SizedBox(width: 10),
+                                            ],
+                                            Expanded(
+                                              child: Text(
+                                                opt.label,
+                                                style: TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight: isSelected
+                                                      ? FontWeight.w700
+                                                      : FontWeight.w500,
+                                                  color: itemColor,
+                                                ),
+                                              ),
+                                            ),
+                                            if (isSelected)
+                                              Icon(
+                                                Icons.check_rounded,
+                                                size: 16,
+                                                color: isDark
+                                                    ? AppColors.primary
+                                                    : AppColors.primaryActive,
+                                              ),
+                                          ],
                                         ),
                                       ),
                                     ),
-                                    if (isSelected)
-                                      const Icon(
-                                        Icons.check_rounded,
-                                        size: 16,
-                                        color: AppColors.primary,
-                                      ),
-                                  ],
-                                ),
+                                  );
+                                },
                               ),
-                            );
-                          }).toList(),
+                            ],
+                          ],
                         ),
                       ),
                     ),
@@ -264,16 +362,7 @@ class LiquidGlassDropdown<T> extends StatelessWidget {
           ],
         );
       },
-      transitionBuilder: (_, anim, _, child) {
-        return FadeTransition(
-          opacity: anim,
-          child: ScaleTransition(
-            scale: anim.drive(_scaleTween),
-            alignment: isRightHalf ? Alignment.topRight : Alignment.topLeft,
-            child: child,
-          ),
-        );
-      },
+      transitionBuilder: (_, _, _, child) => child,
     );
 
     if (result != null) {

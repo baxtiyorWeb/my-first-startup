@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart';
+import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_controller.dart';
@@ -42,289 +44,371 @@ class MainShellDrawer extends StatelessWidget {
     required this.onOpenAuthorProfile,
   });
 
+  static const List<BoxShadow> _lightShadows = [
+    BoxShadow(
+      color: Color(0x1E000000),
+      blurRadius: 28,
+      offset: Offset(-4, 8),
+    ),
+  ];
+
+  static const List<BoxShadow> _darkShadows = [
+    BoxShadow(
+      color: Color(0x5C000000),
+      blurRadius: 32,
+      offset: Offset(-4, 10),
+    ),
+  ];
+
   @override
   Widget build(BuildContext context) {
-    return Drawer(
-      backgroundColor: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
-      surfaceTintColor: Colors.transparent,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.horizontal(left: Radius.circular(24)),
-      ),
-      child: SafeArea(
-        child: ListenableBuilder(
-          listenable: Listenable.merge([authController, messagesController]),
-          builder: (context, _) {
-            final user = authController.currentUser;
-            final unreadMsg = messagesController.totalUnreadCount;
+    final brightness = isDark ? Brightness.dark : Brightness.light;
+    final hairlineDividerColor = isDark
+        ? Colors.white.withValues(alpha: 0.09)
+        : Colors.black.withValues(alpha: 0.07);
+    final profileCardFill = isDark
+        ? Colors.white.withValues(alpha: 0.07)
+        : Colors.white.withValues(alpha: 0.45);
+    final profileCardBorder = isDark
+        ? Colors.white.withValues(alpha: 0.12)
+        : Colors.black.withValues(alpha: 0.07);
+    final glowColor = isDark
+        ? AppColors.primary.withValues(alpha: 0.16)
+        : Colors.white.withValues(alpha: 0.40);
 
-            return Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 10),
-                  child: Row(
-                    children: [
-                      const BrandLogo(size: 32, showText: true, showTagline: false),
-                      const Spacer(),
-                      IconButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        tooltip: 'Yopish',
-                        icon: const Icon(Icons.close_rounded, size: 20),
-                      ),
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+    return Drawer(
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      shadowColor: Colors.transparent,
+      elevation: 0,
+      width: 304,
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          child: LiquidGlassLayer(
+            settings: LiquidGlassSettings.ios27Regular(
+              brightness: brightness,
+              tintAmount: isDark ? 0.36 : 0.28,
+            ),
+            defaultAppearance: LiquidGlassAppearance.ios27Regular(
+              brightness: brightness,
+            ),
+            child: LiquidGlass(
+              shape: const LiquidRoundedSuperellipse(borderRadius: 28),
+              shadows: isDark ? _darkShadows : _lightShadows,
+              child: GlassGlowLayer(
+                child: GlassGlow(
+                  glowColor: glowColor,
+                  glowRadius: 0.7,
                   child: Material(
-                    color: isDark
-                        ? AppColors.surfaceDarkElevated
-                        : AppColors.surfaceLightElevated,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      side: BorderSide(
-                        color: isDark
-                            ? AppColors.borderDark
-                            : AppColors.borderLight,
-                      ),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () {
-                        Navigator.of(context).pop();
-                        onSelectTab(3);
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.all(10),
-                        child: Row(
+                    type: MaterialType.transparency,
+                    child: ListenableBuilder(
+                      listenable: Listenable.merge([
+                        authController,
+                        messagesController,
+                      ]),
+                      builder: (context, _) {
+                        final user = authController.currentUser;
+                        final unreadMsg = messagesController.totalUnreadCount;
+
+                        return Column(
                           children: [
-                            AppAvatar(
-                              imageUrl: user.avatarUrl,
-                              name: user.name,
-                              size: 42,
-                              isOnline: true,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 12, 8, 10),
+                              child: Row(
                                 children: [
-                                  Text(
-                                    user.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: isDark
-                                          ? AppColors.textPrimaryDark
-                                          : AppColors.textPrimaryLight,
-                                    ),
+                                  const BrandLogo(
+                                    size: 32,
+                                    showText: true,
+                                    showTagline: false,
                                   ),
-                                  Text(
-                                    user.formattedHandle,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      color: isDark
-                                          ? AppColors.textMutedDark
-                                          : AppColors.textSecondaryLight,
+                                  const Spacer(),
+                                  IconButton(
+                                    onPressed: () {
+                                      HapticFeedback.selectionClick();
+                                      Navigator.of(context).pop();
+                                    },
+                                    tooltip: 'Yopish',
+                                    icon: const Icon(
+                                      Icons.close_rounded,
+                                      size: 20,
                                     ),
                                   ),
                                 ],
                               ),
                             ),
-                            Icon(
-                              Icons.chevron_right_rounded,
-                              size: 18,
-                              color: isDark
-                                  ? AppColors.textMutedDark
-                                  : AppColors.textMutedLight,
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                              child: Material(
+                                color: profileCardFill,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                  side: BorderSide(color: profileCardBorder),
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    Navigator.of(context).pop();
+                                    onSelectTab(3);
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(10),
+                                    child: Row(
+                                      children: [
+                                        AppAvatar(
+                                          imageUrl: user.avatarUrl,
+                                          name: user.name,
+                                          size: 42,
+                                          isOnline: true,
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                user.name,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 13.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: isDark
+                                                      ? AppColors.textPrimaryDark
+                                                      : AppColors
+                                                          .textPrimaryLight,
+                                                ),
+                                              ),
+                                              Text(
+                                                user.formattedHandle,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  color: isDark
+                                                      ? AppColors.textMutedDark
+                                                      : AppColors
+                                                          .textSecondaryLight,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        Icon(
+                                          Icons.chevron_right_rounded,
+                                          size: 18,
+                                          color: isDark
+                                              ? AppColors.textMutedDark
+                                              : AppColors.textMutedLight,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Divider(
+                              color: hairlineDividerColor,
+                              height: 1,
+                            ),
+                            Expanded(
+                              child: ListView(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 12,
+                                ),
+                                children: [
+                                  _DrawerSectionLabel(
+                                    label: 'HAMJAMIYAT',
+                                    isDark: isDark,
+                                  ),
+                                  _DrawerTile(
+                                    icon: Icons.chat_bubble_outline_rounded,
+                                    label: 'Xabarlar',
+                                    badgeCount: unreadMsg,
+                                    isDark: isDark,
+                                    onTap: () {
+                                      Navigator.of(context).pop();
+                                      WidgetsBinding.instance
+                                          .addPostFrameCallback(
+                                        (_) => onOpenMessages(),
+                                      );
+                                    },
+                                  ),
+                                  _DrawerTile(
+                                    icon: Icons.groups_rounded,
+                                    label: 'Guruh',
+                                    isDark: isDark,
+                                    onTap: () {
+                                      Navigator.of(context).pop();
+                                      WidgetsBinding.instance
+                                          .addPostFrameCallback(
+                                        (_) => onOpenCommunity(),
+                                      );
+                                    },
+                                  ),
+                                  const SizedBox(height: 12),
+                                  _DrawerSectionLabel(
+                                    label: 'SHAXSIY VA RESURSLAR',
+                                    isDark: isDark,
+                                  ),
+                                  _DrawerTile(
+                                    icon: Icons.bookmark_border_rounded,
+                                    label: 'Saqlanganlar',
+                                    isDark: isDark,
+                                    onTap: () {
+                                      final navigator = Navigator.of(context);
+                                      navigator.pop();
+                                      WidgetsBinding.instance
+                                          .addPostFrameCallback((_) {
+                                        navigator.push(
+                                          MaterialPageRoute(
+                                            builder: (_) => BookmarksScreen(
+                                              feedController: feedController,
+                                              authController: authController,
+                                              onPostTap: onOpenPostDetail,
+                                              onAuthorTap: onOpenAuthorProfile,
+                                            ),
+                                          ),
+                                        );
+                                      });
+                                    },
+                                  ),
+                                  _DrawerTile(
+                                    icon: Icons.code_rounded,
+                                    label: 'Qo\'llanmalar (Cheat Sheets)',
+                                    isDark: isDark,
+                                    onTap: () {
+                                      final navigator = Navigator.of(context);
+                                      navigator.pop();
+                                      WidgetsBinding.instance
+                                          .addPostFrameCallback((_) {
+                                        navigator.push(
+                                          MaterialPageRoute(
+                                            builder: (_) =>
+                                                const CheatSheetsScreen(),
+                                          ),
+                                        );
+                                      });
+                                    },
+                                  ),
+                                  _DrawerTile(
+                                    icon: Icons.workspace_premium_outlined,
+                                    label: 'Tariflar (Pro)',
+                                    isDark: isDark,
+                                    onTap: () {
+                                      Navigator.of(context).pop();
+                                      WidgetsBinding.instance
+                                          .addPostFrameCallback(
+                                        (_) => onOpenPricing(),
+                                      );
+                                    },
+                                  ),
+                                  const SizedBox(height: 12),
+                                  _DrawerSectionLabel(
+                                    label: 'ILOVA',
+                                    isDark: isDark,
+                                  ),
+                                  _DrawerTile(
+                                    icon: Icons.settings_outlined,
+                                    label: 'Sozlamalar',
+                                    isDark: isDark,
+                                    onTap: () {
+                                      final navigator = Navigator.of(context);
+                                      navigator.pop();
+                                      WidgetsBinding.instance
+                                          .addPostFrameCallback((_) {
+                                        navigator.push(
+                                          MaterialPageRoute(
+                                            builder: (_) => SettingsScreen(
+                                              themeController: themeController,
+                                              authController: authController,
+                                            ),
+                                          ),
+                                        );
+                                      });
+                                    },
+                                  ),
+                                  _DrawerTile(
+                                    icon: isDark
+                                        ? Icons.light_mode_outlined
+                                        : Icons.dark_mode_outlined,
+                                    label: isDark
+                                        ? 'Yorug\' rejimga o\'tish'
+                                        : 'Qorong\'i rejimga o\'tish',
+                                    isDark: isDark,
+                                    onTap: () =>
+                                        themeController.toggleLightDark(context),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Divider(
+                              color: hairlineDividerColor,
+                              height: 1,
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Material(
+                                color: Colors.transparent,
+                                borderRadius: BorderRadius.circular(12),
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                  onTap: () async {
+                                    final ok = await AppConfirmDialog.show(
+                                      context,
+                                      title: 'Hisobdan chiqish',
+                                      message:
+                                          'Haqiqatan ham tizimdan chiqmoqchimisiz?',
+                                      confirmLabel: 'Chiqish',
+                                      isDanger: true,
+                                    );
+                                    if (ok && context.mounted) {
+                                      Navigator.of(context).pop();
+                                      authController.logout();
+                                    }
+                                  },
+                                  splashColor: AppColors.danger.withAlpha(36),
+                                  highlightColor:
+                                      AppColors.danger.withAlpha(18),
+                                  child: const Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 10,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.logout_rounded,
+                                          size: 18,
+                                          color: AppColors.danger,
+                                        ),
+                                        SizedBox(width: 10),
+                                        Text(
+                                          'Tizimdan chiqish',
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: AppColors.danger,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ),
                           ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Divider(
-                  color: isDark ? AppColors.borderDark : AppColors.borderLight,
-                  height: 1,
-                ),
-                Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 12,
-                    ),
-                    children: [
-                      _DrawerSectionLabel(label: 'HAMJAMIYAT', isDark: isDark),
-                      _DrawerTile(
-                        icon: Icons.chat_bubble_outline_rounded,
-                        label: 'Xabarlar',
-                        badgeCount: unreadMsg,
-                        isDark: isDark,
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          WidgetsBinding.instance.addPostFrameCallback(
-                            (_) => onOpenMessages(),
-                          );
-                        },
-                      ),
-                      _DrawerTile(
-                        icon: Icons.groups_rounded,
-                        label: 'Guruh',
-                        isDark: isDark,
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          WidgetsBinding.instance.addPostFrameCallback(
-                            (_) => onOpenCommunity(),
-                          );
-                        },
-                      ),
-                      const SizedBox(height: 12),
-                      _DrawerSectionLabel(
-                        label: 'SHAXSIY VA RESURSLAR',
-                        isDark: isDark,
-                      ),
-                      _DrawerTile(
-                        icon: Icons.bookmark_border_rounded,
-                        label: 'Saqlanganlar',
-                        isDark: isDark,
-                        onTap: () {
-                          final navigator = Navigator.of(context);
-                          navigator.pop();
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            navigator.push(
-                              MaterialPageRoute(
-                                builder: (_) => BookmarksScreen(
-                                  feedController: feedController,
-                                  authController: authController,
-                                  onPostTap: onOpenPostDetail,
-                                  onAuthorTap: onOpenAuthorProfile,
-                                ),
-                              ),
-                            );
-                          });
-                        },
-                      ),
-                      _DrawerTile(
-                        icon: Icons.code_rounded,
-                        label: 'Qo\'llanmalar (Cheat Sheets)',
-                        isDark: isDark,
-                        onTap: () {
-                          final navigator = Navigator.of(context);
-                          navigator.pop();
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            navigator.push(
-                              MaterialPageRoute(
-                                builder: (_) => const CheatSheetsScreen(),
-                              ),
-                            );
-                          });
-                        },
-                      ),
-                      _DrawerTile(
-                        icon: Icons.workspace_premium_outlined,
-                        label: 'Tariflar (Pro)',
-                        isDark: isDark,
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          WidgetsBinding.instance.addPostFrameCallback(
-                            (_) => onOpenPricing(),
-                          );
-                        },
-                      ),
-                      const SizedBox(height: 12),
-                      _DrawerSectionLabel(label: 'ILOVA', isDark: isDark),
-                      _DrawerTile(
-                        icon: Icons.settings_outlined,
-                        label: 'Sozlamalar',
-                        isDark: isDark,
-                        onTap: () {
-                          final navigator = Navigator.of(context);
-                          navigator.pop();
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            navigator.push(
-                              MaterialPageRoute(
-                                builder: (_) => SettingsScreen(
-                                  themeController: themeController,
-                                  authController: authController,
-                                ),
-                              ),
-                            );
-                          });
-                        },
-                      ),
-                      _DrawerTile(
-                        icon: isDark
-                            ? Icons.light_mode_outlined
-                            : Icons.dark_mode_outlined,
-                        label: isDark
-                            ? 'Yorug\' rejimga o\'tish'
-                            : 'Qorong\'i rejimga o\'tish',
-                        isDark: isDark,
-                        onTap: () => themeController.toggleLightDark(context),
-                      ),
-                    ],
-                  ),
-                ),
-                Divider(
-                  color: isDark ? AppColors.borderDark : AppColors.borderLight,
-                  height: 1,
-                ),
-                Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Material(
-                    color: Colors.transparent,
-                    borderRadius: BorderRadius.circular(10),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () async {
-                        final ok = await AppConfirmDialog.show(
-                          context,
-                          title: 'Hisobdan chiqish',
-                          message: 'Haqiqatan ham tizimdan chiqmoqchimisiz?',
-                          confirmLabel: 'Chiqish',
-                          isDanger: true,
                         );
-                        if (ok && context.mounted) {
-                          Navigator.of(context).pop();
-                          authController.logout();
-                        }
                       },
-                      splashColor: AppColors.danger.withAlpha(36),
-                      highlightColor: AppColors.danger.withAlpha(18),
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 10,
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.logout_rounded,
-                              size: 18,
-                              color: AppColors.danger,
-                            ),
-                            SizedBox(width: 10),
-                            Text(
-                              'Tizimdan chiqish',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.danger,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
                     ),
                   ),
                 ),
-              ],
-            );
-          },
+              ),
+            ),
+          ),
         ),
       ),
     );

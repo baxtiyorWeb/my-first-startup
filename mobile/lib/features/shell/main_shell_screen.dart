@@ -441,6 +441,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
         key: _scaffoldKey,
         resizeToAvoidBottomInset: false,
         extendBody: !isShortsTab,
+        drawerScrimColor: Colors.black.withValues(alpha: isDark ? 0.30 : 0.14),
         endDrawer: MainShellDrawer(
           currentIndex: _currentIndex,
           isDark: isDark,
