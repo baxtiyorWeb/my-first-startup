@@ -25,7 +25,7 @@ import '../shorts/presentation/shorts_screen.dart';
 import '../tags/data/tags_controller.dart';
 import '../tags/data/tags_repository.dart';
 import 'widgets/main_bottom_nav.dart';
-import 'widgets/main_shell_drawer.dart';
+import 'widgets/main_shell_menu_popover.dart';
 
 class MainShellScreen extends StatefulWidget {
   final ThemeController themeController;
@@ -52,7 +52,6 @@ class MainShellScreen extends StatefulWidget {
 }
 
 class _MainShellScreenState extends State<MainShellScreen> {
-  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final List<Widget?> _tabWidgets = List<Widget?>.filled(4, null);
   final ValueNotifier<bool> _shortsActiveNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<int> _feedScrollToTopSignal = ValueNotifier<int>(0);
@@ -376,6 +375,19 @@ class _MainShellScreenState extends State<MainShellScreen> {
     );
   }
 
+  void _openMenuPopover(BuildContext anchorContext) {
+    MainShellMenuPopover.show(
+      anchorContext,
+      authController: widget.authController,
+      feedController: widget.feedController,
+      themeController: widget.themeController,
+      onSelectTab: _onTabSelected,
+      onOpenPricing: _openPricing,
+      onOpenPostDetail: _openPostDetail,
+      onOpenAuthorProfile: _openAuthorProfile,
+    );
+  }
+
   Widget _buildTabScreen(int index) {
     switch (index) {
       case 0:
@@ -389,7 +401,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
           scrollToTopSignal: _feedScrollToTopSignal,
           onMessagesTap: _openMessages,
           onNotificationsTap: _openNotifications,
-          onMenuTap: () => _scaffoldKey.currentState?.openEndDrawer(),
+          onMenuTap: _openMenuPopover,
           onPostTap: _openPostDetail,
           onAuthorTap: _openAuthorProfile,
         );
@@ -438,24 +450,8 @@ class _MainShellScreenState extends State<MainShellScreen> {
         if (!didPop && _currentIndex == 2) _exitShorts();
       },
       child: Scaffold(
-        key: _scaffoldKey,
         resizeToAvoidBottomInset: false,
         extendBody: !isShortsTab,
-        drawerScrimColor: Colors.black.withValues(alpha: isDark ? 0.30 : 0.14),
-        endDrawer: MainShellDrawer(
-          currentIndex: _currentIndex,
-          isDark: isDark,
-          authController: widget.authController,
-          feedController: widget.feedController,
-          themeController: widget.themeController,
-          messagesController: widget.messagesController,
-          onSelectTab: _onTabSelected,
-          onOpenMessages: _openMessages,
-          onOpenCommunity: _openCommunity,
-          onOpenPricing: _openPricing,
-          onOpenPostDetail: _openPostDetail,
-          onOpenAuthorProfile: _openAuthorProfile,
-        ),
         body: IndexedStack(
           index: _currentIndex,
           children: List.generate(4, (i) {

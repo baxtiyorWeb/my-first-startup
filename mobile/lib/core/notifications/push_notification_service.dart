@@ -5,13 +5,18 @@ import 'package:flutter/foundation.dart';
 import '../constants/api_constants.dart';
 import '../navigation/deep_link_router.dart';
 import '../network/api_client.dart';
+import 'push_status.dart';
 
 /// Handles Firebase Messaging initialization, device token registration/cleanup
 /// against `/api/notifications/devices`, and foreground/tap routing.
 ///
 /// Degrades gracefully when Firebase native config (`google-services.json` or
-/// `GoogleService-Info.plist`) is absent, such as local dev or headless tests.
+/// `GoogleService-Info.plist`) is absent, such as local dev or headless tests —
+/// but the failure is never silent: it is logged in debug builds and published
+/// to [PushStatusStore] so Settings can show the real state to the user.
 class PushNotificationService {
+  static const String _logTag = '[push]';
+
   final ApiClient _apiClient;
   final bool Function() _isAuthenticated;
   final ValueChanged<AppDeepLinkTarget> _onNotificationTarget;
@@ -22,6 +27,7 @@ class PushNotificationService {
   bool _firebaseReady = false;
   bool _listenersAttached = false;
   bool _permissionRequested = false;
+  bool _permissionDenied = false;
   bool _initialMessageChecked = false;
   String? _registeredToken;
 
@@ -34,7 +40,13 @@ class PushNotificationService {
     required this._isAuthenticated,
     required this._onNotificationTarget,
     this._onForegroundMessage,
-  });
+  }) {
+    PushStatusStore.retry = syncRegistration;
+  }
+
+  void _log(String message) {
+    if (kDebugMode) debugPrint('$_logTag $message');
+  }
 
   Future<bool> _ensureFirebaseReady() async {
     if (_firebaseInitAttempted) return _firebaseReady;
@@ -44,8 +56,12 @@ class PushNotificationService {
         await Firebase.initializeApp();
       }
       _firebaseReady = Firebase.apps.isNotEmpty;
-    } catch (_) {
+      if (!_firebaseReady) {
+        _log('Firebase initializeApp returned no apps');
+      }
+    } catch (error) {
       _firebaseReady = false;
+      _log('Firebase initializeApp failed: $error');
     }
     return _firebaseReady;
   }
@@ -55,19 +71,46 @@ class PushNotificationService {
 
   Future<void> syncRegistration() async {
     if (!_isAuthenticated()) return;
-    if (!await _ensureFirebaseReady()) return;
+    PushStatusStore.set(const PushStatus(PushStatusKind.checking));
+
+    if (!await _ensureFirebaseReady()) {
+      PushStatusStore.set(
+        const PushStatus(PushStatusKind.notConfigured),
+      );
+      return;
+    }
 
     _attachListenersOnce();
 
     if (!_permissionRequested) {
       _permissionRequested = true;
       try {
-        await FirebaseMessaging.instance.requestPermission(
+        final settings = await FirebaseMessaging.instance.requestPermission(
           alert: true,
           badge: true,
           sound: true,
         );
-      } catch (_) {}
+        _permissionDenied =
+            settings.authorizationStatus == AuthorizationStatus.denied;
+      } catch (error) {
+        _log('requestPermission failed: $error');
+      }
+    } else {
+      // Foydalanuvchi ruxsatni tizim sozlamalaridan keyin yoqqan bo'lishi mumkin:
+      // "Qayta" bosilganda eski holatni takrorlamay, qaytadan o'qiymiz.
+      try {
+        final settings =
+            await FirebaseMessaging.instance.getNotificationSettings();
+        _permissionDenied =
+            settings.authorizationStatus == AuthorizationStatus.denied;
+      } catch (error) {
+        _log('getNotificationSettings failed: $error');
+      }
+    }
+
+    if (_permissionDenied) {
+      PushStatusStore.set(const PushStatus(PushStatusKind.permissionDenied));
+      return;
     }
 
     if (!_initialMessageChecked) {
@@ -81,12 +124,22 @@ class PushNotificationService {
             _onNotificationTarget(target);
           }
         }
-      } catch (_) {}
+      } catch (error) {
+        _log('getInitialMessage failed: $error');
+      }
     }
 
     try {
       await FirebaseMessaging.instance.register();
-    } catch (_) {}
+    } catch (error) {
+      _log('register failed: $error');
+      PushStatusStore.set(
+        PushStatus(
+          PushStatusKind.failed,
+          detail: 'Firebase tokeni olinmadi. Qayta urinib ko\'ring.',
+        ),
+      );
+    }
   }
 
   void _attachListenersOnce() {
@@ -102,7 +155,7 @@ class PushNotificationService {
             unawaited(_registerToken(newToken));
           }
         },
-        onError: (_) {},
+        onError: (Object error) => _log('onRegistered error: $error'),
       );
 
       _foregroundSub = FirebaseMessaging.onMessage.listen(
@@ -118,7 +171,7 @@ class PushNotificationService {
           final target = AppDeepLinkParser.fromPushData(message.data);
           _onForegroundMessage?.call(title, body, target);
         },
-        onError: (_) {},
+        onError: (Object error) => _log('onMessage error: $error'),
       );
 
       _openedAppSub = FirebaseMessaging.onMessageOpenedApp.listen(
@@ -128,9 +181,11 @@ class PushNotificationService {
             _onNotificationTarget(target);
           }
         },
-        onError: (_) {},
+        onError: (Object error) => _log('onMessageOpenedApp error: $error'),
       );
-    } catch (_) {}
+    } catch (error) {
+      _log('listener attach failed: $error');
+    }
   }
 
   Future<void> _registerToken(String token) async {
@@ -144,7 +199,17 @@ class PushNotificationService {
         },
       );
       _registeredToken = token;
-    } catch (_) {}
+      PushStatusStore.set(const PushStatus(PushStatusKind.ready));
+      _log('device token registered');
+    } catch (error) {
+      _log('device token registration failed: $error');
+      PushStatusStore.set(
+        PushStatus(
+          PushStatusKind.failed,
+          detail: 'Qurilma tokeni serverga yuborilmadi. Qayta urinib ko\'ring.',
+        ),
+      );
+    }
   }
 
   /// Removes this device token while the session token is still valid so
@@ -160,7 +225,9 @@ class PushNotificationService {
         '${ApiConstants.notificationDevicesEndpoint}?token=$encoded',
         timeout: const Duration(seconds: 4),
       );
-    } catch (_) {}
+    } catch (error) {
+      _log('device token unregister failed: $error');
+    }
   }
 
   void dispose() {
@@ -170,5 +237,6 @@ class PushNotificationService {
     _tokenRefreshSub = null;
     _foregroundSub = null;
     _openedAppSub = null;
+    PushStatusStore.clearRetry();
   }
 }

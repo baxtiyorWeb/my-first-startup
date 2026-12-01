@@ -22,7 +22,8 @@ qadamlar ro'yxati. Har bir bandning holati belgilangan.
 | Release imzolash majburiyati (debug AAB rad etiladi) | ✅ | `android/app/build.gradle.kts` |
 | Cleartext HTTP faqat debug build'da | ✅ | `android/app/src/debug/AndroidManifest.xml` |
 | Zaxira nusxalashda tokenlar chiqmasligi | ✅ | `android:allowBackup="false"` |
-| Faqat `INTERNET` ruxsati (sensitive ruxsatlar yo'q) | ✅ | `android/app/src/main/AndroidManifest.xml` |
+| Kodda so'raladigan ruxsatlar: `INTERNET`, `POST_NOTIFICATIONS` | ✅ | `android/app/src/main/AndroidManifest.xml` |
+| Kutubxonalar qo'shadigan ruxsatlar: `WAKE_LOCK`, `ACCESS_NETWORK_STATE`, `USE_BIOMETRIC`, `USE_FINGERPRINT`, `com.google.android.c2dm.permission.RECEIVE`, `com.android.vending.BILLING` — Data safety deklaratsiyasida hisobga olinadi | ⚠️ | `aapt2 dump badging` bilan tasdiqlangan (RevenueCat → BILLING, secure storage → BIOMETRIC) |
 
 ## 2. Play Console'da qo'lda bajariladi
 
@@ -77,7 +78,7 @@ qadamlar ro'yxati. Har bir bandning holati belgilangan.
 - Qisqa tavsif (80 belgi) va to'liq tavsif.
 - Kamida 2 ta telefon skrinshoti (ilova ichidan), 512×512 ikonka,
   1024×500 feature graphic.
-- Aloqa emaili: `support@thegogetters.uz`
+- Aloqa emaili: `support@geters.uz`
 - Maxfiylik siyosati va hisobni o'chirish havolalari.
 
 ## 3. Moderatsiya jarayoni (Play UGC talabi)

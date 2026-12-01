@@ -1,8 +1,10 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/api_constants.dart';
+import '../../../core/notifications/push_status.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/theme_controller.dart';
@@ -41,6 +43,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _pushFollows = true;
   bool _isExporting = false;
   bool _isDeleting = false;
+  String? _appVersion;
   final Map<String, bool> _optimisticPrivacy = {};
   final Set<String> _privacyInFlight = {};
   final Set<String> _pushPrefInFlight = {};
@@ -53,6 +56,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _loadPushPrefs();
+    _loadAppVersion();
+    _refreshPushStatus();
   }
 
   Future<void> _loadPushPrefs() async {
@@ -79,6 +84,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
       });
       await _persistPushPrefsCache();
     } catch (_) {}
+  }
+
+  Future<void> _loadAppVersion() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      if (!mounted) return;
+      setState(() => _appVersion = '${info.version}+${info.buildNumber}');
+    } catch (_) {
+      // Plugin mavjud bo'lmagan muhitlarda (masalan, test) versiya ko'rsatilmaydi.
+    }
+  }
+
+  void _refreshPushStatus() {
+    if (PushStatusStore.notifier.value.kind == PushStatusKind.unknown) {
+      PushStatusStore.retry?.call();
+    }
   }
 
   Future<void> _persistPushPrefsCache() async {
@@ -213,12 +234,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _updatePrivacy({
     bool? isPrivate,
     bool? showOnlineStatus,
-    bool? twoFactorEnabled,
   }) async {
-    final key = isPrivate != null
-        ? 'isPrivate'
-        : (showOnlineStatus != null ? 'showOnlineStatus' : 'twoFactorEnabled');
-    final value = isPrivate ?? showOnlineStatus ?? twoFactorEnabled;
+    final key = isPrivate != null ? 'isPrivate' : 'showOnlineStatus';
+    final value = isPrivate ?? showOnlineStatus;
     if (value == null || _privacyInFlight.contains(key)) return;
 
     setState(() {
@@ -230,7 +248,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await widget.authController.updateProfile(
         isPrivate: isPrivate,
         showOnlineStatus: showOnlineStatus,
-        twoFactorEnabled: twoFactorEnabled,
       );
       if (mounted) {
         setState(() => _optimisticPrivacy.remove(key));
@@ -468,12 +485,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   subtitle: 'Xabarlarda faollik nuqtasi ko\'rinadi',
                   onChanged: (v) => _updatePrivacy(showOnlineStatus: v),
                 ),
-                _switchTile(
-                  value: _optimisticPrivacy['twoFactorEnabled'] ??
-                      user.twoFactorEnabled,
+                                _infoTile(
+                  icon: Icons.shield_outlined,
                   title: 'Ikki bosqichli himoya (2FA)',
-                  subtitle: 'Kirishda qo\'shimcha xavfsizlik tekshiruvi',
-                  onChanged: (v) => _updatePrivacy(twoFactorEnabled: v),
+                  subtitle: 'Hozircha faol emas — tez orada qo\'shiladi',
                 ),
                 _linkTile(
                   icon: Icons.block_rounded,
@@ -497,6 +512,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   subtitle: 'Qurilmaga tezkor bildirishnomalar olish',
                   onChanged: (v) => _setPushPref(_kPushMasterKey, v),
                 ),
+                _PushStatusTile(isDark: isDark),
                 _switchTile(
                   value: _pushLikes,
                   title: 'Likelar va reaksiyalar',
@@ -612,7 +628,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 24),
               Center(
                 child: Text(
-                  'Geters Mobile v1.0.1 · Bilim. Yangilik. Imkoniyat.',
+                  _appVersion == null
+                      ? 'Geters Mobile · Bilim. Yangilik. Imkoniyat.'
+                      : 'Geters Mobile v$_appVersion · Bilim. Yangilik. Imkoniyat.',
                   style: TextStyle(
                     fontSize: 11.5,
                     color: isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
@@ -656,6 +674,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Widget _infoTile({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return ListTile(
+      dense: true,
+      leading: Icon(
+        icon,
+        size: 19,
+        color: isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
+      ),
+      title: Text(
+        title,
+        style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+      ),
+      subtitle: Text(subtitle, style: const TextStyle(fontSize: 11.5)),
+      trailing: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: isDark
+              ? AppColors.surfaceDarkElevated
+              : AppColors.surfaceLightElevated,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: isDark ? AppColors.borderDark : AppColors.borderLight,
+          ),
+        ),
+        child: Text(
+          'Tez orada',
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            color: isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildSectionTitle(String title, bool isDark) {
     return Text(
       title,
@@ -689,6 +748,74 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+}
+
+/// Push ro'yxatdan o'tishning haqiqiy holatini ko'rsatadi. Xato jimgina
+/// yutilmaydi: sabab va "Qayta urinish" tugmasi shu yerda chiqadi.
+class _PushStatusTile extends StatelessWidget {
+  final bool isDark;
+
+  const _PushStatusTile({required this.isDark});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<PushStatus>(
+      valueListenable: PushStatusStore.notifier,
+      builder: (context, status, _) {
+        final icon = switch (status.kind) {
+          PushStatusKind.ready => Icons.check_circle_rounded,
+          PushStatusKind.permissionDenied ||
+          PushStatusKind.notConfigured ||
+          PushStatusKind.failed =>
+            Icons.error_outline_rounded,
+          _ => Icons.sync_rounded,
+        };
+        final color = switch (status.kind) {
+          PushStatusKind.ready => AppColors.success,
+          PushStatusKind.permissionDenied ||
+          PushStatusKind.notConfigured ||
+          PushStatusKind.failed =>
+            AppColors.danger,
+          _ => isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
+        };
+
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 12, 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: Icon(icon, size: 15, color: color),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  status.message,
+                  style: TextStyle(fontSize: 11, height: 1.35, color: color),
+                ),
+              ),
+              if (status.isProblem && PushStatusStore.retry != null)
+                TextButton(
+                  onPressed: () {
+                    PushStatusStore.retry?.call();
+                  },
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 28),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text(
+                    'Qayta',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 }
 
 class _ThemeOptionTile extends StatelessWidget {

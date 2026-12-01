@@ -138,8 +138,8 @@ class _MainBottomNavState extends State<MainBottomNav> {
         ? Colors.white.withValues(alpha: 0.78)
         : const Color(0xFF334155);
     final glowColor = isDark
-        ? AppColors.primary.withValues(alpha: 0.24)
-        : Colors.white.withValues(alpha: 0.55);
+        ? AppColors.primary.withValues(alpha: 0.09)
+        : Colors.white.withValues(alpha: 0.18);
 
     final activePillFill = isDark
         ? AppColors.primary.withValues(alpha: 0.20)
@@ -155,7 +155,12 @@ class _MainBottomNavState extends State<MainBottomNav> {
       child: LiquidGlassLayer(
         settings: LiquidGlassSettings.ios27Regular(
           brightness: brightness,
-          tintAmount: isDark ? 0.26 : 0.18,
+          tintAmount: isDark ? 0.48 : 0.42,
+        ).copyWith(
+          highlight: isDark ? 0.26 : 0.30,
+          refractionHeight: 14.0,
+          refractionAmount: 30.0,
+          contourStrength: isDark ? 0.58 : 0.34,
         ),
         defaultAppearance: LiquidGlassAppearance.ios27Regular(
           brightness: brightness,
@@ -178,7 +183,7 @@ class _MainBottomNavState extends State<MainBottomNav> {
                     child: GlassGlowLayer(
                       child: GlassGlow(
                         glowColor: glowColor,
-                        glowRadius: 1.15,
+                        glowRadius: 0.85,
                         child: SizedBox(
                           height: _barHeight,
                           child: LayoutBuilder(
@@ -237,13 +242,13 @@ class _MainBottomNavState extends State<MainBottomNav> {
                                                 colors: isDark
                                                     ? [
                                                         Colors.white.withValues(
-                                                          alpha: 0.10,
+                                                          alpha: 0.04,
                                                         ),
                                                         activePillFill,
                                                       ]
                                                     : [
                                                         Colors.white.withValues(
-                                                          alpha: 0.45,
+                                                          alpha: 0.16,
                                                         ),
                                                         activePillFill,
                                                       ],
@@ -489,7 +494,7 @@ class _LiquidCreateOrb extends StatelessWidget {
     final orbShadows = [
       ...shadows,
       BoxShadow(
-        color: AppColors.primary.withValues(alpha: isDark ? 0.34 : 0.24),
+        color: AppColors.primary.withValues(alpha: isDark ? 0.20 : 0.14),
         blurRadius: 18,
         offset: const Offset(0, 6),
       ),
@@ -516,8 +521,8 @@ class _LiquidCreateOrb extends StatelessWidget {
           ),
           child: GlassGlowLayer(
             child: GlassGlow(
-              glowColor: Colors.white.withValues(alpha: 0.38),
-              glowRadius: 1.25,
+              glowColor: Colors.white.withValues(alpha: 0.14),
+              glowRadius: 0.9,
               child: SizedBox.square(
                 dimension: size,
                 child: const Center(

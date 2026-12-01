@@ -88,7 +88,7 @@ class UploadServiceImpl implements UploadService {
   Future<ValidatedMediaFile> validateImage(XFile file) async {
     final size = await file.length();
     if (size > maxImageSizeBytes) {
-      throw const UploadException('Rasm hajmi 10MB dan oshmasligi kerak');
+      throw const UploadException('Rasm hajmi 15MB dan oshmasligi kerak');
     }
 
     String mimeType = lookupMimeType(file.path) ?? 'image/jpeg';

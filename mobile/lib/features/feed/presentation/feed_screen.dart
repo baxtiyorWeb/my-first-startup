@@ -30,7 +30,7 @@ class FeedScreen extends StatefulWidget {
   final ValueListenable<int>? scrollToTopSignal;
   final VoidCallback onMessagesTap;
   final VoidCallback onNotificationsTap;
-  final VoidCallback onMenuTap;
+  final ValueChanged<BuildContext> onMenuTap;
   final ValueChanged<String> onPostTap;
   final ValueChanged<Author> onAuthorTap;
 
@@ -232,11 +232,13 @@ class _FeedScreenState extends State<FeedScreen> {
             },
           ),
           const SizedBox(width: 8),
-          _AppBarCircleAction(
-            icon: Icons.menu_rounded,
-            tooltip: 'Menyu',
-            isDark: isDark,
-            onTap: widget.onMenuTap,
+          Builder(
+            builder: (menuBtnCtx) => _AppBarCircleAction(
+              icon: Icons.menu_rounded,
+              tooltip: 'Menyu',
+              isDark: isDark,
+              onTap: () => widget.onMenuTap(menuBtnCtx),
+            ),
           ),
           const SizedBox(width: 16),
         ],

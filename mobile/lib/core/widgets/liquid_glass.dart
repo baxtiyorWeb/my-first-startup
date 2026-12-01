@@ -137,17 +137,17 @@ class LiquidGlassDropdown<T> extends StatelessWidget {
 
   static const List<BoxShadow> _lightShadows = [
     BoxShadow(
-      color: Color(0x1E000000),
-      blurRadius: 26,
-      offset: Offset(0, 10),
+      color: Color(0x14000000),
+      blurRadius: 20,
+      offset: Offset(0, 8),
     ),
   ];
 
   static const List<BoxShadow> _darkShadows = [
     BoxShadow(
-      color: Color(0x5A000000),
-      blurRadius: 30,
-      offset: Offset(0, 12),
+      color: Color(0x42000000),
+      blurRadius: 24,
+      offset: Offset(0, 10),
     ),
   ];
 
@@ -192,9 +192,6 @@ class LiquidGlassDropdown<T> extends StatelessWidget {
             : Colors.black.withValues(alpha: 0.06);
         final selectedFill =
             AppColors.primary.withValues(alpha: isDark ? 0.16 : 0.12);
-        final glowColor = isDark
-            ? AppColors.primary.withValues(alpha: 0.20)
-            : Colors.white.withValues(alpha: 0.48);
 
         return Stack(
           children: [
@@ -221,7 +218,12 @@ class LiquidGlassDropdown<T> extends StatelessWidget {
                       child: LiquidGlassLayer(
                         settings: LiquidGlassSettings.ios27Regular(
                           brightness: brightness,
-                          tintAmount: isDark ? 0.34 : 0.24,
+                          tintAmount: isDark ? 0.62 : 0.56,
+                        ).copyWith(
+                          highlight: isDark ? 0.22 : 0.26,
+                          refractionHeight: 12.0,
+                          refractionAmount: 24.0,
+                          contourStrength: isDark ? 0.55 : 0.32,
                         ),
                         defaultAppearance: LiquidGlassAppearance.ios27Regular(
                           brightness: brightness,
@@ -237,13 +239,7 @@ class LiquidGlassDropdown<T> extends StatelessWidget {
                                 borderRadius: 22,
                               ),
                               shadows: isDark ? _darkShadows : _lightShadows,
-                              child: GlassGlowLayer(
-                                child: GlassGlow(
-                                  glowColor: glowColor,
-                                  glowRadius: 0.95,
-                                  child: menuChild!,
-                                ),
-                              ),
+                              child: menuChild!,
                             ),
                           ),
                         ),
