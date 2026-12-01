@@ -131,6 +131,10 @@ class PushNotificationService {
 
     try {
       await FirebaseMessaging.instance.register();
+      if (_registeredToken != null &&
+          PushStatusStore.notifier.value.kind == PushStatusKind.checking) {
+        PushStatusStore.set(const PushStatus(PushStatusKind.ready));
+      }
     } catch (error) {
       _log('register failed: $error');
       PushStatusStore.set(
@@ -149,10 +153,12 @@ class PushNotificationService {
     try {
       _tokenRefreshSub = FirebaseMessaging.instance.onRegistered.listen(
         (newToken) {
-          if (_isAuthenticated() &&
-              newToken.isNotEmpty &&
-              newToken != _registeredToken) {
-            unawaited(_registerToken(newToken));
+          if (_isAuthenticated() && newToken.isNotEmpty) {
+            if (newToken == _registeredToken) {
+              PushStatusStore.set(const PushStatus(PushStatusKind.ready));
+            } else {
+              unawaited(_registerToken(newToken));
+            }
           }
         },
         onError: (Object error) => _log('onRegistered error: $error'),

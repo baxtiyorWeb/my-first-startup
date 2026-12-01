@@ -94,6 +94,17 @@ test("resolveFirebaseConfig parses FIREBASE_SERVICE_ACCOUNT_JSON", () => {
   }
 });
 
+test("buildFcmTarget distinguishes Firebase Installation IDs from legacy registration tokens", () => {
+  assert.deepEqual(
+    fcmService.buildFcmTarget("cX9aB2dE4fG6hI8jK0lM2n"),
+    { fid: "cX9aB2dE4fG6hI8jK0lM2n" }
+  );
+  assert.deepEqual(
+    fcmService.buildFcmTarget("cX9aB2:APA91bExampleLongRegistrationToken123456"),
+    { token: "cX9aB2:APA91bExampleLongRegistrationToken123456" }
+  );
+});
+
 test("sendFcmPush gracefully returns configured=false when Firebase env is unset", async () => {
   const saved = {
     FIREBASE_SERVICE_ACCOUNT_JSON: process.env.FIREBASE_SERVICE_ACCOUNT_JSON,
@@ -108,13 +119,10 @@ test("sendFcmPush gracefully returns configured=false when Firebase env is unset
     delete process.env.FIREBASE_PRIVATE_KEY;
 
     assert.equal(fcmService.isFcmConfigured(), false);
-    const res = await fcmService.sendFcmPush({
-      userIds: ["user-1"],
-      payload: {
-        title: "Test",
-        body: "Salom",
-        link: "/dashboard/posts/p1",
-      },
+    const res = await fcmService.sendFcmPush(["user-1"], {
+      title: "Test",
+      body: "Salom",
+      link: "/dashboard/posts/p1",
     });
     assert.equal(res.success, false);
     assert.equal(res.configured, false);

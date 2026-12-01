@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "302806396899",
+    "project_id": "getters-f7eaa",
+    "storage_bucket": "getters-f7eaa.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:302806396899:android:06e35bc02875c9073bbad6",
+        "android_client_info": {
+          "package_name": "uz.kelishamizgroup.geters"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB-ENYp6j4pR1KCLQ7vLqabTzHhpW1ulW0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

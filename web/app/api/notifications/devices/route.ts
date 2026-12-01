@@ -8,7 +8,7 @@ import { db } from "@/server/db";
 import { deviceTokens } from "@/server/db/schema";
 
 const RegisterDeviceSchema = z.object({
-  token: z.string().trim().min(20, "Qurilma tokeni juda qisqa").max(4096),
+  token: z.string().trim().min(16, "Qurilma tokeni juda qisqa").max(4096),
   platform: z.enum(["android", "ios", "web"]).default("android"),
   deviceId: z.string().trim().max(128).optional(),
   appVersion: z.string().trim().max(32).optional(),

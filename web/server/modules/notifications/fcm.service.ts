@@ -159,11 +159,34 @@ async function getFcmAccessToken(
 
 function shouldPruneToken(status: number, bodyText: string): boolean {
   if (status === 404) return true;
-  return (
+  if (
     bodyText.includes("UNREGISTERED") ||
-    bodyText.includes("messaging/registration-token-not-registered") ||
-    (status === 400 && bodyText.includes("not a valid FCM registration token"))
-  );
+    bodyText.includes("messaging/registration-token-not-registered")
+  ) {
+    return true;
+  }
+  if (
+    status === 400 &&
+    (bodyText.includes("not a valid FCM") ||
+      (bodyText.includes("INVALID_ARGUMENT") && bodyText.includes("fid")))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Selects the FCM HTTP v1 `message` target key: `firebase_messaging` ^17.1.0
+ * `register()`/`onRegistered` yields a Firebase Installation ID (~22 chars,
+ * no `:`), whereas legacy registration tokens contain `:` or exceed 64 chars.
+ */
+export function buildFcmTarget(
+  identifier: string
+): { fid: string } | { token: string } {
+  if (!identifier.includes(":") && identifier.length <= 64) {
+    return { fid: identifier };
+  }
+  return { token: identifier };
 }
 
 /**
@@ -220,7 +243,7 @@ export async function sendFcmPush(
             },
             body: JSON.stringify({
               message: {
-                token,
+                ...buildFcmTarget(token),
                 notification: {
                   title: payload.title,
                   body: payload.body,
