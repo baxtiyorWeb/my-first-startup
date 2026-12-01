@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { eq, and, or, desc, asc, count, sql } from "drizzle-orm";
+import { eq, and, or, ne, desc, asc, count, sql } from "drizzle-orm";
 import { db } from "@/server/db";
 import {
   subscriptionPlans,
@@ -385,10 +385,35 @@ export async function processPaymentWebhook(params: {
       .select()
       .from(paymentTransactions)
       .where(eq(paymentTransactions.id, params.transactionId))
+      .for("update")
       .limit(1);
 
     if (!txRow) {
       throw AppError.notFound("Tranzaksiya topilmadi");
+    }
+
+    // Bind 1:1 providerTransactionId <-> transaction to prevent order_id replay
+    if (
+      txRow.providerTransactionId &&
+      txRow.providerTransactionId !== params.providerTransactionId
+    ) {
+      throw AppError.conflict("Tranzaksiya boshqa provayder buyurtmasiga biriktirilgan");
+    }
+
+    const [conflictingTx] = await tx
+      .select({ id: paymentTransactions.id })
+      .from(paymentTransactions)
+      .where(
+        and(
+          eq(paymentTransactions.provider, txRow.provider),
+          eq(paymentTransactions.providerTransactionId, params.providerTransactionId),
+          ne(paymentTransactions.id, txRow.id)
+        )
+      )
+      .limit(1);
+
+    if (conflictingTx) {
+      throw AppError.conflict("Ushbu provayder tranzaksiyasi allaqachon boshqa to‘lovga biriktirilgan");
     }
 
     // Idempotent handling for duplicate callbacks
@@ -638,11 +663,21 @@ export async function reconcileInpayPayment(params: {
     };
   }
 
+  if (remote.status === "succeeded" && typeof remote.paidAmount !== "number") {
+    return {
+      transactionId: row.id,
+      status: "pending" as PaymentStatus,
+      checkedWithProvider: true,
+      providerStatus: "unverified_amount",
+      subscriptionId: row.subscriptionId,
+    };
+  }
+
   const result = await processPaymentWebhook({
     transactionId: row.id,
     providerTransactionId: remote.id.slice(0, 160),
     status: remote.status,
-    paidAmount: remote.status === "succeeded" ? remote.paidAmount ?? row.amount : undefined,
+    paidAmount: remote.status === "succeeded" ? (remote.paidAmount ?? undefined) : undefined,
     providerStatus: remote.status,
   });
 
@@ -786,7 +821,7 @@ export async function listPaymentTransactions(params: {
     .select({
       status: paymentTransactions.status,
       count: count(),
-      amount: sql<number>`coalesce(sum(${paymentTransactions.amount}), 0)::int`,
+      amount: sql<number>`coalesce(sum(${paymentTransactions.amount}), 0)::bigint`,
     })
     .from(paymentTransactions)
     .groupBy(paymentTransactions.status);
@@ -896,6 +931,7 @@ async function activateStoreSubscription(params: {
       .select()
       .from(paymentTransactions)
       .where(eq(paymentTransactions.idempotencyKey, params.idempotencyKey))
+      .for("update")
       .limit(1);
 
     // Duplicate webhook delivery / retried sync: keep the activated subscription.
@@ -1008,6 +1044,15 @@ export async function syncRevenueCatSubscription(userId: string) {
 
 /** Applies a RevenueCat webhook event to the local entitlement state. */
 export async function handleRevenueCatWebhookEvent(event: RevenueCatWebhookEvent) {
+  // Reject sandbox test purchases in production unless explicitly enabled
+  if (
+    event.environment === "SANDBOX" &&
+    process.env.NODE_ENV === "production" &&
+    process.env.ALLOW_SANDBOX_PURCHASES !== "true"
+  ) {
+    return { ignored: true, reason: "sandbox_disabled_in_production" };
+  }
+
   // Anonymous RevenueCat ids belong to purchases made before the app logged in.
   if (!UUID_PATTERN.test(event.appUserId)) {
     return { ignored: true, reason: "anonymous_app_user" };

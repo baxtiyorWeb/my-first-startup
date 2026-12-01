@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../theme/app_colors.dart';
@@ -31,6 +32,10 @@ class _AppRichContentViewState extends State<AppRichContentView> {
 
   late String _trimmedRaw;
   late List<_RichBlock> _blocks;
+  final List<TapGestureRecognizer> _recognizers = [];
+  bool? _cachedIsDark;
+  TextStyle? _cachedBaseStyle;
+  List<Widget>? _cachedBlockWidgets;
 
   @override
   void initState() {
@@ -43,10 +48,34 @@ class _AppRichContentViewState extends State<AppRichContentView> {
     super.didUpdateWidget(oldWidget);
     if (widget.content != oldWidget.content) {
       _recomputeBlocks();
+    } else if (widget.isDark != oldWidget.isDark ||
+        widget.baseStyle != oldWidget.baseStyle) {
+      _invalidateRenderedCache();
     }
   }
 
+  @override
+  void dispose() {
+    _disposeRecognizers();
+    super.dispose();
+  }
+
+  void _disposeRecognizers() {
+    for (final recognizer in _recognizers) {
+      recognizer.dispose();
+    }
+    _recognizers.clear();
+  }
+
+  void _invalidateRenderedCache() {
+    _disposeRecognizers();
+    _cachedBlockWidgets = null;
+    _cachedIsDark = null;
+    _cachedBaseStyle = null;
+  }
+
   void _recomputeBlocks() {
+    _invalidateRenderedCache();
     _trimmedRaw = widget.content.trim();
     if (_trimmedRaw.isEmpty) {
       _blocks = const [];
@@ -71,13 +100,22 @@ class _AppRichContentViewState extends State<AppRichContentView> {
               : AppColors.textSecondaryLight,
         );
 
+    if (_cachedBlockWidgets == null ||
+        _cachedIsDark != widget.isDark ||
+        _cachedBaseStyle != defaultStyle) {
+      _disposeRecognizers();
+      _cachedIsDark = widget.isDark;
+      _cachedBaseStyle = defaultStyle;
+      _cachedBlockWidgets = _blocks
+          .map((block) => _renderBlock(block, defaultStyle))
+          .toList(growable: false);
+    }
+
     return SelectionArea(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
-        children: _blocks
-            .map((block) => _renderBlock(block, defaultStyle, context))
-            .toList(),
+        children: _cachedBlockWidgets!,
       ),
     );
   }
@@ -93,21 +131,36 @@ class _AppRichContentViewState extends State<AppRichContentView> {
 
     void flushList() {
       if (listBuffer.isNotEmpty) {
-        blocks.add(_RichBlock(type: _BlockType.list, lines: List.from(listBuffer)));
+        blocks.add(
+          _RichBlock(
+            type: _BlockType.list,
+            lineTokens: listBuffer.map(_tokenizeInline).toList(growable: false),
+          ),
+        );
         listBuffer.clear();
       }
     }
 
     void flushQuote() {
       if (quoteBuffer.isNotEmpty) {
-        blocks.add(_RichBlock(type: _BlockType.quote, lines: List.from(quoteBuffer)));
+        blocks.add(
+          _RichBlock(
+            type: _BlockType.quote,
+            tokens: _tokenizeInline(quoteBuffer.join('\n')),
+          ),
+        );
         quoteBuffer.clear();
       }
     }
 
     void flushCode() {
       if (codeBuffer.isNotEmpty) {
-        blocks.add(_RichBlock(type: _BlockType.code, lines: List.from(codeBuffer)));
+        blocks.add(
+          _RichBlock(
+            type: _BlockType.code,
+            text: codeBuffer.join('\n'),
+          ),
+        );
         codeBuffer.clear();
       }
     }
@@ -136,16 +189,29 @@ class _AppRichContentViewState extends State<AppRichContentView> {
       if (trimmed.startsWith('## ')) {
         flushList();
         flushQuote();
-        blocks.add(_RichBlock(type: _BlockType.h2, text: trimmed.substring(3).trim()));
+        blocks.add(
+          _RichBlock(
+            type: _BlockType.h2,
+            tokens: _tokenizeInline(trimmed.substring(3).trim()),
+          ),
+        );
       } else if (trimmed.startsWith('### ')) {
         flushList();
         flushQuote();
-        blocks.add(_RichBlock(type: _BlockType.h3, text: trimmed.substring(4).trim()));
+        blocks.add(
+          _RichBlock(
+            type: _BlockType.h3,
+            tokens: _tokenizeInline(trimmed.substring(4).trim()),
+          ),
+        );
       } else if (trimmed.startsWith('> ') || trimmed.startsWith('>')) {
         flushList();
-        final text = trimmed.startsWith('> ') ? trimmed.substring(2) : trimmed.substring(1);
+        final text =
+            trimmed.startsWith('> ') ? trimmed.substring(2) : trimmed.substring(1);
         quoteBuffer.add(text.trim());
-      } else if (trimmed.startsWith('• ') || trimmed.startsWith('- ') || _orderedListPrefixRegex.hasMatch(trimmed)) {
+      } else if (trimmed.startsWith('• ') ||
+          trimmed.startsWith('- ') ||
+          _orderedListPrefixRegex.hasMatch(trimmed)) {
         flushQuote();
         final itemText = trimmed.replaceFirst(_listStripPrefixRegex, '');
         listBuffer.add(itemText.trim());
@@ -155,7 +221,12 @@ class _AppRichContentViewState extends State<AppRichContentView> {
       } else {
         flushList();
         flushQuote();
-        blocks.add(_RichBlock(type: _BlockType.paragraph, text: trimmed));
+        blocks.add(
+          _RichBlock(
+            type: _BlockType.paragraph,
+            tokens: _tokenizeInline(trimmed),
+          ),
+        );
       }
     }
 
@@ -166,13 +237,13 @@ class _AppRichContentViewState extends State<AppRichContentView> {
     return blocks;
   }
 
-  Widget _renderBlock(_RichBlock block, TextStyle baseStyle, BuildContext context) {
+  Widget _renderBlock(_RichBlock block, TextStyle baseStyle) {
     switch (block.type) {
       case _BlockType.h2:
         return Padding(
           padding: const EdgeInsets.only(top: 18, bottom: 8),
           child: Text.rich(
-            TextSpan(children: _parseInlineSpans(block.text ?? '', baseStyle)),
+            TextSpan(children: _buildInlineSpans(block.tokens, baseStyle)),
             style: TextStyle(
               fontSize: 18.5,
               fontWeight: FontWeight.w800,
@@ -189,7 +260,7 @@ class _AppRichContentViewState extends State<AppRichContentView> {
         return Padding(
           padding: const EdgeInsets.only(top: 14, bottom: 6),
           child: Text.rich(
-            TextSpan(children: _parseInlineSpans(block.text ?? '', baseStyle)),
+            TextSpan(children: _buildInlineSpans(block.tokens, baseStyle)),
             style: TextStyle(
               fontSize: 16.5,
               fontWeight: FontWeight.w700,
@@ -202,7 +273,6 @@ class _AppRichContentViewState extends State<AppRichContentView> {
         );
 
       case _BlockType.quote:
-        final quoteText = block.lines.join('\n');
         return Container(
           margin: const EdgeInsets.symmetric(vertical: 10),
           padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
@@ -214,15 +284,15 @@ class _AppRichContentViewState extends State<AppRichContentView> {
               topRight: Radius.circular(10),
               bottomRight: Radius.circular(10),
             ),
-            border: const Border(
+            border: Border(
               left: BorderSide(
-                color: AppColors.primary,
+                color: AppColors.accent(widget.isDark),
                 width: 3.5,
               ),
             ),
           ),
           child: Text.rich(
-            TextSpan(children: _parseInlineSpans(quoteText, baseStyle)),
+            TextSpan(children: _buildInlineSpans(block.tokens, baseStyle)),
             style: TextStyle(
               fontSize: 14.5,
               fontStyle: FontStyle.italic,
@@ -239,7 +309,7 @@ class _AppRichContentViewState extends State<AppRichContentView> {
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: block.lines.map((item) {
+            children: block.lineTokens.map((itemTokens) {
               return Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Row(
@@ -250,22 +320,24 @@ class _AppRichContentViewState extends State<AppRichContentView> {
                       child: Container(
                         width: 5.5,
                         height: 5.5,
-                        decoration: const BoxDecoration(
-                          color: AppColors.primary,
+                        decoration: BoxDecoration(
+                          color: AppColors.accent(widget.isDark),
                           shape: BoxShape.circle,
                         ),
                       ),
                     ),
                     Expanded(
                       child: Text.rich(
-                        TextSpan(children: _parseInlineSpans(item, baseStyle)),
+                        TextSpan(
+                          children: _buildInlineSpans(itemTokens, baseStyle),
+                        ),
                         style: baseStyle,
                       ),
                     ),
                   ],
                 ),
               );
-            }).toList(),
+            }).toList(growable: false),
           ),
         );
 
@@ -273,23 +345,24 @@ class _AppRichContentViewState extends State<AppRichContentView> {
         return Container(
           width: double.infinity,
           margin: const EdgeInsets.symmetric(vertical: 10),
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: widget.isDark ? const Color(0xFF131720) : const Color(0xFFF1F5F9),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: widget.isDark ? AppColors.borderDark : AppColors.borderLight,
-            ),
+            color: widget.isDark
+                ? AppColors.codeSurfaceDark
+                : AppColors.codeSurfaceLight,
+            borderRadius: BorderRadius.circular(12),
           ),
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Text(
-              block.lines.join('\n'),
+              block.text ?? '',
               style: TextStyle(
                 fontFamily: 'monospace',
                 fontSize: 13,
-                height: 1.45,
-                color: widget.isDark ? const Color(0xFF81A1C1) : const Color(0xFF1E293B),
+                height: 1.48,
+                color: widget.isDark
+                    ? AppColors.codeText
+                    : AppColors.textPrimaryLight,
               ),
             ),
           ),
@@ -299,98 +372,49 @@ class _AppRichContentViewState extends State<AppRichContentView> {
         return Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: Text.rich(
-            TextSpan(children: _parseInlineSpans(block.text ?? '', baseStyle)),
+            TextSpan(children: _buildInlineSpans(block.tokens, baseStyle)),
             style: baseStyle,
           ),
         );
     }
   }
 
-  List<InlineSpan> _parseInlineSpans(String text, TextStyle baseStyle) {
+  List<_InlineToken> _tokenizeInline(String text) {
     if (text.isEmpty) return const [];
-    final spans = <InlineSpan>[];
+    final tokens = <_InlineToken>[];
     int lastEnd = 0;
 
     for (final match in _inlineRegex.allMatches(text)) {
       if (match.start > lastEnd) {
-        spans.add(TextSpan(
-          text: text.substring(lastEnd, match.start),
-          style: baseStyle,
-        ));
+        tokens.add(
+          _InlineToken.plain(text.substring(lastEnd, match.start)),
+        );
       }
 
       final matched = match.group(0)!;
       if (match.group(1) != null) {
-        // **bold**
-        final content = matched.substring(2, matched.length - 2);
-        spans.add(TextSpan(
-          text: content,
-          style: baseStyle.copyWith(
-            fontWeight: FontWeight.w800,
-            color: widget.isDark
-                ? AppColors.textPrimaryDark
-                : AppColors.textPrimaryLight,
-          ),
-        ));
+        tokens.add(
+          _InlineToken.bold(matched.substring(2, matched.length - 2)),
+        );
       } else if (match.group(2) != null) {
-        // *italic*
-        final content = matched.substring(1, matched.length - 1);
-        spans.add(TextSpan(
-          text: content,
-          style: baseStyle.copyWith(fontStyle: FontStyle.italic),
-        ));
+        tokens.add(
+          _InlineToken.italic(matched.substring(1, matched.length - 1)),
+        );
       } else if (match.group(3) != null) {
-        // `code`
-        final content = matched.substring(1, matched.length - 1);
-        spans.add(WidgetSpan(
-          alignment: PlaceholderAlignment.middle,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-            decoration: BoxDecoration(
-              color: widget.isDark
-                  ? AppColors.surfaceDarkElevated
-                  : AppColors.surfaceLightElevated,
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: Text(
-              content,
-              style: TextStyle(
-                fontFamily: 'monospace',
-                fontSize: (baseStyle.fontSize ?? 15) * 0.9,
-                color: AppColors.primary,
-              ),
-            ),
-          ),
-        ));
+        tokens.add(
+          _InlineToken.code(matched.substring(1, matched.length - 1)),
+        );
       } else if (match.group(4) != null) {
-        // [title](url)
         final linkMatch = _linkMatchRegex.firstMatch(matched);
         if (linkMatch != null) {
-          final title = linkMatch.group(1) ?? '';
-          final url = linkMatch.group(2) ?? '';
-          spans.add(WidgetSpan(
-            alignment: PlaceholderAlignment.baseline,
-            baseline: TextBaseline.alphabetic,
-            child: GestureDetector(
-              onTap: () async {
-                final uri = Uri.tryParse(url);
-                if (uri != null && await canLaunchUrl(uri)) {
-                  await launchUrl(uri, mode: LaunchMode.externalApplication);
-                }
-              },
-              child: Text(
-                title,
-                style: baseStyle.copyWith(
-                  color: AppColors.primary,
-                  decoration: TextDecoration.underline,
-                  decorationColor: AppColors.primary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+          tokens.add(
+            _InlineToken.link(
+              linkMatch.group(1) ?? '',
+              linkMatch.group(2) ?? '',
             ),
-          ));
+          );
         } else {
-          spans.add(TextSpan(text: matched, style: baseStyle));
+          tokens.add(_InlineToken.plain(matched));
         }
       }
 
@@ -398,13 +422,80 @@ class _AppRichContentViewState extends State<AppRichContentView> {
     }
 
     if (lastEnd < text.length) {
-      spans.add(TextSpan(
-        text: text.substring(lastEnd),
-        style: baseStyle,
-      ));
+      tokens.add(_InlineToken.plain(text.substring(lastEnd)));
     }
 
-    return spans;
+    return tokens;
+  }
+
+  List<InlineSpan> _buildInlineSpans(
+    List<_InlineToken> tokens,
+    TextStyle baseStyle,
+  ) {
+    if (tokens.isEmpty) return const [];
+    final accent = AppColors.accent(widget.isDark);
+    final codeSurface = AppColors.inputSurface(widget.isDark);
+    final boldColor =
+        widget.isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight;
+
+    return tokens.map<InlineSpan>((token) {
+      switch (token.kind) {
+        case _InlineKind.plain:
+          return TextSpan(text: token.text, style: baseStyle);
+        case _InlineKind.bold:
+          return TextSpan(
+            text: token.text,
+            style: baseStyle.copyWith(
+              fontWeight: FontWeight.w800,
+              color: boldColor,
+            ),
+          );
+        case _InlineKind.italic:
+          return TextSpan(
+            text: token.text,
+            style: baseStyle.copyWith(fontStyle: FontStyle.italic),
+          );
+        case _InlineKind.code:
+          return WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+              decoration: BoxDecoration(
+                color: codeSurface,
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: Text(
+                token.text,
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: (baseStyle.fontSize ?? 15) * 0.9,
+                  color: accent,
+                ),
+              ),
+            ),
+          );
+        case _InlineKind.link:
+          final url = token.url ?? '';
+          final recognizer = TapGestureRecognizer()
+            ..onTap = () async {
+              final uri = Uri.tryParse(url);
+              if (uri != null && await canLaunchUrl(uri)) {
+                await launchUrl(uri, mode: LaunchMode.externalApplication);
+              }
+            };
+          _recognizers.add(recognizer);
+          return TextSpan(
+            text: token.text,
+            recognizer: recognizer,
+            style: baseStyle.copyWith(
+              color: accent,
+              decoration: TextDecoration.underline,
+              decorationColor: accent,
+              fontWeight: FontWeight.w600,
+            ),
+          );
+      }
+    }).toList(growable: false);
   }
 }
 
@@ -417,14 +508,39 @@ enum _BlockType {
   code,
 }
 
+enum _InlineKind {
+  plain,
+  bold,
+  italic,
+  code,
+  link,
+}
+
+class _InlineToken {
+  final _InlineKind kind;
+  final String text;
+  final String? url;
+
+  const _InlineToken._(this.kind, this.text, [this.url]);
+
+  const _InlineToken.plain(String text) : this._(_InlineKind.plain, text);
+  const _InlineToken.bold(String text) : this._(_InlineKind.bold, text);
+  const _InlineToken.italic(String text) : this._(_InlineKind.italic, text);
+  const _InlineToken.code(String text) : this._(_InlineKind.code, text);
+  const _InlineToken.link(String title, String url)
+      : this._(_InlineKind.link, title, url);
+}
+
 class _RichBlock {
   final _BlockType type;
   final String? text;
-  final List<String> lines;
+  final List<_InlineToken> tokens;
+  final List<List<_InlineToken>> lineTokens;
 
   _RichBlock({
     required this.type,
     this.text,
-    this.lines = const [],
+    this.tokens = const [],
+    this.lineTokens = const [],
   });
 }

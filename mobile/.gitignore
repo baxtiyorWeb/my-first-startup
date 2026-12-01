@@ -55,4 +55,4 @@ android/*.keystore
 # Local release build config (environment-specific API URL)
 config/prod.json
 
-getters-f7eaa-firebase-adminsdk-fbsvc-9f62fab35a.json
+*-firebase-adminsdk-*.json

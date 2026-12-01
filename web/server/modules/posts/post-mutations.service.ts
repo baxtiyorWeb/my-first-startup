@@ -145,7 +145,19 @@ export async function createPost(
       return { inserted: row, syncedTags: synced };
     });
 
-    const [author] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+    const [author] = await db
+      .select({
+        id: users.id,
+        name: users.name,
+        handle: users.handle,
+        role: users.role,
+        avatarUrl: users.avatarUrl,
+        verified: users.verified,
+        intent: users.intent,
+      })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
     invalidateFeedCaches();
     invalidateTagCaches();
 
@@ -407,14 +419,26 @@ export async function recordPostView(
 
   try {
     const [post] = await db
-      .select({ id: posts.id, authorId: posts.authorId, viewsCount: posts.viewsCount })
+      .select({
+        id: posts.id,
+        authorId: posts.authorId,
+        status: posts.status,
+        viewsCount: posts.viewsCount,
+        authorIsPrivate: users.isPrivate,
+        authorIsDeactivated: users.isDeactivated,
+      })
       .from(posts)
+      .innerJoin(users, eq(posts.authorId, users.id))
       .where(and(eq(posts.id, postId), isNull(posts.deletedAt)))
       .limit(1);
 
-    if (!post) throw AppError.notFound("Post topilmadi");
-
+    if (!post || post.authorIsDeactivated) throw AppError.notFound("Post topilmadi");
     const isSelfView = viewerId === post.authorId;
+    if (post.status !== "published" && !isSelfView) throw AppError.notFound("Post topilmadi");
+    if (post.authorIsPrivate && !isSelfView && !UUID_REGEX.test(viewerId)) {
+      throw AppError.forbidden("Ushbu hisob yopiq (Private)");
+    }
+
     const cutoffMs = isSelfView ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
     const cutoffDate = new Date(Date.now() - cutoffMs);
 
@@ -443,6 +467,7 @@ export async function recordPostView(
       return row;
     });
 
+    // Only invalidate per-post detail cache (never wipe feed/shorts caches on views)
     invalidatePostCaches(postId);
     return { incremented: true, viewsCount: updated?.viewsCount ?? post.viewsCount + 1 };
   } catch (err) {

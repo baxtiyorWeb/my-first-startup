@@ -353,6 +353,7 @@ class CommunityStreamClient {
 
     final token = tokenProvider();
     if (token == null || token.isEmpty) {
+      _stopped = true;
       _setConnected(false);
       return;
     }
@@ -374,14 +375,13 @@ class CommunityStreamClient {
 
       final response = await client.send(request).timeout(_connectTimeout);
       if (connId != _connectionId || _stopped || _disposed) {
-        await response.stream.drain<void>().catchError((_) {});
+        if (connId == _connectionId) _isConnecting = false;
         client.close();
-        _isConnecting = false;
+        if (_client == client) _client = null;
         return;
       }
 
       if (response.statusCode == 401 || response.statusCode == 403) {
-        await response.stream.drain<void>().catchError((_) {});
         client.close();
         if (_client == client) _client = null;
         _isConnecting = false;
@@ -394,6 +394,8 @@ class CommunityStreamClient {
       }
 
       if (response.statusCode != 200) {
+        client.close();
+        if (_client == client) _client = null;
         throw http.ClientException(
           'Chat ulanishi rad etildi (HTTP ${response.statusCode})',
         );
@@ -406,7 +408,7 @@ class CommunityStreamClient {
       _resetHeartbeat(connId);
 
       _subscription = response.stream
-          .transform(utf8.decoder)
+          .transform(const Utf8Decoder(allowMalformed: true))
           .listen(
             (chunk) => _handleChunk(connId, chunk),
             onError: (Object _) => _handleClosed(connId),
@@ -414,8 +416,12 @@ class CommunityStreamClient {
             cancelOnError: true,
           );
     } catch (_) {
-      _isConnecting = false;
-      _handleClosed(connId);
+      if (connId == _connectionId) {
+        _isConnecting = false;
+        _handleClosed(connId);
+      } else {
+        client.close();
+      }
     }
   }
 
@@ -440,11 +446,9 @@ class CommunityStreamClient {
 
   void _handleClosed(int connId) {
     if (_disposed || connId != _connectionId) return;
+    _isConnecting = false;
     _closeConnection();
-    final wasConnected = _setConnected(false);
-    if (wasConnected) {
-      onDisconnected?.call();
-    }
+    _setConnected(false);
     if (!_stopped) _scheduleReconnect();
   }
 
@@ -477,7 +481,11 @@ class CommunityStreamClient {
   bool _setConnected(bool value) {
     if (_connected == value) return false;
     _connected = value;
-    if (value) onConnected?.call();
+    if (value) {
+      onConnected?.call();
+    } else {
+      onDisconnected?.call();
+    }
     return true;
   }
 }

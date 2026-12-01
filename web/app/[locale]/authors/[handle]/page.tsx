@@ -10,6 +10,7 @@ import { PublicNavbar } from "@/components/seo/public-navbar";
 import { PublicFooter } from "@/components/seo/public-footer";
 import { ContentCard } from "@/components/seo/content-card";
 import { UserAvatar } from "@/components/ui/user-avatar";
+import { isSafeHttpUrl, serializeJsonLd } from "@/lib/security/safe-output";
 
 export const revalidate = 120;
 
@@ -68,13 +69,18 @@ export default async function PublicAuthorPage({
   const cleanHandle = author.handle.replace(/^@/, "");
   const authorUrl = getCanonicalUrl(`/authors/${cleanHandle}`, typedLocale);
 
+  const safeAuthorWebsite =
+    author.website && isSafeHttpUrl(author.website, { allowRelative: false })
+      ? author.website
+      : null;
+
   const sameAs = [
     author.socialLinks.github,
     author.socialLinks.linkedin,
     author.socialLinks.twitter,
     author.socialLinks.website,
-    author.website,
-  ].filter((v): v is string => Boolean(v && v.startsWith("http")));
+    safeAuthorWebsite,
+  ].filter((v): v is string => Boolean(v && isSafeHttpUrl(v, { allowRelative: false })));
 
   const personSchema = generatePersonSchema({
     name: author.name,
@@ -96,11 +102,11 @@ export default async function PublicAuthorPage({
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#000000] text-slate-900 dark:text-slate-100">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(personSchema) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(personSchema) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbSchema) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbSchema) }}
       />
 
       <PublicNavbar />
@@ -147,15 +153,15 @@ export default async function PublicAuthorPage({
                     {author.location}
                   </span>
                 )}
-                {author.website && (
+                {safeAuthorWebsite && (
                   <a
-                    href={author.website}
+                    href={safeAuthorWebsite}
                     target="_blank"
-                    rel="noopener noreferrer"
+                    rel="noopener noreferrer nofollow"
                     className="inline-flex items-center gap-1 hover:text-[#2dd4bf]"
                   >
                     <Globe className="w-3.5 h-3.5" />
-                    {author.website.replace(/^https?:\/\//, "")}
+                    {safeAuthorWebsite.replace(/^https?:\/\//, "")}
                   </a>
                 )}
                 <span className="inline-flex items-center gap-1">

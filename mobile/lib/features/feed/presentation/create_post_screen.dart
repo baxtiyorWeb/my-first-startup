@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/network/upload_service.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/keyboard_inset_padding.dart';
 import '../../auth/data/auth_controller.dart';
@@ -352,55 +353,51 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                   sliver: SliverList.list(
                     children: [
                       const SizedBox(height: 8),
-                      RepaintBoundary(
-                        child: ValueListenableBuilder<PostVisibilityOption>(
-                          valueListenable: _visibilityNotifier,
-                          builder: (context, visibility, _) {
-                            return CreatePostAuthorRow(
-                              userName: currentUser.name,
-                              userAvatarUrl: currentUser.avatarUrl,
-                              userHandle: currentUser.handle,
-                              selectedVisibility: visibility,
-                              isDark: isDark,
-                              onVisibilityChanged: (opt) =>
-                                  _visibilityNotifier.value = opt,
-                            );
-                          },
-                        ),
+                      ValueListenableBuilder<PostVisibilityOption>(
+                        valueListenable: _visibilityNotifier,
+                        builder: (context, visibility, _) {
+                          return CreatePostAuthorRow(
+                            userName: currentUser.name,
+                            userAvatarUrl: currentUser.avatarUrl,
+                            userHandle: currentUser.handle,
+                            selectedVisibility: visibility,
+                            isDark: isDark,
+                            onVisibilityChanged: (opt) =>
+                                _visibilityNotifier.value = opt,
+                          );
+                        },
                       ),
                       const SizedBox(height: 16),
-                      RepaintBoundary(
-                        child: TextField(
-                          key: const ValueKey('create_post_content_field'),
-                          controller: _contentController,
-                          focusNode: _contentFocusNode,
-                          maxLines: null,
-                          minLines: 7,
-                          maxLength: _maxContentLength,
-                          cursorColor: AppColors.primary,
-                          style: TextStyle(
+                      TextField(
+                        key: const ValueKey('create_post_content_field'),
+                        controller: _contentController,
+                        focusNode: _contentFocusNode,
+                        maxLines: null,
+                        minLines: 7,
+                        maxLength: _maxContentLength,
+                        cursorColor: AppColors.primary,
+                        style: TextStyle(
+                          fontSize: 16,
+                          height: 1.5,
+                          color: isDark
+                              ? AppColors.textPrimaryDark
+                              : AppColors.textPrimaryLight,
+                        ),
+                        decoration: InputDecoration(
+                          hintText:
+                              'Nima haqida ulashmoqchisiz? (fikrlar, yangiliklar, g\'oyalar...)',
+                          hintStyle: TextStyle(
                             fontSize: 16,
-                            height: 1.5,
                             color: isDark
-                                ? AppColors.textPrimaryDark
-                                : AppColors.textPrimaryLight,
+                                ? AppColors.textMutedDark
+                                : AppColors.textMutedLight,
                           ),
-                          decoration: InputDecoration(
-                            hintText:
-                                'Nima haqida ulashmoqchisiz? (fikrlar, yangiliklar, g\'oyalar...)',
-                            hintStyle: TextStyle(
-                              fontSize: 16,
-                              color: isDark
-                                  ? AppColors.textMutedDark
-                                  : AppColors.textMutedLight,
-                            ),
-                            filled: false,
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                            contentPadding: EdgeInsets.zero,
-                            counterText: '',
-                          ),
+                          filled: false,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          contentPadding: EdgeInsets.zero,
+                          counterText: '',
                         ),
                       ),
                       Align(
@@ -429,51 +426,47 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                         ),
                       ),
                       Divider(
-                        color:
-                            isDark ? AppColors.borderDark : AppColors.borderLight,
-                        height: 1,
+                        color: AppColors.hairline(isDark),
+                        height: AppSizes.borderHairline,
+                        thickness: AppSizes.borderHairline,
                       ),
                       const SizedBox(height: 18),
-                      RepaintBoundary(
-                        child: ValueListenableBuilder<List<DraftMediaItem>>(
-                          valueListenable: _mediaItemsNotifier,
-                          builder: (context, mediaItems, _) {
-                            return ValueListenableBuilder<bool>(
-                              valueListenable: _isSubmittingNotifier,
-                              builder: (context, isSubmitting, _) {
-                                return CreatePostMediaSection(
-                                  mediaItems: mediaItems,
-                                  isSubmitting: isSubmitting,
-                                  isDark: isDark,
-                                  onPickGallery: _pickFromGallery,
-                                  onPickCamera: _pickFromCamera,
-                                  onPickVideo: _pickVideo,
-                                  onRemoveAt: (idx) {
-                                    final next =
-                                        List<DraftMediaItem>.from(mediaItems)
-                                          ..removeAt(idx);
-                                    _mediaItemsNotifier.value = next;
-                                  },
-                                );
-                              },
-                            );
-                          },
-                        ),
+                      ValueListenableBuilder<List<DraftMediaItem>>(
+                        valueListenable: _mediaItemsNotifier,
+                        builder: (context, mediaItems, _) {
+                          return ValueListenableBuilder<bool>(
+                            valueListenable: _isSubmittingNotifier,
+                            builder: (context, isSubmitting, _) {
+                              return CreatePostMediaSection(
+                                mediaItems: mediaItems,
+                                isSubmitting: isSubmitting,
+                                isDark: isDark,
+                                onPickGallery: _pickFromGallery,
+                                onPickCamera: _pickFromCamera,
+                                onPickVideo: _pickVideo,
+                                onRemoveAt: (idx) {
+                                  final next =
+                                      List<DraftMediaItem>.from(mediaItems)
+                                        ..removeAt(idx);
+                                  _mediaItemsNotifier.value = next;
+                                },
+                              );
+                            },
+                          );
+                        },
                       ),
                       const SizedBox(height: 24),
-                      RepaintBoundary(
-                        child: ValueListenableBuilder<List<TagItem>>(
-                          valueListenable: _selectedTagsNotifier,
-                          builder: (context, selectedTags, _) {
-                            return DynamicTagSelector(
-                              controller: _tagsController,
-                              selectedTags: selectedTags,
-                              focusNode: _tagFocusNode,
-                              onChanged: (next) =>
-                                  _selectedTagsNotifier.value = List.of(next),
-                            );
-                          },
-                        ),
+                      ValueListenableBuilder<List<TagItem>>(
+                        valueListenable: _selectedTagsNotifier,
+                        builder: (context, selectedTags, _) {
+                          return DynamicTagSelector(
+                            controller: _tagsController,
+                            selectedTags: selectedTags,
+                            focusNode: _tagFocusNode,
+                            onChanged: (next) =>
+                                _selectedTagsNotifier.value = List.of(next),
+                          );
+                        },
                       ),
                       const SizedBox(height: 24),
                     ],

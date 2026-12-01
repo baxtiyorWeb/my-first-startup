@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --test server/__tests__/*.test.mjs",
+    "db:migrate:security-perf": "node server/db/migrate-security-perf.mjs"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.2",

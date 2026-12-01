@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../feed/models/author.dart';
 import '../models/conversation.dart';
@@ -35,6 +36,15 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
   final Map<String, bool> _typingByConv = {};
   final Map<String, Timer> _typingTimers = {};
 
+  final ValueNotifier<int> _conversationsVersion = ValueNotifier<int>(0);
+  final Map<String, ValueNotifier<int>> _headerVersions = {};
+  final Map<String, ValueNotifier<int>> _messagesVersions = {};
+
+  int _userEpoch = 0;
+  Future<void>? _conversationsInFlight;
+  final Map<String, Future<void>> _messagesInFlight = {};
+  final Map<String, Future<Conversation>> _openConvInFlight = {};
+
   bool _isLoading = false;
   bool _hasConnectedOnce = false;
   String? _errorMessage;
@@ -63,6 +73,14 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
   String? get lastSendError => _lastSendError;
   bool get isLive => stream?.isConnected ?? false;
   int get totalUnreadCount => _totalUnreadCount;
+  String? get activeConversationId => _activeConversationId;
+  ValueListenable<int> get conversationsListenable => _conversationsVersion;
+
+  ValueListenable<int> headerListenableFor(String conversationId) =>
+      _headerVersions.putIfAbsent(conversationId, () => ValueNotifier<int>(0));
+
+  ValueListenable<int> messagesListenableFor(String conversationId) =>
+      _messagesVersions.putIfAbsent(conversationId, () => ValueNotifier<int>(0));
 
   bool isPeerTyping(String conversationId) =>
       _typingByConv[conversationId] ?? false;
@@ -107,6 +125,14 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
       _messagesByConv.remove(evictKey);
       _unmodifiableMessageViews.remove(evictKey);
       _peerLastReadAt.remove(evictKey);
+      final headerN = _headerVersions[evictKey];
+      if (headerN != null && !headerN.hasListeners) {
+        _headerVersions.remove(evictKey)?.dispose();
+      }
+      final msgN = _messagesVersions[evictKey];
+      if (msgN != null && !msgN.hasListeners) {
+        _messagesVersions.remove(evictKey)?.dispose();
+      }
     }
   }
 
@@ -114,7 +140,7 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     if (_errorMessage == null && _lastSendError == null) return;
     _errorMessage = null;
     _lastSendError = null;
-    _emit();
+    _emitAll();
   }
 
   /// Marks which chat is on screen, so incoming messages for it are not
@@ -134,6 +160,10 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     _currentUserId = userId;
 
     if (changed) {
+      _userEpoch++;
+      _conversationsInFlight = null;
+      _messagesInFlight.clear();
+      _openConvInFlight.clear();
       _conversations.clear();
       _rebuildConversationIndices();
       _messagesByConv.clear();
@@ -144,42 +174,63 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
       _hasConnectedOnce = false;
       _errorMessage = null;
     }
-    _emit();
+    _emitAll();
 
     if (userId == null || userId.isEmpty) {
       stopLiveUpdates();
       return;
     }
 
+    final epoch = _userEpoch;
     await loadConversations();
+    if (_disposed || epoch != _userEpoch) return;
     startLiveUpdates();
   }
 
   // ---------------------------------------------------------------- loading
 
-  Future<void> loadConversations() async {
+  Future<void> loadConversations() {
     final repo = repository;
-    if (repo == null || _currentUserId == null) return;
+    if (repo == null || _currentUserId == null) {
+      return Future<void>.value();
+    }
+    if (_conversationsInFlight != null) {
+      return _conversationsInFlight!;
+    }
+    final epoch = _userEpoch;
+    final future = _doLoadConversations(repo, epoch);
+    _conversationsInFlight = future;
+    future.whenComplete(() {
+      if (identical(_conversationsInFlight, future)) {
+        _conversationsInFlight = null;
+      }
+    });
+    return future;
+  }
 
+  Future<void> _doLoadConversations(
+    MessagesRepository repo,
+    int epoch,
+  ) async {
     if (_conversations.isEmpty) {
       _isLoading = true;
-      _emit();
+      _emitList();
     }
     try {
       final remote = await repo.getConversations();
-      if (_disposed) return;
+      if (_disposed || epoch != _userEpoch) return;
       _conversations
         ..clear()
         ..addAll(remote);
       _rebuildConversationIndices();
       _errorMessage = null;
     } catch (e) {
-      if (_disposed) return;
+      if (_disposed || epoch != _userEpoch) return;
       _errorMessage = e.toString();
     } finally {
-      if (!_disposed) {
+      if (!_disposed && epoch == _userEpoch) {
         _isLoading = false;
-        _emit();
+        _emitAll();
       }
     }
   }
@@ -191,14 +242,37 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> loadMessages(
     String conversationId, {
     bool forceRefresh = false,
-  }) async {
+  }) {
     final repo = repository;
-    if (repo == null || conversationId.isEmpty) return;
-    if (!forceRefresh && _messagesByConv.containsKey(conversationId)) return;
+    if (repo == null || conversationId.isEmpty) {
+      return Future<void>.value();
+    }
+    if (!forceRefresh && _messagesByConv.containsKey(conversationId)) {
+      return Future<void>.value();
+    }
+    final existingFlight = _messagesInFlight[conversationId];
+    if (existingFlight != null) {
+      return existingFlight;
+    }
+    final epoch = _userEpoch;
+    final future = _doLoadMessages(repo, conversationId, epoch);
+    _messagesInFlight[conversationId] = future;
+    future.whenComplete(() {
+      if (identical(_messagesInFlight[conversationId], future)) {
+        _messagesInFlight.remove(conversationId);
+      }
+    });
+    return future;
+  }
 
+  Future<void> _doLoadMessages(
+    MessagesRepository repo,
+    String conversationId,
+    int epoch,
+  ) async {
     try {
       final page = await repo.getMessages(conversationId);
-      if (_disposed) return;
+      if (_disposed || epoch != _userEpoch) return;
       final prevReadAt = _peerLastReadAt[conversationId];
       _peerLastReadAt[conversationId] = page.peerLastReadAt;
 
@@ -229,11 +303,11 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
 
       _messagesByConv[conversationId] = merged;
       _invalidateMessagesView(conversationId);
-      _emit();
+      _emitFor(conversationId, messages: true);
     } catch (e) {
-      if (_disposed) return;
+      if (_disposed || epoch != _userEpoch) return;
       _errorMessage = e.toString();
-      _emit();
+      _emitFor(conversationId, list: true, messages: true);
     }
   }
 
@@ -258,7 +332,7 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     if (idx != -1 && _conversations[idx].unreadCount > 0) {
       _conversations[idx] = _conversations[idx].copyWith(unreadCount: 0);
       _rebuildConversationIndices();
-      _emit();
+      _emitFor(conversationId, list: true, header: true);
     }
 
     try {
@@ -287,11 +361,11 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
       _syncMissedMessages();
     }
     _hasConnectedOnce = true;
-    _emit();
+    _emitAll();
   }
 
   void _handleStreamDisconnected() {
-    _emit();
+    _emitAll();
   }
 
   void _handleStreamEvent(String type, Map<String, dynamic> data) {
@@ -330,7 +404,7 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
       if (changed) _rebuildConversationIndices();
     }
     _lastSyncAt ??= DateTime.now();
-    if (changed) _emit();
+    if (changed) _emitAll();
   }
 
   void _onMessageNew(Map<String, dynamic> data) {
@@ -346,7 +420,7 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     );
     _bumpConversation(conversationId, incoming.text, incrementUnread: !mine);
     _touchSyncCursor(incoming.createdAt);
-    _emit();
+    _emitFor(conversationId, list: true, messages: true);
   }
 
   void _onMessageRead(Map<String, dynamic> data) {
@@ -373,7 +447,7 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (changed) {
       _invalidateMessagesView(conversationId);
-      _emit();
+      _emitFor(conversationId, messages: true);
     }
   }
 
@@ -382,17 +456,22 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     if (userId.isEmpty) return;
     final isOnline = data['status']?.toString() == 'online';
 
-    var changed = false;
+    final affectedConvIds = <String>[];
     for (var i = 0; i < _conversations.length; i++) {
       final conv = _conversations[i];
       if (conv.peer.id == userId && conv.isOnline != isOnline) {
         _conversations[i] = conv.copyWith(isOnline: isOnline);
-        changed = true;
+        affectedConvIds.add(conv.id);
       }
     }
-    if (changed) {
+    if (affectedConvIds.isNotEmpty) {
       _rebuildConversationIndices();
-      _emit();
+      if (_disposed) return;
+      _conversationsVersion.value++;
+      for (final cid in affectedConvIds) {
+        _headerVersions[cid]?.value++;
+      }
+      notifyListeners();
     }
   }
 
@@ -415,12 +494,12 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
       _typingTimers[conversationId] = Timer(const Duration(seconds: 5), () {
         _typingTimers.remove(conversationId);
         if (_typingByConv.remove(conversationId) != null) {
-          _emit();
+          _emitFor(conversationId, list: true, header: true);
         }
       });
     }
     if (wasTyping != isTyping) {
-      _emit();
+      _emitFor(conversationId, list: true, header: true);
     }
   }
 
@@ -428,16 +507,22 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     final repo = repository;
     final since = _lastSyncAt;
     if (repo == null || since == null) return;
+    final epoch = _userEpoch;
 
     try {
       final missed =
           await repo.syncMissedMessages(since.toUtc().toIso8601String());
-      if (_disposed || missed.isEmpty) return;
+      if (_disposed || epoch != _userEpoch || missed.isEmpty) return;
 
+      final affected = <String>{};
       for (final message in missed) {
         if (message.conversationId.isEmpty) continue;
         _upsertMessage(message.conversationId, message);
         _touchSyncCursor(message.createdAt);
+        affected.add(message.conversationId);
+      }
+      for (final cid in affected) {
+        _messagesVersions[cid]?.value++;
       }
       await loadConversations();
     } catch (_) {
@@ -470,7 +555,7 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     _invalidateMessagesView(conversationId);
     _bumpConversation(conversationId, clean, incrementUnread: false);
     _lastSendError = null;
-    _emit();
+    _emitFor(conversationId, list: true, messages: true);
 
     return _deliver(conversationId, tempId);
   }
@@ -486,7 +571,7 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     list[idx] = list[idx].copyWith(isPending: true, isFailed: false);
     _invalidateMessagesView(conversationId);
     _lastSendError = null;
-    _emit();
+    _emitFor(conversationId, messages: true);
     return _deliver(conversationId, messageId);
   }
 
@@ -498,6 +583,7 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     final idx = list.indexWhere((m) => m.id == tempId);
     if (idx < 0) return false;
     final pending = list[idx];
+    final epoch = _userEpoch;
 
     try {
       final saved = await repo.sendMessage(
@@ -505,7 +591,7 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
         pending.text,
         clientMessageId: pending.clientMessageId ?? tempId,
       );
-      if (_disposed) return false;
+      if (_disposed || epoch != _userEpoch) return false;
       final currentList = _messagesByConv[conversationId];
       if (currentList != null) {
         final at = currentList.indexWhere(
@@ -521,10 +607,10 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
         }
         _invalidateMessagesView(conversationId);
       }
-      _emit();
+      _emitFor(conversationId, messages: true);
       return true;
     } catch (e) {
-      if (_disposed) return false;
+      if (_disposed || epoch != _userEpoch) return false;
       final currentList = _messagesByConv[conversationId];
       if (currentList != null) {
         final at = currentList.indexWhere((m) => m.id == tempId);
@@ -535,7 +621,7 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
         }
       }
       _lastSendError = e.toString();
-      _emit();
+      _emitFor(conversationId, messages: true);
       return false;
     }
   }
@@ -560,12 +646,30 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
       throw StateError('Messaging is not configured');
     }
 
-    final conversation = await repo.getOrCreateDirectConversation(cleanHandle);
-    _conversations.removeWhere((c) => c.id == conversation.id);
-    _conversations.insert(0, conversation);
-    _rebuildConversationIndices();
-    _emit();
-    return conversation;
+    final existingFlight = _openConvInFlight[cleanHandle];
+    if (existingFlight != null) {
+      return existingFlight;
+    }
+
+    final epoch = _userEpoch;
+    final future = () async {
+      final conversation = await repo.getOrCreateDirectConversation(cleanHandle);
+      if (!_disposed && epoch == _userEpoch) {
+        _conversations.removeWhere((c) => c.id == conversation.id);
+        _conversations.insert(0, conversation);
+        _rebuildConversationIndices();
+        _emitList();
+      }
+      return conversation;
+    }();
+
+    _openConvInFlight[cleanHandle] = future;
+    future.whenComplete(() {
+      if (identical(_openConvInFlight[cleanHandle], future)) {
+        _openConvInFlight.remove(cleanHandle);
+      }
+    });
+    return future;
   }
 
   // ------------------------------------------------------------- internals
@@ -646,8 +750,34 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     _typingByConv.clear();
   }
 
-  void _emit() {
+  void _emitList() {
     if (_disposed) return;
+    _conversationsVersion.value++;
+    notifyListeners();
+  }
+
+  void _emitFor(
+    String conversationId, {
+    bool list = false,
+    bool header = false,
+    bool messages = false,
+  }) {
+    if (_disposed) return;
+    if (list) _conversationsVersion.value++;
+    if (header) _headerVersions[conversationId]?.value++;
+    if (messages) _messagesVersions[conversationId]?.value++;
+    notifyListeners();
+  }
+
+  void _emitAll() {
+    if (_disposed) return;
+    _conversationsVersion.value++;
+    for (final n in _headerVersions.values) {
+      n.value++;
+    }
+    for (final n in _messagesVersions.values) {
+      n.value++;
+    }
     notifyListeners();
   }
 
@@ -673,6 +803,15 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
         WidgetsBinding.instance.removeObserver(this);
       } catch (_) {}
     }
+    _conversationsVersion.dispose();
+    for (final n in _headerVersions.values) {
+      n.dispose();
+    }
+    _headerVersions.clear();
+    for (final n in _messagesVersions.values) {
+      n.dispose();
+    }
+    _messagesVersions.clear();
     stream?.dispose();
     super.dispose();
   }

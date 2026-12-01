@@ -13,7 +13,7 @@ import 'post_media_section.dart';
 
 export 'post_grid_card.dart';
 
-class PostCard extends StatelessWidget {
+class PostCard extends StatefulWidget {
   final Post post;
   final FeedController feedController;
   final AuthController authController;
@@ -31,128 +31,158 @@ class PostCard extends StatelessWidget {
     this.onTagTap,
   });
 
+  @override
+  State<PostCard> createState() => _PostCardState();
+}
+
+class _PostCardState extends State<PostCard> {
+  String? _cachedContent;
+  List<String>? _cachedTags;
+  int _cachedTagItemsLen = -1;
+  String? _cachedTopic;
+  String? _cachedStage;
+  late String _cleanContent;
+  late List<String> _fallbackTags;
+
   bool get _isOwnPost =>
-      post.author.id == authController.currentUser.id ||
-      post.author.handle == authController.currentUser.handle;
+      widget.post.author.id == widget.authController.currentUser.id ||
+      widget.post.author.handle == widget.authController.currentUser.handle;
+
+  void _syncDerivedText(Post resolved) {
+    if (_cachedContent != resolved.content) {
+      _cachedContent = resolved.content;
+      _cleanContent = ContentUtils.stripHtml(resolved.content);
+      _cachedTopic = null; // Force fallback tag check if content changed.
+    }
+    if (resolved.tagItems.isNotEmpty) {
+      _fallbackTags = const <String>[];
+      _cachedTagItemsLen = resolved.tagItems.length;
+      return;
+    }
+    if (_cachedTagItemsLen != 0 ||
+        !identical(_cachedTags, resolved.tags) ||
+        _cachedTopic != resolved.topic ||
+        _cachedStage != resolved.projectStage) {
+      _cachedTagItemsLen = 0;
+      _cachedTags = resolved.tags;
+      _cachedTopic = resolved.topic;
+      _cachedStage = resolved.projectStage;
+      _fallbackTags = ContentUtils.extractDisplayTags(
+        explicitTags: resolved.tags,
+        content: _cleanContent,
+        topic: resolved.topic,
+        projectStage: resolved.projectStage,
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final resolved = feedController.resolvePost(post);
-    final cleanContent = ContentUtils.stripHtml(resolved.content);
-    final fallbackTags = resolved.tagItems.isEmpty
-        ? ContentUtils.extractDisplayTags(
-            explicitTags: resolved.tags,
-            content: cleanContent,
-            topic: resolved.topic,
-            projectStage: resolved.projectStage,
-          )
-        : const <String>[];
-    final borderColor = isDark ? AppColors.borderDark : AppColors.borderLight;
+    final resolved = widget.feedController.resolvePost(widget.post);
+    _syncDerivedText(resolved);
+    final cleanContent = _cleanContent;
+    final fallbackTags = _fallbackTags;
+    final hairline = AppColors.hairline(isDark);
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
-        border: Border(
-          top: BorderSide(color: borderColor, width: 1),
-          bottom: BorderSide(color: borderColor, width: 1),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            PostAuthorHeader(
-              post: resolved,
-              cleanContent: cleanContent,
-              isOwnPost: _isOwnPost,
-              isDark: isDark,
-              feedController: feedController,
-              authController: authController,
-              onAuthorTap: onAuthorTap,
-            ),
-            GestureDetector(
-              onTap: onPostTap,
-              behavior: HitTestBehavior.opaque,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (resolved.title != null && resolved.title!.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
-                      child: Text(
-                        resolved.title!,
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          height: 1.3,
-                          letterSpacing: -0.2,
-                          color: isDark
-                              ? AppColors.textPrimaryDark
-                              : AppColors.textPrimaryLight,
-                        ),
+    return ColoredBox(
+      color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SizedBox(height: 6),
+          PostAuthorHeader(
+            post: resolved,
+            cleanContent: cleanContent,
+            isOwnPost: _isOwnPost,
+            isDark: isDark,
+            feedController: widget.feedController,
+            authController: widget.authController,
+            onAuthorTap: widget.onAuthorTap,
+          ),
+          GestureDetector(
+            onTap: widget.onPostTap,
+            behavior: HitTestBehavior.opaque,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (resolved.title != null && resolved.title!.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                    child: Text(
+                      resolved.title!,
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        height: 1.28,
+                        letterSpacing: -0.25,
+                        color: isDark
+                            ? AppColors.textPrimaryDark
+                            : AppColors.textPrimaryLight,
                       ),
                     ),
-                  _ExpandablePostBody(
-                    cleanContent: cleanContent,
-                    isDark: isDark,
                   ),
-                ],
-              ),
-            ),
-            PostMediaSection(post: resolved, isDark: isDark),
-            if (resolved.tagItems.isNotEmpty || fallbackTags.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: resolved.tagItems.isNotEmpty
-                      ? resolved.tagItems
-                          .map((t) => _TagPill(
-                                label: '#${t.name}',
-                                isDark: isDark,
-                                onTap: onTagTap != null
-                                    ? () => onTagTap!(t.slug)
-                                    : null,
-                              ))
-                          .toList()
-                      : fallbackTags
-                          .map((tag) => _TagPill(
-                                label: tag,
-                                isDark: isDark,
-                                onTap: onTagTap != null
-                                    ? () => onTagTap!(
-                                          tag.replaceFirst('#', ''),
-                                        )
-                                    : null,
-                              ))
-                          .toList(),
+                _ExpandablePostBody(
+                  cleanContent: cleanContent,
+                  isDark: isDark,
                 ),
-              ),
-            const SizedBox(height: 10),
-            Divider(color: borderColor, height: 1),
+              ],
+            ),
+          ),
+          PostMediaSection(post: resolved, isDark: isDark),
+          if (resolved.tagItems.isNotEmpty || fallbackTags.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
-              child: PostInlineActionBar(
-                post: resolved,
-                feedController: feedController,
-                onCommentTap: () => DiscussionBottomSheet.show(
-                  context,
-                  post: resolved,
-                  feedController: feedController,
-                  currentAuthor: authController.currentAuthor,
-                  apiClient: authController.apiClient,
-                ),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: resolved.tagItems.isNotEmpty
+                    ? resolved.tagItems
+                        .map((t) => _TagPill(
+                              label: '#${t.name}',
+                              isDark: isDark,
+                              onTap: widget.onTagTap != null
+                                  ? () => widget.onTagTap!(t.slug)
+                                  : null,
+                            ))
+                        .toList(growable: false)
+                    : fallbackTags
+                        .map((tag) => _TagPill(
+                              label: tag,
+                              isDark: isDark,
+                              onTap: widget.onTagTap != null
+                                  ? () => widget.onTagTap!(
+                                        tag.replaceFirst('#', ''),
+                                      )
+                                  : null,
+                            ))
+                        .toList(growable: false),
               ),
             ),
-            Container(
-              height: 8,
-              color: isDark ? AppColors.backgroundDark : AppColors.backgroundLight,
+          const SizedBox(height: 4),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
+            child: PostInlineActionBar(
+              post: resolved,
+              feedController: widget.feedController,
+              onCommentTap: () => DiscussionBottomSheet.show(
+                context,
+                post: resolved,
+                feedController: widget.feedController,
+                currentAuthor: widget.authController.currentAuthor,
+                apiClient: widget.authController.apiClient,
+              ),
             ),
-          ],
-        ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Divider(
+              height: 1,
+              thickness: AppSizes.borderHairline,
+              color: hairline,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -189,7 +219,7 @@ class _ExpandablePostBodyState extends State<_ExpandablePostBody> {
     final isLongContent = widget.cleanContent.length > 200;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -200,24 +230,24 @@ class _ExpandablePostBodyState extends State<_ExpandablePostBody> {
                 ? null
                 : (isLongContent ? TextOverflow.ellipsis : null),
             style: TextStyle(
-              fontSize: 13.5,
-              height: 1.5,
+              fontSize: 14.5,
+              height: 1.48,
               color: widget.isDark
                   ? AppColors.textSecondaryDark
-                  : AppColors.textSecondaryLight,
+                  : AppColors.textPrimaryLight,
             ),
           ),
           if (isLongContent)
             GestureDetector(
               onTap: () => setState(() => _isExpanded = !_isExpanded),
               child: Padding(
-                padding: const EdgeInsets.only(top: 4),
+                padding: const EdgeInsets.only(top: 5),
                 child: Text(
                   _isExpanded ? 'Yashirish' : 'Ko\'proq o\'qish',
-                  style: const TextStyle(
-                    fontSize: 12.5,
+                  style: TextStyle(
+                    fontSize: 13.5,
                     fontWeight: FontWeight.w600,
-                    color: AppColors.primary,
+                    color: AppColors.accent(widget.isDark),
                   ),
                 ),
               ),
@@ -238,21 +268,17 @@ class _TagPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pill = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
       decoration: BoxDecoration(
-        color: isDark
-            ? AppColors.surfaceDarkElevated
-            : AppColors.surfaceLightElevated,
+        color: AppColors.accentSurface(isDark),
         borderRadius: BorderRadius.circular(AppTheme.radiusFull),
       ),
       child: Text(
         label,
         style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w500,
-          color: isDark
-              ? AppColors.textSecondaryDark
-              : AppColors.textSecondaryLight,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: AppColors.accent(isDark),
         ),
       ),
     );

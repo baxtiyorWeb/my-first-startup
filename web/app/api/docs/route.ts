@@ -1,10 +1,23 @@
-import { NextResponse } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
 import { openApiSpec } from "@/server/openapi/spec";
+import { enforceAdminGuard } from "@/server/common/admin-guard";
+import { serializeJsonLd } from "@/server/common/security";
 
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
+  const isProduction = process.env.NODE_ENV === "production";
+  if (isProduction) {
+    if (process.env.ENABLE_API_DOCS !== "true") {
+      return NextResponse.json({ success: false, error: "Not found" }, { status: 404 });
+    }
+    const guardResponse = await enforceAdminGuard(req);
+    if (guardResponse) return guardResponse;
+  }
+
   const url = new URL(req.url);
   if (url.searchParams.get("format") === "json") {
-    return NextResponse.json(openApiSpec);
+    return NextResponse.json(openApiSpec, {
+      headers: { "Cache-Control": "private, no-store" },
+    });
   }
 
   const html = `<!DOCTYPE html>
@@ -47,7 +60,7 @@ export async function GET(req: Request) {
   <script>
     window.onload = () => {
       window.ui = SwaggerUIBundle({
-        spec: ${JSON.stringify(openApiSpec)},
+        spec: ${serializeJsonLd(openApiSpec)},
         dom_id: '#swagger-ui',
         deepLinking: true,
         presets: [
@@ -64,6 +77,7 @@ export async function GET(req: Request) {
   return new NextResponse(html, {
     headers: {
       "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "private, no-store",
     },
   });
 }

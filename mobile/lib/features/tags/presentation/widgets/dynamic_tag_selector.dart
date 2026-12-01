@@ -200,9 +200,7 @@ class _DynamicTagSelectorState extends State<DynamicTagSelector> {
               },
             ),
             filled: true,
-            fillColor: isDark
-                ? AppColors.surfaceDarkElevated
-                : AppColors.surfaceLightElevated,
+            fillColor: AppColors.inputSurface(isDark),
             contentPadding: const EdgeInsets.symmetric(
               horizontal: 14,
               vertical: 11,
@@ -213,17 +211,13 @@ class _DynamicTagSelectorState extends State<DynamicTagSelector> {
             ),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
-              borderSide: BorderSide(
-                color: isDark
-                    ? AppColors.borderDarkElevated
-                    : AppColors.borderLight,
-              ),
+              borderSide: BorderSide.none,
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(
-                color: AppColors.primary,
-                width: 1.4,
+              borderSide: BorderSide(
+                color: AppColors.accent(isDark),
+                width: 1.5,
               ),
             ),
           ),
@@ -252,13 +246,9 @@ class _DynamicTagSelectorState extends State<DynamicTagSelector> {
                 if (showCreate) ...[
                   const SizedBox(height: 10),
                   Material(
-                    color: AppColors.primary
-                        .withValues(alpha: isDark ? 0.16 : 0.08),
+                    color: AppColors.accentSurface(isDark),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
-                      side: BorderSide(
-                        color: AppColors.primary.withValues(alpha: 0.45),
-                      ),
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
@@ -306,27 +296,25 @@ class _DynamicTagSelectorState extends State<DynamicTagSelector> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  RepaintBoundary(
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: suggestions.map((tag) {
-                        final isSelected = widget.selectedTags.contains(tag);
-                        return SuggestionTagChip(
-                          tag: tag,
-                          isSelected: isSelected,
-                          disabled: atLimit && !isSelected,
-                          isDark: isDark,
-                          onTap: () {
-                            _toggleTag(tag);
-                            if (!isEmptySearch && !isSelected) {
-                              _inputController.clear();
-                              ctrl.clearSearch();
-                            }
-                          },
-                        );
-                      }).toList(),
-                    ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: suggestions.map((tag) {
+                      final isSelected = widget.selectedTags.contains(tag);
+                      return SuggestionTagChip(
+                        tag: tag,
+                        isSelected: isSelected,
+                        disabled: atLimit && !isSelected,
+                        isDark: isDark,
+                        onTap: () {
+                          _toggleTag(tag);
+                          if (!isEmptySearch && !isSelected) {
+                            _inputController.clear();
+                            ctrl.clearSearch();
+                          }
+                        },
+                      );
+                    }).toList(),
                   ),
                 ] else if (ctrl.isLoadingTrending && isEmptySearch) ...[
                   const SizedBox(height: 12),

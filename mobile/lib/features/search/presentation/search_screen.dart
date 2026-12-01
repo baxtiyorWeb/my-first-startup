@@ -42,6 +42,9 @@ class _SearchScreenState extends State<SearchScreen> {
   Timer? _searchDebounce;
   late final TagsController _tagsController;
   late final bool _ownsTagsController;
+  List<Post>? _cachedSourcePosts;
+  String _cachedQuery = '';
+  List<Post> _cachedResults = const [];
 
   @override
   void initState() {
@@ -99,17 +102,35 @@ class _SearchScreenState extends State<SearchScreen> {
     _tagsController.updateSearchQuery(tagName);
   }
 
-  bool _matchesPost(Post p, String query) {
-    final q = query.replaceFirst('#', '').toLowerCase();
-    return p.content.toLowerCase().contains(q) ||
-        (p.title != null && p.title!.toLowerCase().contains(q)) ||
-        p.author.name.toLowerCase().contains(q) ||
-        p.author.handle.toLowerCase().contains(q) ||
-        (p.topic != null && p.topic!.toLowerCase().contains(q)) ||
-        p.tags.any((t) => t.toLowerCase().contains(q)) ||
+  bool _matchesPost(Post p, String normalizedQuery) {
+    return p.content.toLowerCase().contains(normalizedQuery) ||
+        (p.title != null && p.title!.toLowerCase().contains(normalizedQuery)) ||
+        p.author.name.toLowerCase().contains(normalizedQuery) ||
+        p.author.handle.toLowerCase().contains(normalizedQuery) ||
+        (p.topic != null && p.topic!.toLowerCase().contains(normalizedQuery)) ||
+        p.tags.any((t) => t.toLowerCase().contains(normalizedQuery)) ||
         p.tagItems.any(
-          (t) => t.name.toLowerCase().contains(q) || t.slug.toLowerCase().contains(q),
+          (t) =>
+              t.name.toLowerCase().contains(normalizedQuery) ||
+              t.slug.toLowerCase().contains(normalizedQuery),
         );
+  }
+
+  List<Post> _resolveSearchResults(List<Post> allPosts, String query) {
+    if (query.isEmpty) return allPosts;
+    if (identical(_cachedSourcePosts, allPosts) && _cachedQuery == query) {
+      return _cachedResults;
+    }
+    final normalized = query.replaceFirst('#', '').toLowerCase();
+    final results = normalized.isEmpty
+        ? allPosts
+        : allPosts
+            .where((p) => _matchesPost(p, normalized))
+            .toList(growable: false);
+    _cachedSourcePosts = allPosts;
+    _cachedQuery = query;
+    _cachedResults = results;
+    return results;
   }
 
   @override
@@ -122,9 +143,8 @@ class _SearchScreenState extends State<SearchScreen> {
         title: Container(
           height: 42,
           decoration: BoxDecoration(
-            color: isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLightElevated,
-            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            border: Border.all(color: isDark ? AppColors.borderDark : AppColors.borderLight),
+            color: AppColors.inputSurface(isDark),
+            borderRadius: BorderRadius.circular(AppTheme.radiusFull),
           ),
           child: Row(
             children: [
@@ -174,15 +194,13 @@ class _SearchScreenState extends State<SearchScreen> {
       ),
       body: ListenableBuilder(
         listenable: Listenable.merge([
-          widget.feedController,
+          widget.feedController.feedListenable,
           _queryNotifier,
         ]),
         builder: (context, _) {
           final query = _queryNotifier.value;
           final allPosts = widget.feedController.posts;
-          final searchResults = query.isEmpty
-              ? allPosts
-              : allPosts.where((p) => _matchesPost(p, query)).toList();
+          final searchResults = _resolveSearchResults(allPosts, query);
 
           if (query.isEmpty) {
             return SearchEmptyDiscovery(
@@ -281,16 +299,15 @@ class _SearchScreenState extends State<SearchScreen> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
-                color: isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLightElevated,
+                color: AppColors.accentSurface(isDark),
                 borderRadius: BorderRadius.circular(AppTheme.radiusFull),
-                border: Border.all(color: isDark ? AppColors.borderDark : AppColors.borderLight),
               ),
               child: Text(
                 '#${tag.name}',
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
-                  color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
+                  color: AppColors.accent(isDark),
                 ),
               ),
             ),

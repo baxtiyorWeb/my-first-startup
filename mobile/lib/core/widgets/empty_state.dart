@@ -22,9 +22,7 @@ class EmptyStateWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final iconBg =
-        isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLightElevated;
-    final iconBorder = isDark ? AppColors.borderDarkElevated : AppColors.borderLight;
+    final iconBg = AppColors.inputSurface(isDark);
     final iconColor = isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
 
     return Center(
@@ -39,7 +37,6 @@ class EmptyStateWidget extends StatelessWidget {
               decoration: BoxDecoration(
                 color: iconBg,
                 shape: BoxShape.circle,
-                border: Border.all(color: iconBorder, width: 1),
               ),
               child: Icon(icon, size: 30, color: iconColor),
             ),

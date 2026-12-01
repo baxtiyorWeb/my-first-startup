@@ -5,26 +5,26 @@ import { getSessionCookieOptions } from "@/server/common/auth-guard";
 import { successResponse, errorResponse } from "@/server/common/response";
 import { AppError } from "@/server/common/errors";
 import { enforceRateLimit } from "@/server/common/rate-limiter";
+import { getClientIp } from "@/server/common/security";
 
 const GoogleVerifySchema = z.object({
-  idToken: z.string().min(1, "Google ID tokeni kiritilishi shart"),
-  deviceName: z.string().optional(),
+  idToken: z.string().min(1, "Google ID tokeni kiritilishi shart").max(8192),
+  deviceName: z.string().max(100).optional(),
   platform: z.enum(["android", "ios", "web"]).optional(),
 });
+
+const VALID_GOOGLE_ISSUERS = new Set(["accounts.google.com", "https://accounts.google.com"]);
 
 /**
  * Mobile and Programmatic Google Authentication Endpoint
  * POST /api/auth/google/verify
- * 
+ *
  * Verifies the Google idToken issued by Android/iOS Google Sign-In SDK,
  * retrieves/creates the user in the database, and returns a signed 30-day JWT.
  */
 export async function POST(req: NextRequest) {
   try {
-    const clientIp =
-      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-      req.headers.get("x-real-ip") ||
-      "unknown";
+    const clientIp = getClientIp(req);
     // Throttle unauthenticated token verification to protect the Google API quota.
     enforceRateLimit(`google_verify:${clientIp}`, 20, 600);
 
@@ -42,7 +42,8 @@ export async function POST(req: NextRequest) {
     }
 
     const { idToken } = parseResult.data;
-    const isDevelopment = process.env.NODE_ENV !== "production";
+    const isExplicitDevMockEnabled =
+      process.env.NODE_ENV === "development" && process.env.ALLOW_DEV_MOCK_AUTH === "true";
 
     let googleProfile: {
       sub: string;
@@ -51,33 +52,38 @@ export async function POST(req: NextRequest) {
       picture?: string | null;
     };
 
-    // 1. Allow development bypass for automated testing if configured
-    if (isDevelopment && idToken.startsWith("dev-mock-token:")) {
-      const email = idToken.replace("dev-mock-token:", "").trim() || "test@thegogetters.uz";
+    // 1. Explicit opt-in development mock for local automated testing only
+    if (isExplicitDevMockEnabled && idToken.startsWith("dev-mock-token:")) {
+      const email =
+        idToken.replace("dev-mock-token:", "").trim().toLowerCase() || "test@thegogetters.uz";
       googleProfile = {
         sub: `dev-google-id-${email}`,
         email,
         name: email.split("@")[0],
-        picture: `https://api.dicebear.com/7.x/micah/svg?seed=${email}`,
+        picture: null,
       };
     } else {
-      // 2. Production: Verify token with Google TokenInfo API
+      // 2. Verify token with Google TokenInfo API (bounded timeout)
       const tokenInfoUrl = `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`;
-      const googleRes = await fetch(tokenInfoUrl, { method: "GET" });
+      const googleRes = await fetch(tokenInfoUrl, {
+        method: "GET",
+        signal: AbortSignal.timeout(8_000),
+      });
 
       if (!googleRes.ok) {
-        const errText = await googleRes.text().catch(() => "");
-        console.error("[AUTH GOOGLE VERIFY] Google token validation failed:", errText);
+        console.warn(`[AUTH GOOGLE VERIFY] Google token validation failed (HTTP ${googleRes.status})`);
         throw AppError.unauthorized("Google ID tokeni yaroqsiz yoki eskirgan");
       }
 
       const tokenPayload = await googleRes.json();
 
-      // Check audience (client ID).
-      // Mobile Google Sign-In with serverClientId produces an ID token with:
-      //   aud = serverClientId (web client ID)
-      //   azp = mobileClientId (Android / iOS client ID)
-      // We check both aud and azp against our allowed client IDs.
+      // Verify issuer
+      if (!tokenPayload.iss || !VALID_GOOGLE_ISSUERS.has(String(tokenPayload.iss))) {
+        console.warn("[AUTH GOOGLE VERIFY] Invalid Google token issuer");
+        throw AppError.unauthorized("Google token manbasi yaroqsiz");
+      }
+
+      // Check strict audience (`aud`) against configured Google OAuth client IDs.
       const allowedClientIds = [
         process.env.GOOGLE_AUTH_CLIENT_ID,
         process.env.GOOGLE_AUTH_MOBILE_CLIENT_ID,
@@ -90,14 +96,9 @@ export async function POST(req: NextRequest) {
         throw AppError.internal("Google autentifikatsiyasi sozlanmagan");
       }
 
-      const tokenAudiences = [tokenPayload.aud, tokenPayload.azp].filter(Boolean) as string[];
-      const isAudienceValid = tokenAudiences.some((aud) => allowedClientIds.includes(aud));
-
-      if (!isAudienceValid) {
-        console.error(
-          `[AUTH GOOGLE VERIFY] Audience mismatch. Received aud: "${tokenPayload.aud}", azp: "${tokenPayload.azp}". Allowed client IDs:`,
-          allowedClientIds
-        );
+      const tokenAud = typeof tokenPayload.aud === "string" ? tokenPayload.aud : "";
+      if (!tokenAud || !allowedClientIds.includes(tokenAud)) {
+        console.warn("[AUTH GOOGLE VERIFY] Token audience mismatch");
         throw AppError.unauthorized("Google token auditoriyasi mos kelmadi");
       }
 
@@ -105,10 +106,15 @@ export async function POST(req: NextRequest) {
         throw AppError.unauthorized("Google hisob ma’lumotlari to‘liq emas");
       }
 
+      if (tokenPayload.email_verified !== true && tokenPayload.email_verified !== "true") {
+        throw AppError.unauthorized("Google hisobidagi email manzil tasdiqlanmagan");
+      }
+
+      const email = String(tokenPayload.email).trim().toLowerCase();
       googleProfile = {
-        sub: tokenPayload.sub,
-        email: tokenPayload.email,
-        name: tokenPayload.name || tokenPayload.email.split("@")[0],
+        sub: String(tokenPayload.sub),
+        email,
+        name: tokenPayload.name || email.split("@")[0],
         picture: tokenPayload.picture || null,
       };
     }
@@ -120,7 +126,7 @@ export async function POST(req: NextRequest) {
       name: googleProfile.name,
       avatarUrl: googleProfile.picture || null,
       meta: {
-        ipAddress: clientIp,
+        ipAddress: clientIp !== "unknown" ? clientIp : null,
         userAgent: req.headers.get("user-agent"),
         deviceName: parseResult.data.deviceName,
         platform: parseResult.data.platform,

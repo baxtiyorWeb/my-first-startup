@@ -2,8 +2,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/app_avatar.dart';
-import '../../../../core/widgets/liquid_glass.dart';
 
+/// Borderless inline feed composer calibrated 1:1 to the Light & Dark
+/// reference mockups: clean pill prompt on canvas + circular send button +
+/// four streamlined media/content shortcuts underneath.
 class CreatePostComposerBar extends StatelessWidget {
   final String userName;
   final String? userAvatarUrl;
@@ -24,113 +26,116 @@ class CreatePostComposerBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final sendBtnColor = isDark ? AppColors.primary : AppColors.slateAccent;
+    final inputBg = AppColors.inputSurface(isDark);
+    final hairline = AppColors.hairline(isDark);
 
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 6, 16, 10),
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
-        borderRadius: BorderRadius.circular(AppTheme.radiusCard),
-        border: Border.all(
-          color: isDark ? AppColors.borderDark : AppColors.borderLight,
-        ),
-      ),
-      child: Column(
-        children: [
-          Row(
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+          child: Column(
             children: [
-              AppAvatar(
-                name: userName,
-                imageUrl: userAvatarUrl,
-                size: 38,
-                isOnline: true,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Material(
-                  color: isDark
-                      ? AppColors.surfaceDarkElevated
-                      : AppColors.surfaceLightElevated,
-                  borderRadius: BorderRadius.circular(AppTheme.radiusFull),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: onTap,
-                    borderRadius: BorderRadius.circular(AppTheme.radiusFull),
-                    child: Container(
-                      height: 40,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        'Nima haqida ulashmoqchisiz?',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          color: isDark
-                              ? AppColors.textMutedDark
-                              : AppColors.textMutedLight,
+              Row(
+                children: [
+                  AppAvatar(
+                    name: userName,
+                    imageUrl: userAvatarUrl,
+                    size: 40,
+                    isOnline: true,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Material(
+                      color: inputBg,
+                      borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: onTap,
+                        borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+                        child: Container(
+                          height: 44,
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            'Nima haqida ulashmoqchisiz?',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: isDark
+                                  ? AppColors.textMutedDark
+                                  : AppColors.textMutedLight,
+                            ),
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              LiquidGlassContainer(
-                width: 38,
-                height: 38,
-                borderRadius: 999,
-                tintColor: sendBtnColor,
-                onTap: onTap,
-                child: Center(
-                  child: Icon(
-                    Icons.send_rounded,
-                    color: isDark ? AppColors.onPrimary : Colors.white,
-                    size: 17,
+                  const SizedBox(width: 10),
+                  Material(
+                    color: sendBtnColor,
+                    shape: const CircleBorder(),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: onTap,
+                      customBorder: const CircleBorder(),
+                      child: const SizedBox(
+                        width: 42,
+                        height: 42,
+                        child: Center(
+                          child: Icon(
+                            Icons.send_rounded,
+                            color: Colors.white,
+                            size: 18,
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
-                ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  _ComposerAction(
+                    icon: Icons.image_outlined,
+                    label: 'Rasm',
+                    onTap: onMediaTap,
+                    isDark: isDark,
+                  ),
+                  _VerticalSep(color: hairline),
+                  _ComposerAction(
+                    icon: Icons.play_circle_outline_rounded,
+                    label: 'Video',
+                    onTap: onVideoTap ?? onTap,
+                    isDark: isDark,
+                  ),
+                  _VerticalSep(color: hairline),
+                  _ComposerAction(
+                    icon: Icons.edit_note_rounded,
+                    label: 'Fikr',
+                    onTap: onTap,
+                    isDark: isDark,
+                  ),
+                  _VerticalSep(color: hairline),
+                  _ComposerAction(
+                    icon: Icons.rocket_launch_outlined,
+                    label: 'Loyiha',
+                    onTap: onTap,
+                    isDark: isDark,
+                  ),
+                ],
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          Divider(
-            color: isDark ? AppColors.borderDark : AppColors.borderLight,
-            height: 1,
-          ),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              _ComposerAction(
-                icon: Icons.image_outlined,
-                label: 'Rasm',
-                onTap: onMediaTap,
-                isDark: isDark,
-              ),
-              _VerticalSep(isDark: isDark),
-              _ComposerAction(
-                icon: Icons.play_circle_outline_rounded,
-                label: 'Video',
-                onTap: onVideoTap ?? onTap,
-                isDark: isDark,
-              ),
-              _VerticalSep(isDark: isDark),
-              _ComposerAction(
-                icon: Icons.edit_note_rounded,
-                label: 'Fikr',
-                onTap: onTap,
-                isDark: isDark,
-              ),
-              _VerticalSep(isDark: isDark),
-              _ComposerAction(
-                icon: Icons.rocket_launch_outlined,
-                label: 'Loyiha',
-                onTap: onTap,
-                isDark: isDark,
-              ),
-            ],
-          ),
-        ],
-      ),
+        ),
+        Divider(
+          height: 1,
+          thickness: AppSizes.borderHairline,
+          color: hairline,
+        ),
+      ],
     );
   }
 }
@@ -169,8 +174,8 @@ class _ComposerAction extends StatelessWidget {
                 Text(
                   label,
                   style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
                     color: color,
                   ),
                 ),
@@ -184,15 +189,15 @@ class _ComposerAction extends StatelessWidget {
 }
 
 class _VerticalSep extends StatelessWidget {
-  final bool isDark;
-  const _VerticalSep({required this.isDark});
+  final Color color;
+  const _VerticalSep({required this.color});
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 1,
-      height: 16,
-      color: isDark ? AppColors.borderDark : AppColors.borderLight,
+      width: 0.8,
+      height: 14,
+      color: color,
     );
   }
 }

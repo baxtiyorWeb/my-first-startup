@@ -128,18 +128,19 @@ class _ReportBottomSheetState extends State<ReportBottomSheet> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final maxHeight = MediaQuery.sizeOf(context).height * 0.88;
-    final borderColor = isDark ? AppColors.borderDark : AppColors.borderLight;
+    final handleColor = isDark
+        ? AppColors.borderDarkElevated
+        : AppColors.surfaceLightSubtle;
 
     return RepaintBoundary(
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight),
         child: Material(
-          color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
-          shape: RoundedRectangleBorder(
-            borderRadius: const BorderRadius.vertical(
+          color: isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLight,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(
               top: Radius.circular(AppTheme.radiusXl),
             ),
-            side: BorderSide(color: borderColor),
           ),
           clipBehavior: Clip.antiAlias,
           child: KeyboardInsetPadding(
@@ -156,7 +157,7 @@ class _ReportBottomSheetState extends State<ReportBottomSheet> {
                       width: 36,
                       height: 4,
                       decoration: BoxDecoration(
-                        color: borderColor,
+                        color: handleColor,
                         borderRadius: BorderRadius.circular(2),
                       ),
                     ),
@@ -190,13 +191,10 @@ class _ReportBottomSheetState extends State<ReportBottomSheet> {
                   const SizedBox(height: 8),
                   Container(
                     width: double.infinity,
-                    padding: const EdgeInsets.all(10),
+                    padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: isDark
-                          ? AppColors.surfaceDarkElevated
-                          : AppColors.surfaceLightElevated,
-                      borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-                      border: Border.all(color: borderColor),
+                      color: AppColors.inputSurface(isDark),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                     ),
                     child: Text(
                       '${widget.authorName}: "${widget.snippet}"',

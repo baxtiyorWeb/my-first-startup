@@ -109,7 +109,7 @@ export async function searchTags(params: {
   const rawQ = (params.q || "").trim();
   const sort = params.sort || "trending";
   const safeLimit = Math.min(Math.max(params.limit ?? 20, 1), 50);
-  const safeOffset = Math.max(params.offset ?? 0, 0);
+  const safeOffset = Math.min(Math.max(params.offset ?? 0, 0), 1000);
   const folded = foldTagKey(rawQ);
   const normQ = folded.normalizedName;
   const slugQ = folded.slug;
@@ -467,8 +467,6 @@ export async function bumpPostTagsEngagement(postId: string, delta: number): Pro
       updatedAt: new Date(),
     })
     .where(inArray(tags.id, tagIds));
-
-  tagCache.invalidatePrefix("trending:");
 }
 
 export async function loadActiveTagsForPosts(

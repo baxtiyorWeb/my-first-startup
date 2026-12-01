@@ -53,7 +53,11 @@ class AppVideoPlayer extends StatefulWidget {
 }
 
 class _AppVideoPlayerState extends State<AppVideoPlayer>
+    with WidgetsBindingObserver
     implements ManagedVideoPlayer {
+  static const Duration _autoPlaySettleDelay = Duration(milliseconds: 130);
+  static const Duration _firstFrameFallbackDelay = Duration(milliseconds: 180);
+
   VideoPlayerController? _controller;
   bool _isInitialized = false;
   bool _isLoading = false;
@@ -62,10 +66,13 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
   bool _isDisposed = false;
   bool _wasPlayingBeforeHold = false;
   bool _lastIsPlaying = false;
+  bool _hasRenderedFirstFrame = false;
   bool _showHeartBurst = false;
   bool _hasNotifiedCompletion = false;
   int _initGeneration = 0;
   Timer? _heartTimer;
+  Timer? _autoPlayDebounceTimer;
+  Timer? _firstFrameTimer;
   Uint8List? _thumbnailBytes;
 
   bool get _effectiveMuted => widget.muted ?? _internalMuted;
@@ -73,10 +80,42 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadThumbnailIfNeeded();
     if (widget.autoPlay && widget.isActive) {
-      _initController(playOnReady: true, fromBuild: true);
+      _scheduleAutoPlayInit();
     }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        mounted &&
+        !_isDisposed &&
+        widget.autoPlay &&
+        widget.isActive &&
+        _controller == null &&
+        !_isLoading &&
+        !_hasError) {
+      _scheduleAutoPlayInit();
+    }
+  }
+
+  void _scheduleAutoPlayInit() {
+    _autoPlayDebounceTimer?.cancel();
+    final scheduledGen = _initGeneration;
+    _autoPlayDebounceTimer = Timer(_autoPlaySettleDelay, () {
+      if (!mounted ||
+          _isDisposed ||
+          scheduledGen != _initGeneration ||
+          !widget.autoPlay ||
+          !widget.isActive ||
+          _controller != null ||
+          _isLoading) {
+        return;
+      }
+      _initController(playOnReady: true);
+    });
   }
 
   void _loadThumbnailIfNeeded() {
@@ -90,8 +129,8 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
       _thumbnailBytes = cached;
       return;
     }
-    if (widget.autoPlay && widget.isActive) {
-      // Avoid racing an active auto-play stream for network/decoder bandwidth.
+    if (widget.autoPlay) {
+      // Avoid racing active or unsettled auto-play swipes with MediaMetadataRetriever probes.
       return;
     }
     VideoThumbnailService.getThumbnail(requestedUrl).then((bytes) {
@@ -112,7 +151,7 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
     if (oldWidget.url != widget.url) {
       _releaseController();
       if (widget.autoPlay && widget.isActive) {
-        _initController(playOnReady: true, fromBuild: true);
+        _scheduleAutoPlayInit();
       }
       return;
     }
@@ -123,7 +162,7 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
         return;
       }
       if (widget.autoPlay && _controller == null && !_isLoading) {
-        _initController(playOnReady: true, fromBuild: true);
+        _scheduleAutoPlayInit();
         return;
       }
     }
@@ -149,12 +188,15 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
     bool playOnReady = false,
     bool fromBuild = false,
   }) async {
+    _autoPlayDebounceTimer?.cancel();
+    _firstFrameTimer?.cancel();
     final gen = ++_initGeneration;
     final parsed = Uri.tryParse(widget.url.trim());
     if (parsed == null || !parsed.hasScheme) {
       _isInitialized = false;
       _isLoading = false;
       _hasError = true;
+      _hasRenderedFirstFrame = false;
       if (!fromBuild && mounted && !_isDisposed) setState(() {});
       return;
     }
@@ -162,11 +204,11 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
     _isInitialized = false;
     _isLoading = true;
     _hasError = false;
+    _hasRenderedFirstFrame = false;
     _hasNotifiedCompletion = false;
     if (!fromBuild && mounted && !_isDisposed) setState(() {});
 
     VideoPlayerController? controller;
-    bool didInit = false;
     try {
       await ActiveVideoManager.activate(this);
       await _disposeLocalControllerOnly();
@@ -180,7 +222,6 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
       controller.addListener(_onPlayerTick);
 
       await controller.initialize();
-      didInit = true;
       if (_isDisposed || gen != _initGeneration || _controller != controller) {
         controller.removeListener(_onPlayerTick);
         if (_controller == controller) _controller = null;
@@ -200,6 +241,18 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
 
       if (!mounted || _isDisposed || gen != _initGeneration) return;
       _lastIsPlaying = controller.value.isPlaying;
+      final firstFrameReady =
+          controller.value.position > Duration.zero || !controller.value.isPlaying;
+      _hasRenderedFirstFrame = firstFrameReady;
+      if (!firstFrameReady) {
+        _firstFrameTimer?.cancel();
+        _firstFrameTimer = Timer(_firstFrameFallbackDelay, () {
+          if (!mounted || _isDisposed || gen != _initGeneration) return;
+          if (!_hasRenderedFirstFrame) {
+            setState(() => _hasRenderedFirstFrame = true);
+          }
+        });
+      }
       setState(() {
         _isLoading = false;
         _isInitialized = true;
@@ -209,11 +262,7 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
       if (controller != null) {
         controller.removeListener(_onPlayerTick);
         if (_controller == controller) _controller = null;
-        if (didInit) {
-          ActiveVideoManager.trackDisposal(controller.dispose());
-        } else {
-          controller.dispose().catchError((_) {});
-        }
+        ActiveVideoManager.trackDisposal(controller.dispose());
       }
       ActiveVideoManager.unregister(this);
       if (!mounted || _isDisposed || gen != _initGeneration) return;
@@ -229,11 +278,23 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
     if (!mounted || _isDisposed) return;
     final value = _controller?.value;
     if (value == null) return;
+    var needsRebuild = false;
+    if (!_hasRenderedFirstFrame &&
+        value.isInitialized &&
+        (value.position > Duration.zero || !value.isPlaying)) {
+      _hasRenderedFirstFrame = true;
+      _firstFrameTimer?.cancel();
+      needsRebuild = true;
+    }
     if (value.hasError && !_hasError) {
-      setState(() => _hasError = true);
+      _hasError = true;
+      needsRebuild = true;
     }
     if (value.isInitialized && value.isPlaying != _lastIsPlaying) {
       _lastIsPlaying = value.isPlaying;
+      needsRebuild = true;
+    }
+    if (needsRebuild) {
       setState(() {});
     }
     if (widget.onCompleted != null &&
@@ -251,14 +312,14 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
     }
   }
 
-  Future<void> _disposeLocalControllerOnly({bool trackPending = false}) async {
+  Future<void> _disposeLocalControllerOnly({bool awaitDisposal = false}) async {
     final controller = _controller;
     _controller = null;
     if (controller != null) {
       controller.removeListener(_onPlayerTick);
       final disposal = controller.dispose().catchError((_) {});
-      if (trackPending) {
-        ActiveVideoManager.trackDisposal(disposal);
+      ActiveVideoManager.trackDisposal(disposal);
+      if (awaitDisposal) {
         await disposal;
       }
     }
@@ -266,12 +327,14 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
 
   @override
   Future<void> deactivateAndRelease({bool notifySync = false}) async {
+    _autoPlayDebounceTimer?.cancel();
+    _firstFrameTimer?.cancel();
     final releaseGen = ++_initGeneration;
-    final hadActiveController =
-        _controller != null && (_isInitialized || _isLoading);
+    final hadController = _controller != null;
     _isInitialized = false;
     _isLoading = false;
     _hasError = false;
+    _hasRenderedFirstFrame = false;
     _wasPlayingBeforeHold = false;
     _lastIsPlaying = false;
     _hasNotifiedCompletion = false;
@@ -282,12 +345,13 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
         }
       });
     }
-    await _disposeLocalControllerOnly(trackPending: hadActiveController);
+    await _disposeLocalControllerOnly(awaitDisposal: hadController);
     if (!mounted || _isDisposed || releaseGen != _initGeneration) return;
     setState(() {
       _isInitialized = false;
       _isLoading = false;
       _hasError = false;
+      _hasRenderedFirstFrame = false;
       _wasPlayingBeforeHold = false;
       _lastIsPlaying = false;
     });
@@ -302,11 +366,12 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
   void dispose() {
     _isDisposed = true;
     _initGeneration++;
-    final hadActiveController =
-        _controller != null && (_isInitialized || _isLoading);
+    WidgetsBinding.instance.removeObserver(this);
+    _autoPlayDebounceTimer?.cancel();
+    _firstFrameTimer?.cancel();
     _heartTimer?.cancel();
+    _disposeLocalControllerOnly(awaitDisposal: false);
     ActiveVideoManager.unregister(this);
-    _disposeLocalControllerOnly(trackPending: hadActiveController);
     super.dispose();
   }
 
@@ -373,9 +438,19 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (_isInitialized && controller != null)
-              VideoSurface(controller: controller, fillContainer: widget.fillContainer)
-            else
+            if (_isInitialized && controller != null) ...[
+              RepaintBoundary(
+                child: VideoSurface(
+                  controller: controller,
+                  fillContainer: widget.fillContainer,
+                ),
+              ),
+              if (!_hasRenderedFirstFrame)
+                VideoPosterBackdrop(
+                  posterUrl: widget.posterUrl,
+                  thumbnailBytes: _thumbnailBytes,
+                ),
+            ] else
               VideoPosterBackdrop(
                 posterUrl: widget.posterUrl,
                 thumbnailBytes: _thumbnailBytes,

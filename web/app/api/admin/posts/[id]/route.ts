@@ -3,6 +3,11 @@ import { eq } from "drizzle-orm";
 import { db } from "@/server/db";
 import { posts } from "@/server/db/schema";
 import { enforceAdminGuard } from "@/server/common/admin-guard";
+import { errorResponse } from "@/server/common/response";
+import { AppError } from "@/server/common/errors";
+import { sanitizeRichContent } from "@/server/common/sanitizer";
+import { isSafeHttpUrl, isValidUuid } from "@/server/common/security";
+import { invalidateFeedCaches } from "@/server/common/server-cache";
 
 export async function PATCH(
   req: NextRequest,
@@ -12,37 +17,39 @@ export async function PATCH(
   if (guardResponse) return guardResponse;
   try {
     const { id } = await params;
-    if (!id) {
-      return NextResponse.json(
-        { success: false, error: "ID kiritilmadi" },
-        { status: 400 }
-      );
+    if (!isValidUuid(id)) {
+      throw AppError.badRequest("Post ID si noto‘g‘ri");
     }
 
-    const body = await req.json();
+    const body = await req.json().catch(() => ({}));
     const updateData: Partial<typeof posts.$inferInsert> = {};
 
     if (typeof body.title === "string") {
       updateData.title = body.title.trim();
     }
     if (typeof body.content === "string") {
-      updateData.content = body.content.trim();
+      updateData.content = sanitizeRichContent(body.content);
     }
     if (typeof body.postType === "string") {
       updateData.postType = body.postType.trim();
     }
     if (Array.isArray(body.mediaUrls)) {
-      updateData.mediaUrls = body.mediaUrls;
+      const safeMedia = body.mediaUrls
+        .filter((u: unknown): u is string => typeof u === "string")
+        .filter((u: string) => isSafeHttpUrl(u, { allowRelative: true }));
+      updateData.mediaUrls = safeMedia.slice(0, 10);
     }
     if (typeof body.projectUrl === "string") {
-      updateData.projectUrl = body.projectUrl.trim();
+      const trimmed = body.projectUrl.trim();
+      if (trimmed === "" || isSafeHttpUrl(trimmed, { allowRelative: false })) {
+        updateData.projectUrl = trimmed || null;
+      } else {
+        throw AppError.validation("Noto‘g‘ri loyiha havolasi");
+      }
     }
 
     if (Object.keys(updateData).length === 0) {
-      return NextResponse.json(
-        { success: false, error: "Yangilanish uchun ma'lumot berilmadi" },
-        { status: 400 }
-      );
+      throw AppError.badRequest("Yangilanish uchun ma'lumot berilmadi");
     }
 
     updateData.updatedAt = new Date();
@@ -54,11 +61,10 @@ export async function PATCH(
       .returning();
 
     if (!updated) {
-      return NextResponse.json(
-        { success: false, error: "Post topilmadi" },
-        { status: 404 }
-      );
+      throw AppError.notFound("Post topilmadi");
     }
+
+    invalidateFeedCaches();
 
     return NextResponse.json({
       success: true,
@@ -66,11 +72,7 @@ export async function PATCH(
       data: updated,
     });
   } catch (error) {
-    console.error("[ADMIN_PATCH_POST_ERROR]", error);
-    return NextResponse.json(
-      { success: false, error: (error as Error).message },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }
 
@@ -82,24 +84,18 @@ export async function DELETE(
   if (guardResponse) return guardResponse;
   try {
     const { id } = await params;
-    if (!id) {
-      return NextResponse.json(
-        { success: false, error: "ID kiritilmadi" },
-        { status: 400 }
-      );
+    if (!isValidUuid(id)) {
+      throw AppError.badRequest("Post ID si noto‘g‘ri");
     }
 
     await db.delete(posts).where(eq(posts.id, id));
+    invalidateFeedCaches();
 
     return NextResponse.json({
       success: true,
       message: "Post o'chirildi",
     });
   } catch (error) {
-    console.error("[ADMIN_DELETE_POST_ERROR]", error);
-    return NextResponse.json(
-      { success: false, error: (error as Error).message },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }

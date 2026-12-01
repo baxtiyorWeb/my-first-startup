@@ -55,5 +55,12 @@ next-env.d.ts
 ./dnssecf
 .dnssec
 
-# Firebase Admin SDK service account credentials (never commit)
+# Firebase Admin SDK service account credentials & keystores (never commit)
 *-firebase-adminsdk-*.json
+**/*.jks
+**/*.keystore
+**/*.p12
+
+# Android build artifacts
+*.apk
+*.aab

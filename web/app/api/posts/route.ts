@@ -5,6 +5,7 @@ import { getFeed, createPost } from "@/server/modules/posts/posts.service";
 import { successResponse, errorResponse } from "@/server/common/response";
 import { AppError } from "@/server/common/errors";
 import { enforceRateLimit } from "@/server/common/rate-limiter";
+import { isSafeHttpUrl } from "@/server/common/security";
 
 const VideoChapterSchema = z.object({
   time: z.string().max(16),
@@ -12,10 +13,19 @@ const VideoChapterSchema = z.object({
   title: z.string().min(1).max(140),
 });
 
+const safeUrlOrRelative = z
+  .string()
+  .trim()
+  .refine((val) => val === "" || isSafeHttpUrl(val, { allowRelative: true }), {
+    message: "Noto‘g‘ri yoki xavfsiz bo‘lmagan havola",
+  });
+
 const MediaUrlSchema = z
   .string()
-  .url("Noto‘g‘ri rasm havolasi")
-  .or(z.string().startsWith("/"));
+  .trim()
+  .refine((val) => isSafeHttpUrl(val, { allowRelative: true }), {
+    message: "Noto‘g‘ri rasm havolasi",
+  });
 
 const CreatePostSchema = z
   .object({
@@ -30,13 +40,13 @@ const CreatePostSchema = z
     category: z.string().max(64).optional().default("umumiy"),
     tags: z.array(z.string().max(40)).max(10).optional().default([]),
     tagIds: z.array(z.string().uuid()).max(8).optional(),
-    coverImageUrl: z.string().optional().nullable(),
+    coverImageUrl: safeUrlOrRelative.optional().nullable(),
     coverImageAlt: z.string().max(255).optional().nullable(),
     seoTitle: z.string().max(180).optional().nullable(),
     seoDescription: z.string().max(340).optional().nullable(),
     focusKeyword: z.string().max(120).optional().nullable(),
-    canonicalUrl: z.string().max(500).optional().nullable(),
-    videoUrl: z.string().optional().nullable(),
+    canonicalUrl: safeUrlOrRelative.max(500).optional().nullable(),
+    videoUrl: safeUrlOrRelative.optional().nullable(),
     youtubeVideoId: z.string().max(64).optional().nullable(),
     bunnyVideoId: z.string().max(128).optional().nullable(),
     videoDurationSeconds: z.number().int().min(0).optional().nullable(),
@@ -45,10 +55,11 @@ const CreatePostSchema = z
     projectUrl: z
       .string()
       .trim()
-      .url("Noto‘g‘ri havola formati (masalan, https://example.com)")
+      .refine((val) => val === "" || isSafeHttpUrl(val, { allowRelative: false }), {
+        message: "Noto‘g‘ri havola formati (masalan, https://example.com)",
+      })
       .optional()
-      .nullable()
-      .or(z.literal("")),
+      .nullable(),
     projectStage: z.enum(["idea", "mvp", "launched", "scaling"]).optional().nullable(),
     lookingFor: z.enum(["cofounder", "feedback", "investment", "team"]).optional().nullable(),
     mediaUrls: z
@@ -101,6 +112,7 @@ export async function GET(req: NextRequest) {
       "Cache-Control",
       authUser ? "private, no-store" : "public, s-maxage=15, stale-while-revalidate=30"
     );
+    response.headers.set("Vary", "Authorization, Cookie, Origin");
     return response;
   } catch (error) {
     return errorResponse(error);

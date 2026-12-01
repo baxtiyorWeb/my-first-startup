@@ -27,7 +27,11 @@ class MainActivity : FlutterActivity() {
 
     private val thumbnailChannelName = "com.geters.mobile/video_thumbnail"
     private val shareChannelName = "com.geters.mobile/share"
-    private val thumbnailExecutor: ExecutorService = Executors.newFixedThreadPool(2)
+    private var thumbnailExecutorInitialized = false
+    private val thumbnailExecutor: ExecutorService by lazy {
+        thumbnailExecutorInitialized = true
+        Executors.newFixedThreadPool(2)
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -214,7 +218,9 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
-        thumbnailExecutor.shutdownNow()
+        if (thumbnailExecutorInitialized) {
+            thumbnailExecutor.shutdownNow()
+        }
         super.onDestroy()
     }
 }

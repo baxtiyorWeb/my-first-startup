@@ -42,7 +42,10 @@ export async function verifyPassword(password: string, storedHash: string): Prom
     });
   }
 
-  // Fallback for legacy development plaintext passwords (timing-safe comparison)
+  // Fallback for legacy development plaintext passwords only (never allowed in production)
+  if (process.env.NODE_ENV === "production") {
+    return false;
+  }
   const bufA = Buffer.from(password);
   const bufB = Buffer.from(storedHash);
   if (bufA.length !== bufB.length) return false;

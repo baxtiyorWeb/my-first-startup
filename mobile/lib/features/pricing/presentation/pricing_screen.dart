@@ -279,7 +279,7 @@ class _PricingScreenState extends State<PricingScreen> {
           16,
           16,
           16,
-          MediaQuery.paddingOf(context).bottom + 16,
+          MediaQuery.viewPaddingOf(context).bottom + 16,
         ),
         physics: const BouncingScrollPhysics(),
         children: [
@@ -336,6 +336,7 @@ class _PricingScreenState extends State<PricingScreen> {
     }
 
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(title: const Text('Tariflar va Obuna')),
       body: content,
     );
@@ -358,12 +359,9 @@ class _PricingScreenState extends State<PricingScreen> {
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: isPro
-            ? (isDark ? AppColors.surfaceDarkElevated : const Color(0xFF0F1419))
-            : (isDark ? AppColors.surfaceDark : AppColors.surfaceLightElevated),
+            ? (isDark ? const Color(0xFF0E2624) : AppColors.slateAccent)
+            : AppColors.cardSurface(isDark),
         borderRadius: BorderRadius.circular(AppTheme.radiusCard),
-        border: isDark && !isPro
-            ? Border.all(color: AppColors.borderDark)
-            : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -383,17 +381,17 @@ class _PricingScreenState extends State<PricingScreen> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                   decoration: BoxDecoration(
-                    color: AppColors.success.withAlpha(35),
+                    color: isPro
+                        ? AppColors.primary.withAlpha(55)
+                        : AppColors.accentSurface(isDark),
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
                     'Faol',
                     style: TextStyle(
-                      color: isDark
-                          ? AppColors.success
-                          : (isPro
-                              ? AppColors.primaryLight
-                              : AppColors.successTextLight),
+                      color: isPro
+                          ? AppColors.primaryLight
+                          : AppColors.accent(isDark),
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
                     ),
@@ -426,7 +424,13 @@ class _PricingScreenState extends State<PricingScreen> {
               padding: const EdgeInsets.only(bottom: 6),
               child: Row(
                 children: [
-                  const Icon(Icons.check_rounded, size: 16, color: AppColors.success),
+                  Icon(
+                    Icons.check_rounded,
+                    size: 16,
+                    color: isPro
+                        ? AppColors.primaryLight
+                        : AppColors.accent(isDark),
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -475,9 +479,8 @@ class _SubscriptionBanner extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.surfaceDark : AppColors.surfaceLightElevated,
+        color: AppColors.cardSurface(isDark),
         borderRadius: BorderRadius.circular(AppTheme.radiusCard),
-        border: isDark ? Border.all(color: AppColors.borderDark) : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

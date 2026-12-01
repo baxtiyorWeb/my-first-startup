@@ -35,7 +35,6 @@ class FeedFilterToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final activePillColor = isDark ? AppColors.primary : AppColors.primaryActive;
 
     const tabs = [
       {'id': 'all', 'label': 'Barchasi', 'icon': Icons.grid_view_rounded},
@@ -71,34 +70,48 @@ class FeedFilterToolbar extends StatelessWidget {
               itemBuilder: (context, index) {
                 final tab = tabs[index];
                 final isSelected = activeTab == tab['id'];
-                return LiquidGlassContainer(
-                  borderRadius: AppTheme.radiusFull,
-                  blurSigma: 14,
-                  tintColor: isSelected ? activePillColor : null,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  onTap: () => onTabChanged(tab['id'] as String),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        tab['icon'] as IconData,
-                        size: 15,
-                        color: isSelected
-                            ? (isDark ? AppColors.onPrimary : Colors.white)
-                            : (isDark ? AppColors.textSecondaryDark : AppColors.textPrimaryLight),
+                final pillColor = isSelected
+                    ? AppColors.accentSurface(isDark)
+                    : AppColors.inputSurface(isDark);
+                final pillFg = isSelected
+                    ? AppColors.accent(isDark)
+                    : (isDark
+                        ? AppColors.textSecondaryDark
+                        : AppColors.textPrimaryLight);
+                final shape = RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+                );
+                return Material(
+                  color: pillColor,
+                  shape: shape,
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => onTabChanged(tab['id'] as String),
+                    customBorder: shape,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            tab['icon'] as IconData,
+                            size: 15,
+                            color: pillFg,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            tab['label'] as String,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: isSelected
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
+                              color: pillFg,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 6),
-                      Text(
-                        tab['label'] as String,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-                          color: isSelected
-                              ? (isDark ? AppColors.onPrimary : Colors.white)
-                              : (isDark ? AppColors.textSecondaryDark : AppColors.textPrimaryLight),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 );
               },
@@ -119,42 +132,52 @@ class FeedFilterToolbar extends StatelessWidget {
                 itemBuilder: (context, index) {
                   final category = categories[index];
                   final isSelected = selectedCategory == category.slug;
-                  return LiquidGlassContainer(
-                    borderRadius: AppTheme.radiusFull,
-                    blurSigma: 14,
-                    tintColor: isSelected ? AppColors.primary : null,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    onTap: () => onCategorySelected
-                        ?.call(isSelected ? null : category.slug),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          category.name,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: isSelected
-                                ? AppColors.onPrimary
-                                : (isDark
-                                    ? AppColors.textSecondaryDark
-                                    : AppColors.textPrimaryLight),
-                          ),
+                  final shape = RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+                  );
+                  return Material(
+                    color: isSelected
+                        ? AppColors.accentSurface(isDark)
+                        : AppColors.inputSurface(isDark),
+                    shape: shape,
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => onCategorySelected
+                          ?.call(isSelected ? null : category.slug),
+                      customBorder: shape,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              category.name,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: isSelected
+                                    ? AppColors.accent(isDark)
+                                    : (isDark
+                                        ? AppColors.textSecondaryDark
+                                        : AppColors.textPrimaryLight),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '${category.count}',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: isSelected
+                                    ? AppColors.accent(isDark).withAlpha(200)
+                                    : (isDark
+                                        ? AppColors.textMutedDark
+                                        : AppColors.textMutedLight),
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${category.count}',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w600,
-                            color: isSelected
-                                ? AppColors.onPrimary.withAlpha(190)
-                                : (isDark
-                                    ? AppColors.textMutedDark
-                                    : AppColors.textMutedLight),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   );
                 },
@@ -164,30 +187,41 @@ class FeedFilterToolbar extends StatelessWidget {
 
           const SizedBox(height: 10),
 
-          // Row 2: Liquid Glass Dropdowns & View Switcher
+          // Row 2: Borderless Dropdowns & View Switcher
           Row(
             children: [
               if (selectedTopic != null)
-                LiquidGlassContainer(
-                  height: 34,
-                  borderRadius: AppTheme.radiusFull,
-                  tintColor: AppColors.primary,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  onTap: onClearTopic,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '#$selectedTopic',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.onPrimary,
+                Material(
+                  color: AppColors.accentSurface(isDark),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: onClearTopic,
+                    child: SizedBox(
+                      height: 34,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '#$selectedTopic',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.accent(isDark),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Icon(
+                              Icons.close,
+                              size: 13,
+                              color: AppColors.accent(isDark),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(width: 4),
-                      const Icon(Icons.close, size: 13, color: AppColors.onPrimary),
-                    ],
+                    ),
                   ),
                 )
               else
@@ -203,11 +237,13 @@ class FeedFilterToolbar extends StatelessWidget {
                         ),
                       )
                       .toList(),
-                  child: LiquidGlassContainer(
+                  child: Container(
                     height: 34,
-                    borderRadius: AppTheme.radiusFull,
-                    blurSigma: 14,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: AppColors.inputSurface(isDark),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -249,11 +285,13 @@ class FeedFilterToolbar extends StatelessWidget {
                       ),
                     )
                     .toList(),
-                child: LiquidGlassContainer(
+                child: Container(
                   height: 34,
-                  borderRadius: AppTheme.radiusFull,
-                  blurSigma: 14,
-                  padding: const EdgeInsets.symmetric(horizontal: 11),
+                  decoration: BoxDecoration(
+                    color: AppColors.inputSurface(isDark),
+                    borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -284,10 +322,12 @@ class FeedFilterToolbar extends StatelessWidget {
 
               const SizedBox(width: 8),
 
-              LiquidGlassContainer(
+              Container(
                 height: 34,
-                borderRadius: AppTheme.radiusFull,
-                blurSigma: 14,
+                decoration: BoxDecoration(
+                  color: AppColors.inputSurface(isDark),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+                ),
                 padding: const EdgeInsets.all(3),
                 child: Row(
                   children: [
@@ -330,33 +370,30 @@ class _ViewModeIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final activeBorder = isDark ? AppColors.primary : AppColors.primaryActive;
-    final activeBg =
-        isDark ? AppColors.primary.withAlpha(38) : AppColors.primarySurface;
+    final activeBg = AppColors.accentSurface(isDark);
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
 
     return Material(
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
         splashColor: AppColors.primary.withAlpha(48),
-        highlightColor:
-            isDark ? AppColors.primarySurfaceDark : AppColors.primarySurface,
+        highlightColor: AppColors.accentSurface(isDark),
         borderRadius: BorderRadius.circular(AppTheme.radiusFull),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
+          duration: disableAnimations
+              ? Duration.zero
+              : const Duration(milliseconds: 140),
           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
           decoration: BoxDecoration(
             color: isActive ? activeBg : Colors.transparent,
             borderRadius: BorderRadius.circular(AppTheme.radiusFull),
-            border: isActive
-                ? Border.all(color: activeBorder.withAlpha(140), width: 1)
-                : null,
           ),
           child: Icon(
             icon,
             size: 15,
             color: isActive
-                ? (isDark ? AppColors.primaryLight : AppColors.primaryActive)
+                ? AppColors.accent(isDark)
                 : (isDark ? AppColors.textMutedDark : AppColors.textMutedLight),
           ),
         ),

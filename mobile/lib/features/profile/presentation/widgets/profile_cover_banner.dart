@@ -2,9 +2,9 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/widgets/app_media_image.dart';
-import '../../../../core/widgets/liquid_glass.dart';
 
-/// Tech-wave profile cover banner matching the Geters mobile profile design.
+/// Theme-adaptive tech-wave profile cover banner matching the borderless Geters
+/// Light and Dark design system.
 class ProfileCoverBanner extends StatelessWidget {
   final String displayName;
   final String? coverPhotoUrl;
@@ -19,7 +19,17 @@ class ProfileCoverBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final hasCustomCover = coverPhotoUrl != null && coverPhotoUrl!.isNotEmpty;
+    final useLightInk = hasCustomCover || isDark;
+    final primaryTextColor =
+        useLightInk ? Colors.white : AppColors.textPrimaryLight;
+    final secondaryTextColor = useLightInk
+        ? Colors.white.withAlpha(165)
+        : AppColors.textSecondaryLight;
+    final eyebrowColor =
+        useLightInk ? Colors.white.withAlpha(140) : AppColors.accent(false);
+    final accentColor = AppColors.accent(isDark);
 
     return Stack(
       fit: StackFit.expand,
@@ -31,15 +41,21 @@ class ProfileCoverBanner extends StatelessWidget {
           )
         else
           Container(
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [
-                  AppColors.backgroundDark,
-                  AppColors.surfaceDark,
-                  AppColors.surfaceDarkElevated,
-                ],
+                colors: isDark
+                    ? const [
+                        Color(0xFF0E2524),
+                        Color(0xFF0A1618),
+                        AppColors.backgroundDark,
+                      ]
+                    : const [
+                        Color(0xFFE2F5F0),
+                        Color(0xFFF3FAF8),
+                        AppColors.backgroundLight,
+                      ],
               ),
             ),
           ),
@@ -58,30 +74,31 @@ class ProfileCoverBanner extends StatelessWidget {
             ),
           )
         else
-          const RepaintBoundary(
+          RepaintBoundary(
             child: CustomPaint(
-              painter: _TechWavePainter(),
+              painter: _TechWavePainter(isDark: isDark),
             ),
           ),
 
-        // Subtle tilted </> glass badge on the right
         if (!hasCustomCover)
           Positioned(
             right: 26,
             bottom: 30,
             child: Transform.rotate(
               angle: -0.18,
-              child: LiquidGlassContainer(
+              child: Container(
                 width: 68,
                 height: 68,
-                borderRadius: 18,
-                blurSigma: 14,
-                borderColor: AppColors.info.withAlpha(75),
+                decoration: BoxDecoration(
+                  color: AppColors.accentSurface(isDark)
+                      .withValues(alpha: isDark ? 0.85 : 0.92),
+                  borderRadius: BorderRadius.circular(18),
+                ),
                 child: Center(
                   child: Text(
                     '</>',
                     style: TextStyle(
-                      color: AppColors.info.withAlpha(215),
+                      color: accentColor,
                       fontSize: 22,
                       fontWeight: FontWeight.w700,
                       letterSpacing: 1,
@@ -93,7 +110,6 @@ class ProfileCoverBanner extends StatelessWidget {
             ),
           ),
 
-        // Left-aligned GETERS + display name + tagline
         Positioned(
           left: 22,
           right: 112,
@@ -105,10 +121,10 @@ class ProfileCoverBanner extends StatelessWidget {
               Text(
                 'GETERS',
                 style: TextStyle(
-                  color: Colors.white.withAlpha(135),
+                  color: eyebrowColor,
                   fontSize: 10.5,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 2.8,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 2.6,
                 ),
               ),
               const SizedBox(height: 3),
@@ -116,8 +132,8 @@ class ProfileCoverBanner extends StatelessWidget {
                 displayName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Colors.white,
+                style: TextStyle(
+                  color: primaryTextColor,
                   fontSize: 22,
                   fontWeight: FontWeight.w800,
                   letterSpacing: -0.4,
@@ -129,7 +145,7 @@ class ProfileCoverBanner extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: Colors.white.withAlpha(165),
+                  color: secondaryTextColor,
                   fontSize: 11,
                   fontWeight: FontWeight.w500,
                 ),
@@ -139,7 +155,7 @@ class ProfileCoverBanner extends StatelessWidget {
                 width: 24,
                 height: 2.5,
                 decoration: BoxDecoration(
-                  color: AppColors.primaryLight,
+                  color: accentColor,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -152,33 +168,34 @@ class ProfileCoverBanner extends StatelessWidget {
 }
 
 class _TechWavePainter extends CustomPainter {
-  const _TechWavePainter();
+  final bool isDark;
+
+  const _TechWavePainter({required this.isDark});
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Ambient radial glow on top-right
     final glowPaint = Paint()
       ..shader = RadialGradient(
         center: const Alignment(0.55, -0.15),
         radius: 0.95,
         colors: [
-          AppColors.primary.withAlpha(95),
-          AppColors.info.withAlpha(45),
+          AppColors.primary.withAlpha(isDark ? 80 : 42),
+          AppColors.primaryLight.withAlpha(isDark ? 36 : 20),
           Colors.transparent,
         ],
       ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
     canvas.drawRect(Rect.fromLTWH(0, 0, size.width, size.height), glowPaint);
 
-    // Smooth glowing wave ribbons
     _drawWave(
       canvas,
       size,
       yStart: size.height * 0.92,
       yMid: size.height * 0.62,
       yEnd: size.height * 0.45,
-      color: AppColors.info.withAlpha(155),
-      strokeWidth: 2.2,
-      blur: 6,
+      color: (isDark ? AppColors.primaryLight : AppColors.primaryActive)
+          .withAlpha(isDark ? 120 : 65),
+      strokeWidth: 2.0,
+      blur: 5,
     );
     _drawWave(
       canvas,
@@ -186,24 +203,16 @@ class _TechWavePainter extends CustomPainter {
       yStart: size.height * 0.96,
       yMid: size.height * 0.78,
       yEnd: size.height * 0.25,
-      color: AppColors.primaryLight.withAlpha(110),
-      strokeWidth: 1.5,
-      blur: 4,
-    );
-    _drawWave(
-      canvas,
-      size,
-      yStart: size.height * 0.85,
-      yMid: size.height * 0.95,
-      yEnd: size.height * 0.68,
-      color: AppColors.info.withAlpha(65),
-      strokeWidth: 1.2,
-      blur: 2,
+      color: (isDark ? AppColors.primary : AppColors.primary)
+          .withAlpha(isDark ? 95 : 48),
+      strokeWidth: 1.4,
+      blur: 3,
     );
 
-    // Subtle bokeh particles
-    final dotPaint = Paint()..color = AppColors.info.withAlpha(120);
-    for (var i = 0; i < 14; i++) {
+    final dotPaint = Paint()
+      ..color = (isDark ? AppColors.primaryLight : AppColors.primaryActive)
+          .withAlpha(isDark ? 110 : 60);
+    for (var i = 0; i < 12; i++) {
       final dx = size.width * (0.28 + ((i * 37) % 70) / 100);
       final dy = size.height * (0.2 + ((i * 53) % 72) / 100);
       final r = 0.8 + (math.sin(i.toDouble()).abs() * 1.4);
@@ -233,9 +242,9 @@ class _TechWavePainter extends CustomPainter {
       );
 
     final glow = Paint()
-      ..color = color.withAlpha(90)
+      ..color = color.withAlpha(75)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth * 3.2
+      ..strokeWidth = strokeWidth * 2.8
       ..maskFilter = MaskFilter.blur(BlurStyle.normal, blur);
     canvas.drawPath(path, glow);
 
@@ -247,5 +256,6 @@ class _TechWavePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(_TechWavePainter oldDelegate) =>
+      oldDelegate.isDark != isDark;
 }

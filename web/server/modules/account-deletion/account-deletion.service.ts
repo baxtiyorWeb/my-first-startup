@@ -1,8 +1,10 @@
-import { desc, eq, ilike, or } from "drizzle-orm";
+import { desc, eq, or, sql } from "drizzle-orm";
 import { db } from "@/server/db";
 import { accountDeletionRequests, users } from "@/server/db/schema";
 import { AppError } from "@/server/common/errors";
 import { enforceRateLimit } from "@/server/common/rate-limiter";
+import { invalidateAuthCache } from "@/server/common/server-cache";
+import { realtimeHub } from "@/server/modules/messages/realtime-hub";
 
 export type DeletionRequestStatus = "pending" | "completed" | "rejected";
 
@@ -20,7 +22,9 @@ export function normalizeIdentifier(value: string): string {
 
 export async function findUserByIdentifier(identifier: string) {
   const value = normalizeIdentifier(identifier);
-  if (!value) return null;
+  if (!value || /[%_\\]/.test(value)) return null;
+
+  const withAt = `@${value}`;
 
   const [row] = await db
     .select({
@@ -33,9 +37,10 @@ export async function findUserByIdentifier(identifier: string) {
     .from(users)
     .where(
       or(
-        ilike(users.email, value),
-        ilike(users.phone, value),
-        ilike(users.handle, value)
+        eq(sql`LOWER(${users.email})`, value),
+        eq(users.phone, value),
+        eq(sql`LOWER(${users.handle})`, value),
+        eq(sql`LOWER(${users.handle})`, withAt)
       )
     )
     .limit(1);
@@ -50,7 +55,7 @@ export async function createAccountDeletionRequest(
   enforceRateLimit(`account_deletion_request:${input.ip}`, 5, 3600);
 
   const identifier = normalizeIdentifier(input.identifier);
-  if (!identifier || identifier.length < 3) {
+  if (!identifier || identifier.length < 3 || /[%_\\]/.test(identifier)) {
     throw AppError.validation(
       "Email, telefon raqam yoki foydalanuvchi nomini to'g'ri kiriting"
     );
@@ -78,8 +83,8 @@ export async function listAccountDeletionRequests(limit = 100, offset = 0) {
     .select()
     .from(accountDeletionRequests)
     .orderBy(desc(accountDeletionRequests.createdAt))
-    .limit(Math.min(limit, 200))
-    .offset(offset);
+    .limit(Math.min(Math.max(limit, 1), 200))
+    .offset(Math.max(offset, 0));
 }
 
 export async function resolveAccountDeletionRequest(
@@ -99,25 +104,45 @@ export async function resolveAccountDeletionRequest(
 
   let deletedUserId: string | null = null;
 
-  if (action === "approve") {
-    const user = await findUserByIdentifier(request.identifier);
-    if (user) {
-      // Bog'liq postlar, izohlar va boshqa yozuvlar `on delete cascade` bilan
-      // birga o'chadi (users.id ga bog'langan barcha jadvallar).
-      await db.delete(users).where(eq(users.id, user.id));
-      deletedUserId = user.id;
-    }
-  }
+  await db.transaction(async (tx) => {
+    if (action === "approve") {
+      // Only delete by exact matchedUserId or exact identifier (never wildcards)
+      let targetUserId = request.matchedUserId;
+      if (!targetUserId) {
+        const user = await findUserByIdentifier(request.identifier);
+        targetUserId = user?.id ?? null;
+      }
 
-  await db
-    .update(accountDeletionRequests)
-    .set({
-      status: action === "approve" ? "completed" : "rejected",
-      matchedUserId: deletedUserId ?? request.matchedUserId,
-      adminNote: adminNote?.trim() ? adminNote.trim().slice(0, 1000) : null,
-      resolvedAt: new Date(),
-    })
-    .where(eq(accountDeletionRequests.id, requestId));
+      if (targetUserId) {
+        const [deleted] = await tx
+          .delete(users)
+          .where(eq(users.id, targetUserId))
+          .returning({ id: users.id });
+        deletedUserId = deleted?.id ?? null;
+      }
+    }
+
+    const noteParts = [adminNote?.trim()].filter(Boolean) as string[];
+    if (deletedUserId) {
+      noteParts.push(`[deleted_user_id:${deletedUserId}]`);
+    }
+
+    await tx
+      .update(accountDeletionRequests)
+      .set({
+        status: action === "approve" ? "completed" : "rejected",
+        // Must be NULL after user deletion so FK matched_user_id -> users(id) is not violated (23503)
+        matchedUserId: action === "approve" && deletedUserId ? null : request.matchedUserId,
+        adminNote: noteParts.length > 0 ? noteParts.join(" ").slice(0, 1000) : null,
+        resolvedAt: new Date(),
+      })
+      .where(eq(accountDeletionRequests.id, requestId));
+  });
+
+  if (deletedUserId) {
+    invalidateAuthCache(deletedUserId);
+    realtimeHub.forceUserOffline(deletedUserId);
+  }
 
   return {
     deletedUserId,

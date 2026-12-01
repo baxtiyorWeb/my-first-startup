@@ -33,26 +33,20 @@ class CheatSheetDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = AppColors.accent(isDark);
 
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(title: Text(sheet.title)),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
           16,
           16,
           16,
-          MediaQuery.paddingOf(context).bottom + 24,
+          MediaQuery.viewPaddingOf(context).bottom + 24,
         ),
         physics: const BouncingScrollPhysics(),
         children: [
-          Text(
-            sheet.title,
-            style: AppTypography.heading2.copyWith(
-              color:
-                  isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
-            ),
-          ),
-          const SizedBox(height: 6),
           Text(
             sheet.shortDescription,
             style: AppTypography.body.copyWith(
@@ -66,31 +60,24 @@ class CheatSheetDetailScreen extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: isDark
-                    ? AppColors.surfaceDarkElevated
-                    : AppColors.primarySurface,
+                color: AppColors.accentSurface(isDark),
                 borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                border: Border.all(
-                  color: isDark
-                      ? AppColors.primaryLight.withAlpha(80)
-                      : AppColors.primary.withAlpha(55),
-                ),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      const Icon(
+                      Icon(
                         Icons.lightbulb_outline,
                         size: 18,
-                        color: AppColors.primary,
+                        color: accent,
                       ),
                       const SizedBox(width: 8),
                       Text(
                         'Professional Maslahatlar:',
                         style: AppTypography.subtitle.copyWith(
-                          color: AppColors.primary,
+                          color: accent,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -103,9 +90,9 @@ class CheatSheetDetailScreen extends StatelessWidget {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
+                          Text(
                             '• ',
-                            style: TextStyle(color: AppColors.primary),
+                            style: TextStyle(color: accent),
                           ),
                           Expanded(
                             child: Text(
@@ -143,16 +130,10 @@ class CheatSheetDetailScreen extends StatelessWidget {
                   return Container(
                     margin: const EdgeInsets.only(bottom: 12),
                     decoration: BoxDecoration(
-                      color: isDark
-                          ? AppColors.surfaceDark
-                          : AppColors.surfaceLight,
+                      color: AppColors.cardSurface(isDark),
                       borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                      border: Border.all(
-                        color: isDark
-                            ? AppColors.borderDark
-                            : AppColors.borderLight,
-                      ),
                     ),
+                    clipBehavior: Clip.antiAlias,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -161,7 +142,7 @@ class CheatSheetDetailScreen extends StatelessWidget {
                               ? AppColors.codeSurfaceDark
                               : AppColors.codeSurfaceLight,
                           borderRadius: const BorderRadius.vertical(
-                            top: Radius.circular(AppTheme.radiusMd - 1),
+                            top: Radius.circular(AppTheme.radiusMd),
                           ),
                           clipBehavior: Clip.antiAlias,
                           child: Padding(
@@ -182,7 +163,7 @@ class CheatSheetDetailScreen extends StatelessWidget {
                                   cmd.command,
                                   style: const TextStyle(
                                     fontFamily: 'monospace',
-                                    color: AppColors.textPrimaryDark,
+                                    color: AppColors.codeText,
                                     fontSize: 13,
                                     fontWeight: FontWeight.w600,
                                   ),

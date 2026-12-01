@@ -36,7 +36,8 @@ class CreatePostBottomToolbar extends StatelessWidget {
           color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
           border: Border(
             top: BorderSide(
-              color: isDark ? AppColors.borderDark : AppColors.borderLight,
+              color: AppColors.hairline(isDark),
+              width: 0.7,
             ),
           ),
         ),

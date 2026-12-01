@@ -4,6 +4,8 @@ import { requireAuth } from "@/server/common/auth-guard";
 import { successResponse, errorResponse } from "@/server/common/response";
 import { AppError } from "@/server/common/errors";
 import { enforceRateLimit } from "@/server/common/rate-limiter";
+import { isSystemAdminUser } from "@/server/common/admin-guard";
+import { getClientIp } from "@/server/common/security";
 import { findOrCreateTag, searchTags } from "@/server/modules/tags/tags.service";
 
 const CreateTagSchema = z.object({
@@ -17,7 +19,7 @@ const CreateTagSchema = z.object({
 
 export async function GET(req: NextRequest) {
   try {
-    const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "127.0.0.1";
+    const ip = getClientIp(req);
     enforceRateLimit(`tags:list:ip:${ip}`, 120, 60);
 
     const sp = req.nextUrl.searchParams;
@@ -61,7 +63,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const isAdmin = ["ADMIN", "SUPER_ADMIN"].includes((authUser.role || "").toUpperCase());
+    const isAdmin = isSystemAdminUser(authUser);
     const result = await findOrCreateTag({
       name: parsed.data.name,
       description: parsed.data.description,

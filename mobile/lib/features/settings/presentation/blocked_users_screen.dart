@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/date_formatter.dart';
 import '../../../core/widgets/app_avatar.dart';
@@ -92,6 +93,7 @@ class _BlockedUsersScreenState extends State<BlockedUsersScreen> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       backgroundColor:
           isDark ? AppColors.backgroundDark : AppColors.backgroundLight,
       appBar: AppBar(
@@ -115,20 +117,20 @@ class _BlockedUsersScreenState extends State<BlockedUsersScreen> {
                           'Siz bloklagan foydalanuvchilar ro\'yxati shu yerda ko\'rinadi.',
                     )
                   : RefreshIndicator(
+                      color: AppColors.accent(isDark),
                       onRefresh: _load,
                       child: ListView.separated(
                         padding: EdgeInsets.fromLTRB(
                           16,
                           12,
                           16,
-                          MediaQuery.paddingOf(context).bottom + 24,
+                          MediaQuery.viewPaddingOf(context).bottom + 24,
                         ),
                         itemCount: _users.length,
                         separatorBuilder: (_, _) => Divider(
-                          height: 1,
-                          color: isDark
-                              ? AppColors.borderDark
-                              : AppColors.borderLight,
+                          height: AppSizes.borderHairline,
+                          thickness: AppSizes.borderHairline,
+                          color: AppColors.hairline(isDark),
                         ),
                         itemBuilder: (context, index) {
                           final user = _users[index];
@@ -158,17 +160,16 @@ class _BlockedUsersScreenState extends State<BlockedUsersScreen> {
                                     : AppColors.textMutedLight,
                               ),
                             ),
-                            trailing: OutlinedButton(
+                            trailing: TextButton(
                               onPressed:
                                   isPending ? null : () => _unblock(user),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: AppColors.primary,
-                                side: const BorderSide(
-                                  color: AppColors.primary,
-                                ),
+                              style: TextButton.styleFrom(
+                                foregroundColor: AppColors.accent(isDark),
+                                backgroundColor: AppColors.accentSurface(isDark),
+                                shape: const StadiumBorder(),
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 6,
+                                  horizontal: 14,
+                                  vertical: 7,
                                 ),
                                 minimumSize: Size.zero,
                               ),
@@ -184,7 +185,7 @@ class _BlockedUsersScreenState extends State<BlockedUsersScreen> {
                                       'Chiqarish',
                                       style: TextStyle(
                                         fontSize: 12,
-                                        fontWeight: FontWeight.w600,
+                                        fontWeight: FontWeight.w700,
                                       ),
                                     ),
                             ),

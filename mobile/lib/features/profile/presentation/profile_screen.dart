@@ -50,7 +50,10 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen>
     with SingleTickerProviderStateMixin {
-  late TabController _tabController;
+  TabController? _tabController;
+
+  final ValueNotifier<int> _peerStateVersion = ValueNotifier<int>(0);
+  final ValueNotifier<int> _profileFeedVersion = ValueNotifier<int>(0);
 
   bool? _peerFollowingOverride;
   bool _isTogglingFollow = false;
@@ -59,6 +62,10 @@ class _ProfileScreenState extends State<ProfileScreen>
   bool _isLoadingPeer = false;
   int _peerLoadGeneration = 0;
   PublicProfilePayload? _peerPayload;
+
+  int _lastAuthorPostsSig = 0;
+  int _lastSavedPostsSig = 0;
+  bool _lastFeedFollowing = false;
 
   ProfileRepository get _repository =>
       widget.profileRepository ??
@@ -83,18 +90,98 @@ class _ProfileScreenState extends State<ProfileScreen>
         widget.targetAuthor!.id == widget.authController.currentUser.id;
   }
 
+  String _currentCleanHandle() {
+    final selfUser = widget.authController.currentUser;
+    final peerProfile = _isSelf ? null : _peerPayload?.profile;
+    return (_isSelf
+            ? selfUser.handle
+            : (peerProfile?.handle ?? _targetHandleClean))
+        .replaceFirst('@', '')
+        .trim();
+  }
+
+  static int _postsSignature(List<Post> list) {
+    var sig = list.length;
+    for (final p in list) {
+      sig = Object.hash(sig, p.id, p.title, p.content, p.viewsCount, p.isProject);
+    }
+    return sig;
+  }
+
+  void _captureFeedBaseline() {
+    final cleanHandle = _currentCleanHandle();
+    final feedAuthorPosts = widget.feedController.postsByAuthor(cleanHandle);
+    _lastAuthorPostsSig = _postsSignature(feedAuthorPosts);
+    _lastSavedPostsSig = _isSelf
+        ? _postsSignature(widget.feedController.bookmarkedPosts)
+        : 0;
+    final lowerHandle = cleanHandle.toLowerCase();
+    _lastFeedFollowing = !_isSelf &&
+        widget.feedController.posts.any(
+          (p) =>
+              p.author.handle.replaceFirst('@', '').toLowerCase() ==
+                  lowerHandle &&
+              p.author.isFollowing,
+        );
+  }
+
+  void _syncFromFeed() {
+    final cleanHandle = _currentCleanHandle();
+    final feedAuthorPosts = widget.feedController.postsByAuthor(cleanHandle);
+    final nextAuthorSig = _postsSignature(feedAuthorPosts);
+    final nextSavedSig = _isSelf
+        ? _postsSignature(widget.feedController.bookmarkedPosts)
+        : 0;
+    final lowerHandle = cleanHandle.toLowerCase();
+    final nextFeedFollowing = !_isSelf &&
+        widget.feedController.posts.any(
+          (p) =>
+              p.author.handle.replaceFirst('@', '').toLowerCase() ==
+                  lowerHandle &&
+              p.author.isFollowing,
+        );
+
+    if (nextAuthorSig != _lastAuthorPostsSig ||
+        nextSavedSig != _lastSavedPostsSig ||
+        nextFeedFollowing != _lastFeedFollowing) {
+      _lastAuthorPostsSig = nextAuthorSig;
+      _lastSavedPostsSig = nextSavedSig;
+      _lastFeedFollowing = nextFeedFollowing;
+      _profileFeedVersion.value++;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
+    widget.feedController.addListener(_syncFromFeed);
+    _captureFeedBaseline();
     if (!_isSelf && _targetHandleClean.isNotEmpty) {
       _loadPeerProfile();
     }
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_tabController == null) {
+      final disableAnimations = MediaQuery.disableAnimationsOf(context);
+      _tabController = TabController(
+        length: 4,
+        vsync: this,
+        animationDuration: disableAnimations ? Duration.zero : null,
+      );
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant ProfileScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.feedController != widget.feedController) {
+      oldWidget.feedController.removeListener(_syncFromFeed);
+      widget.feedController.addListener(_syncFromFeed);
+      _captureFeedBaseline();
+    }
     final oldHandle =
         (oldWidget.targetAuthor?.handle ?? oldWidget.targetHandle ?? '')
             .replaceFirst('@', '')
@@ -104,8 +191,11 @@ class _ProfileScreenState extends State<ProfileScreen>
     if (oldHandle != nextHandle) {
       _peerPayload = null;
       _peerFollowingOverride = null;
+      _captureFeedBaseline();
       if (!_isSelf && nextHandle.isNotEmpty) {
         _loadPeerProfile();
+      } else {
+        _peerStateVersion.value++;
       }
     }
   }
@@ -114,7 +204,8 @@ class _ProfileScreenState extends State<ProfileScreen>
     final handle = _targetHandleClean;
     if (handle.isEmpty) return;
     final gen = ++_peerLoadGeneration;
-    setState(() => _isLoadingPeer = true);
+    _isLoadingPeer = true;
+    _peerStateVersion.value++;
     try {
       final payload = await _repository.getProfileByHandle(handle);
       if (!mounted || gen != _peerLoadGeneration) return;
@@ -125,19 +216,23 @@ class _ProfileScreenState extends State<ProfileScreen>
           notify: false,
         );
       }
-      setState(() {
-        _peerPayload = payload;
-        _isLoadingPeer = false;
-      });
+      _peerPayload = payload;
+      _isLoadingPeer = false;
+      _captureFeedBaseline();
+      _peerStateVersion.value++;
     } catch (_) {
       if (!mounted || gen != _peerLoadGeneration) return;
-      setState(() => _isLoadingPeer = false);
+      _isLoadingPeer = false;
+      _peerStateVersion.value++;
     }
   }
 
   @override
   void dispose() {
-    _tabController.dispose();
+    widget.feedController.removeListener(_syncFromFeed);
+    _tabController?.dispose();
+    _peerStateVersion.dispose();
+    _profileFeedVersion.dispose();
     super.dispose();
   }
 
@@ -226,12 +321,15 @@ class _ProfileScreenState extends State<ProfileScreen>
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final activeAccent = isDark ? AppColors.primaryLight : AppColors.slateAccent;
+    final activeAccent = AppColors.accent(isDark);
     final surfaceBg = isDark ? AppColors.surfaceDark : AppColors.surfaceLight;
 
     return ListenableBuilder(
-      listenable:
-          Listenable.merge([widget.authController, widget.feedController]),
+      listenable: Listenable.merge([
+        widget.authController,
+        _peerStateVersion,
+        _profileFeedVersion,
+      ]),
       builder: (context, _) {
         final selfUser = widget.authController.currentUser;
         final peerProfile = _isSelf ? null : _peerPayload?.profile;
@@ -352,7 +450,8 @@ class _ProfileScreenState extends State<ProfileScreen>
                       final next = await widget.feedController
                           .toggleFollowAuthor(cleanHandle);
                       if (!mounted) return;
-                      setState(() => _peerFollowingOverride = next);
+                      _peerFollowingOverride = next;
+                      _peerStateVersion.value++;
                       messenger
                         ..hideCurrentSnackBar()
                         ..showSnackBar(
@@ -541,12 +640,13 @@ class _ProfileScreenState extends State<ProfileScreen>
         description: emptyDesc,
       );
     }
-    final bottomClearance = MediaQuery.paddingOf(context).bottom +
+    final bottomClearance = MediaQuery.viewPaddingOf(context).bottom +
         (_isSelf && widget.targetAuthor == null ? 96 : 24);
     return ListView.builder(
       padding: EdgeInsets.fromLTRB(0, 8, 0, bottomClearance),
       scrollCacheExtent: const ScrollCacheExtent.pixels(500),
       physics: const BouncingScrollPhysics(),
+      addAutomaticKeepAlives: false,
       itemCount: list.length,
       itemBuilder: (context, index) {
         final p = list[index];

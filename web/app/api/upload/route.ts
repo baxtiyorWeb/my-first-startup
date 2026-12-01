@@ -52,6 +52,16 @@ const DOCUMENT_MIME_TYPES = new Set([
 const MAX_IMAGE_AUDIO_BYTES = 15 * 1024 * 1024; // 15MB
 const MAX_VIDEO_BYTES = 50 * 1024 * 1024; // 50MB
 const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024; // 20MB
+const ALLOWED_UPLOAD_FOLDERS = new Set([
+  "uploads",
+  "avatars",
+  "covers",
+  "posts",
+  "community",
+  "messages",
+  "shorts",
+  "videos",
+]);
 
 function validateMagicBytes(buffer: Buffer, mime: string): boolean {
   if (buffer.length < 12) return false;
@@ -198,7 +208,10 @@ export async function POST(req: NextRequest) {
     const safeTimestamp = Date.now();
     const safeFileName = `${safeTimestamp}-${uniqueId}.${safeExtension}`;
     const defaultFolder = isVideo ? (isShort ? "shorts" : "videos") : "uploads";
-    const cleanFolder = requestedFolder.replace(/[^a-zA-Z0-9_-]/g, "") || defaultFolder;
+    const normalizedRequested = requestedFolder.trim().toLowerCase();
+    const cleanFolder = ALLOWED_UPLOAD_FOLDERS.has(normalizedRequested)
+      ? normalizedRequested
+      : defaultFolder;
 
     const result = await uploadToBunny(buffer, safeFileName, file.type, cleanFolder);
 

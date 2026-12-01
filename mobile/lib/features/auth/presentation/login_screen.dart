@@ -98,11 +98,8 @@ class _LoginScreenState extends State<LoginScreen> {
               constraints: const BoxConstraints(maxWidth: 400),
               padding: const EdgeInsets.all(24),
               decoration: BoxDecoration(
-                color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+                color: AppColors.cardSurface(isDark),
                 borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-                border: Border.all(
-                  color: isDark ? AppColors.borderDark : AppColors.borderLight,
-                ),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -137,9 +134,8 @@ class _LoginScreenState extends State<LoginScreen> {
                       padding: const EdgeInsets.all(12),
                       margin: const EdgeInsets.only(bottom: 16),
                       decoration: BoxDecoration(
-                        color: AppColors.danger.withAlpha(24),
+                        color: AppColors.dangerSurface.withAlpha(isDark ? 70 : 32),
                         borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                        border: Border.all(color: AppColors.danger.withAlpha(65)),
                       ),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,

@@ -9,6 +9,7 @@ import {
   generateTechArticleSchema,
 } from "@/lib/seo/schema";
 import { PublicNavbar } from "@/components/seo/public-navbar";
+import { serializeJsonLd } from "@/lib/security/safe-output";
 import { PublicFooter } from "@/components/seo/public-footer";
 import { GLOSSARY_DATA, getGlossaryBySlug } from "@/lib/seo/data/glossary";
 import {
@@ -119,15 +120,15 @@ export default async function GlossaryDetailPage({
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbs) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbs) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(definedTermSchema) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(definedTermSchema) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(articleSchema) }}
       />
 
       <div className="min-h-screen flex flex-col bg-slate-50/60 dark:bg-black text-slate-900 dark:text-slate-100 transition-colors">

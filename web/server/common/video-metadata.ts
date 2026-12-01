@@ -22,9 +22,15 @@ export function isShortVideoDuration(durationSeconds: number | null | undefined)
 export function parseMp4DurationSeconds(buffer: Buffer): number | null {
   if (buffer.length < 32) return null;
 
-  const scanBox = (start: number, end: number): number | null => {
+  const MAX_DEPTH = 16;
+  const MAX_BOXES = 10_000;
+  let scannedBoxes = 0;
+
+  const scanBox = (start: number, end: number, depth: number): number | null => {
+    if (depth > MAX_DEPTH || scannedBoxes >= MAX_BOXES) return null;
     let offset = start;
     while (offset + 8 <= end) {
+      if (++scannedBoxes > MAX_BOXES) return null;
       let size = buffer.readUInt32BE(offset);
       const type = buffer.toString("ascii", offset + 4, offset + 8);
       let headerSize = 8;
@@ -42,7 +48,7 @@ export function parseMp4DurationSeconds(buffer: Buffer): number | null {
       if (size < headerSize || offset + size > end) break;
 
       if (type === "moov" || type === "trak" || type === "mdia") {
-        const nested = scanBox(offset + headerSize, offset + size);
+        const nested = scanBox(offset + headerSize, offset + size, depth + 1);
         if (nested !== null) return nested;
       } else if (type === "mvhd") {
         const payload = offset + headerSize;
@@ -73,7 +79,7 @@ export function parseMp4DurationSeconds(buffer: Buffer): number | null {
     return null;
   };
 
-  return scanBox(0, buffer.length);
+  return scanBox(0, buffer.length, 0);
 }
 
 /**

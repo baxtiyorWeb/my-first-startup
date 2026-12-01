@@ -35,7 +35,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
 
   Timer? _pollTimer;
   final ValueNotifier<bool> _showJumpToLatest = ValueNotifier<bool>(false);
+  late final Listenable _headerListenable =
+      widget.controller.headerListenableFor(widget.conversation.id);
+  late final Listenable _messagesListenable =
+      widget.controller.messagesListenableFor(widget.conversation.id);
   bool _scrollQueued = false;
+  bool _pendingAnimateScroll = false;
   bool _isAppForeground = true;
 
   List<DirectMessage>? _cachedSourceMessages;
@@ -102,7 +107,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     _scrollController.removeListener(_onScroll);
     widget.controller.removeListener(_onControllerChanged);
     WidgetsBinding.instance.removeObserver(this);
-    widget.controller.setActiveConversation(null);
+    if (widget.controller.activeConversationId == widget.conversation.id) {
+      widget.controller.setActiveConversation(null);
+    }
     _showJumpToLatest.dispose();
     _inputFocus.dispose();
     _textController.dispose();
@@ -132,13 +139,16 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   }
 
   void _queueScrollToLatest({bool animate = true}) {
-    if (!animate && _scrollQueued) return;
-    if (!animate) _scrollQueued = true;
+    if (animate) _pendingAnimateScroll = true;
+    if (_scrollQueued) return;
+    _scrollQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scrollQueued = false;
+      final shouldAnimate = _pendingAnimateScroll;
+      _pendingAnimateScroll = false;
       if (!mounted || !_scrollController.hasClients) return;
       final current = _scrollController.position.pixels;
-      if (!animate) {
+      if (!shouldAnimate) {
         if (current.abs() >= 2) {
           _scrollController.jumpTo(0);
         }
@@ -218,7 +228,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       appBar: AppBar(
         titleSpacing: 0,
         title: ListenableBuilder(
-          listenable: widget.controller,
+          listenable: _headerListenable,
           builder: (context, _) {
             final conversation = widget.controller
                     .conversationById(widget.conversation.id) ??
@@ -272,7 +282,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           Expanded(
             child: RepaintBoundary(
               child: ListenableBuilder(
-                listenable: widget.controller,
+                listenable: _messagesListenable,
                 builder: (context, _) {
                   final messages =
                       widget.controller.messagesFor(widget.conversation.id);
@@ -302,7 +312,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                           return switch (item) {
                             _DayItem(:final day) =>
                               _DaySeparator(day: day, isDark: isDark),
-                            _MessageItem() => RepaintBoundary(
+                            _MessageItem() => KeyedSubtree(
                                 key: ValueKey('msg_${item.message.id}'),
                                 child: _buildBubble(
                                   item,
@@ -379,7 +389,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
               ),
               const SizedBox(height: 1),
               if (typing)
-                const _TypingLabel(color: AppColors.primary)
+                _TypingLabel(color: AppColors.accent(isDark))
               else
                 Text(
                   conversation.isOnline
@@ -417,22 +427,20 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         );
       },
       child: Material(
-        color: isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLight,
-        shape: CircleBorder(
-          side: BorderSide(
-            color: isDark ? AppColors.borderDark : AppColors.borderLight,
-          ),
-        ),
+        color: isDark ? AppColors.surfaceDarkSubtle : AppColors.surfaceLight,
+        elevation: 3,
+        shadowColor: Colors.black.withAlpha(isDark ? 90 : 30),
+        shape: const CircleBorder(),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: _jumpToLatest,
-          child: const SizedBox(
+          child: SizedBox(
             width: 44,
             height: 44,
             child: Icon(
               Icons.arrow_downward_rounded,
               size: 19,
-              color: AppColors.primary,
+              color: AppColors.accent(isDark),
             ),
           ),
         ),
@@ -441,8 +449,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   }
 
   Widget _buildComposer(bool isDark) {
-    final fieldFill =
-        isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLightElevated;
+    final fieldFill = AppColors.inputSurface(isDark);
 
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
@@ -450,7 +457,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
         border: Border(
           top: BorderSide(
-            color: isDark ? AppColors.borderDark : AppColors.borderLight,
+            color: AppColors.hairline(isDark),
+            width: AppSizes.borderHairline,
           ),
         ),
       ),
@@ -458,29 +466,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           Expanded(
-            child: ListenableBuilder(
-              listenable: _inputFocus,
-              builder: (context, child) {
-                final focused = _inputFocus.hasFocus;
-                return AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  curve: Curves.easeOut,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  decoration: BoxDecoration(
-                    color: fieldFill,
-                    borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-                    border: Border.all(
-                      color: focused
-                          ? AppColors.primary
-                          : (isDark
-                              ? AppColors.borderDark
-                              : AppColors.borderLight),
-                      width: focused ? 1.4 : 1,
-                    ),
-                  ),
-                  child: child,
-                );
-              },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              decoration: BoxDecoration(
+                color: fieldFill,
+                borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+              ),
               child: TextField(
                 controller: _textController,
                 focusNode: _inputFocus,
@@ -499,7 +490,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
                   isDense: true,
-                  contentPadding: EdgeInsets.symmetric(vertical: 10),
+                  contentPadding: EdgeInsets.symmetric(vertical: 11),
                 ),
                 textInputAction: TextInputAction.send,
                 onSubmitted: (_) => _send(),
@@ -511,9 +502,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
             valueListenable: _textController,
             builder: (context, value, _) {
               final hasText = value.text.trim().isNotEmpty;
-              final disabledBg = isDark
-                  ? AppColors.surfaceDarkElevated
-                  : AppColors.surfaceLightSubtle;
+              final activeBg =
+                  isDark ? AppColors.primary : AppColors.slateAccent;
+              final disabledBg = AppColors.inputSurface(isDark);
               return AnimatedScale(
                 scale: hasText ? 1 : 0.92,
                 duration: const Duration(milliseconds: 160),
@@ -521,9 +512,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 child: IconButton(
                   onPressed: hasText ? _send : null,
                   style: IconButton.styleFrom(
-                    backgroundColor: hasText ? AppColors.primary : disabledBg,
+                    backgroundColor: hasText ? activeBg : disabledBg,
                     disabledBackgroundColor: disabledBg,
-                    foregroundColor: AppColors.onPrimary,
+                    foregroundColor: Colors.white,
                     disabledForegroundColor: isDark
                         ? AppColors.textMutedDark
                         : AppColors.textMutedLight,
@@ -596,17 +587,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     required double maxWidth,
   }) {
     final msg = item.message;
-    final bg = isMe
-        ? AppColors.primary
-        : (isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLight);
-    final borderColor = isMe
-        ? Colors.transparent
-        : (isDark ? AppColors.borderDark : AppColors.borderLight);
+    final sentBg = msg.isFailed
+        ? AppColors.dangerSurface
+        : (isDark ? AppColors.primary : AppColors.primaryActive);
+    final bg = isMe ? sentBg : AppColors.cardSurface(isDark);
     final textColor = isMe
-        ? AppColors.onPrimary
+        ? Colors.white
         : (isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight);
     final metaColor = isMe
-        ? AppColors.onPrimary.withAlpha(170)
+        ? Colors.white.withAlpha(190)
         : (isDark ? AppColors.textMutedDark : AppColors.textMutedLight);
 
     final showMeta = item.isLastInRun || msg.isFailed;
@@ -640,7 +629,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
               : null,
           child: Container(
             constraints: BoxConstraints(maxWidth: maxWidth),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
               color: bg,
               borderRadius: BorderRadius.only(
@@ -649,7 +638,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 bottomLeft: isMe ? const Radius.circular(18) : radius,
                 bottomRight: isMe ? radius : const Radius.circular(18),
               ),
-              border: Border.all(color: borderColor),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.end,
@@ -767,15 +755,10 @@ class _DaySeparator extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Center(
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           decoration: BoxDecoration(
-            color: isDark
-                ? AppColors.surfaceDarkElevated
-                : AppColors.surfaceLightElevated,
+            color: AppColors.cardSurface(isDark),
             borderRadius: BorderRadius.circular(AppTheme.radiusFull),
-            border: Border.all(
-              color: isDark ? AppColors.borderDark : AppColors.borderLight,
-            ),
           ),
           child: Text(
             _formatDayLabel(day),
@@ -805,7 +788,21 @@ class _TypingLabelState extends State<_TypingLabel>
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1000),
-  )..repeat();
+  );
+  bool _animationsDisabled = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disabled = MediaQuery.disableAnimationsOf(context);
+    if (disabled && _animationsDisabled) return;
+    _animationsDisabled = disabled;
+    if (disabled) {
+      _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
+  }
 
   @override
   void dispose() {
@@ -819,33 +816,35 @@ class _TypingLabelState extends State<_TypingLabel>
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          'yozmoqda',
+          _animationsDisabled ? 'yozmoqda...' : 'yozmoqda',
           style: TextStyle(fontSize: 11, color: widget.color),
         ),
-        const SizedBox(width: 3),
-        RepaintBoundary(
-          child: AnimatedBuilder(
-            animation: _controller,
-            builder: (context, _) {
-              return Row(
-                mainAxisSize: MainAxisSize.min,
-                children: List.generate(3, (index) {
-                  final t = (_controller.value + index * 0.18) % 1.0;
-                  final alpha = (0.35 + 0.65 * (1 - (2 * t - 1).abs())) * 255;
-                  return Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 1),
-                    width: 3.2,
-                    height: 3.2,
-                    decoration: BoxDecoration(
-                      color: widget.color.withAlpha(alpha.round()),
-                      shape: BoxShape.circle,
-                    ),
-                  );
-                }),
-              );
-            },
+        if (!_animationsDisabled) ...[
+          const SizedBox(width: 3),
+          RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: _controller,
+              builder: (context, _) {
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: List.generate(3, (index) {
+                    final t = (_controller.value + index * 0.18) % 1.0;
+                    final alpha = (0.35 + 0.65 * (1 - (2 * t - 1).abs())) * 255;
+                    return Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 1),
+                      width: 3.2,
+                      height: 3.2,
+                      decoration: BoxDecoration(
+                        color: widget.color.withAlpha(alpha.round()),
+                        shape: BoxShape.circle,
+                      ),
+                    );
+                  }),
+                );
+              },
+            ),
           ),
-        ),
+        ],
       ],
     );
   }
@@ -869,15 +868,8 @@ class _EmptyChat extends StatelessWidget {
               width: 64,
               height: 64,
               decoration: BoxDecoration(
-                color: isDark
-                    ? AppColors.surfaceDarkElevated
-                    : AppColors.surfaceLightElevated,
+                color: AppColors.inputSurface(isDark),
                 shape: BoxShape.circle,
-                border: Border.all(
-                  color: isDark
-                      ? AppColors.borderDarkElevated
-                      : AppColors.borderLight,
-                ),
               ),
               child: Icon(
                 Icons.waving_hand_rounded,

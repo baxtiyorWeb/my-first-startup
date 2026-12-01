@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/formatters.dart';
@@ -11,25 +12,29 @@ import '../../../feed/presentation/widgets/post_action_bar.dart';
 class ShortActionRail extends StatelessWidget {
   final Post post;
   final bool isOwn;
-  final bool isMuted;
-  final String speedLabel;
+  final ValueListenable<bool> isMutedListenable;
+  final ValueListenable<double> playbackSpeedListenable;
+  final String Function(double) formatSpeed;
   final FeedController feedController;
   final AuthController authController;
   final VoidCallback onAuthorTap;
   final VoidCallback onCycleSpeed;
   final VoidCallback onToggleMute;
+  final Future<void> Function(Future<void> Function())? runWithSheetGuard;
 
   const ShortActionRail({
     super.key,
     required this.post,
     required this.isOwn,
-    required this.isMuted,
-    required this.speedLabel,
+    required this.isMutedListenable,
+    required this.playbackSpeedListenable,
+    required this.formatSpeed,
     required this.feedController,
     required this.authController,
     required this.onAuthorTap,
     required this.onCycleSpeed,
     required this.onToggleMute,
+    this.runWithSheetGuard,
   });
 
   @override
@@ -96,12 +101,11 @@ class ShortActionRail extends StatelessWidget {
                           width: 24,
                           height: 24,
                           decoration: BoxDecoration(
-                            color: resolved.author.isFollowing
-                                ? AppColors.success
-                                : AppColors.primary,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: Colors.black, width: 1.5),
-                          ),
+                          color: resolved.author.isFollowing
+                              ? AppColors.success
+                              : AppColors.primary,
+                          shape: BoxShape.circle,
+                        ),
                           child: Icon(
                             resolved.author.isFollowing
                                 ? Icons.check_rounded
@@ -127,13 +131,20 @@ class ShortActionRail extends StatelessWidget {
               _RailActionButton(
                 icon: Icons.chat_bubble_outline_rounded,
                 label: NumberFormatter.compact(resolved.commentsCount),
-                onTap: () => DiscussionBottomSheet.show(
-                  context,
-                  post: resolved,
-                  feedController: feedController,
-                  currentAuthor: authController.currentAuthor,
-                  apiClient: authController.apiClient,
-                ),
+                onTap: () {
+                  Future<void> openSheet() => DiscussionBottomSheet.show(
+                        context,
+                        post: resolved,
+                        feedController: feedController,
+                        currentAuthor: authController.currentAuthor,
+                        apiClient: authController.apiClient,
+                      );
+                  if (runWithSheetGuard != null) {
+                    runWithSheetGuard!(openSheet);
+                  } else {
+                    openSheet();
+                  }
+                },
               ),
               const SizedBox(height: 12),
               _RailActionButton(
@@ -171,26 +182,31 @@ class ShortActionRail extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: Colors.black.withAlpha(135),
                     borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: Colors.white.withAlpha(70)),
                   ),
-                  child: Text(
-                    speedLabel,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
+                  child: ValueListenableBuilder<double>(
+                    valueListenable: playbackSpeedListenable,
+                    builder: (_, speed, _) => Text(
+                      formatSpeed(speed),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
                 ),
               ),
               const SizedBox(height: 12),
-              _RailActionButton(
-                icon: isMuted
-                    ? Icons.volume_off_rounded
-                    : Icons.volume_up_rounded,
-                iconColor: Colors.white,
-                label: '',
-                onTap: onToggleMute,
+              ValueListenableBuilder<bool>(
+                valueListenable: isMutedListenable,
+                builder: (_, isMuted, _) => _RailActionButton(
+                  icon: isMuted
+                      ? Icons.volume_off_rounded
+                      : Icons.volume_up_rounded,
+                  iconColor: Colors.white,
+                  label: '',
+                  onTap: onToggleMute,
+                ),
               ),
             ],
           );

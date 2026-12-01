@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/formatters.dart';
@@ -11,11 +12,15 @@ import 'short_action_rail.dart';
 
 class ShortPageCard extends StatefulWidget {
   final Post post;
-  final bool isActive;
-  final bool isMuted;
-  final double playbackSpeed;
-  final bool autoAdvance;
-  final String speedLabel;
+  final int pageIndex;
+  final ValueListenable<int> activePageListenable;
+  final ValueListenable<bool>? tabActiveListenable;
+  final bool fallbackTabActive;
+  final ValueListenable<bool> routeCoveredListenable;
+  final ValueListenable<bool> isMutedListenable;
+  final ValueListenable<double> playbackSpeedListenable;
+  final ValueListenable<bool> autoAdvanceListenable;
+  final String Function(double) formatSpeed;
   final VoidCallback onToggleMute;
   final VoidCallback onCycleSpeed;
   final VoidCallback onVideoCompleted;
@@ -24,15 +29,20 @@ class ShortPageCard extends StatefulWidget {
   final AuthController authController;
   final VoidCallback onPostTap;
   final VoidCallback onAuthorTap;
+  final Future<void> Function(Future<void> Function()) runWithSheetGuard;
 
   const ShortPageCard({
     super.key,
     required this.post,
-    required this.isActive,
-    required this.isMuted,
-    required this.playbackSpeed,
-    required this.autoAdvance,
-    required this.speedLabel,
+    required this.pageIndex,
+    required this.activePageListenable,
+    required this.tabActiveListenable,
+    required this.fallbackTabActive,
+    required this.routeCoveredListenable,
+    required this.isMutedListenable,
+    required this.playbackSpeedListenable,
+    required this.autoAdvanceListenable,
+    required this.formatSpeed,
     required this.onToggleMute,
     required this.onCycleSpeed,
     required this.onVideoCompleted,
@@ -41,6 +51,7 @@ class ShortPageCard extends StatefulWidget {
     required this.authController,
     required this.onPostTap,
     required this.onAuthorTap,
+    required this.runWithSheetGuard,
   });
 
   @override
@@ -49,48 +60,105 @@ class ShortPageCard extends StatefulWidget {
 
 class _ShortPageCardState extends State<ShortPageCard> {
   bool _captionExpanded = false;
+  late Listenable _playerListenable;
+  String? _cachedRawContent;
+  String? _cachedRawTitle;
+  String _cachedCaptionText = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _rebuildPlayerListenable();
+  }
+
+  @override
+  void didUpdateWidget(covariant ShortPageCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activePageListenable != widget.activePageListenable ||
+        oldWidget.tabActiveListenable != widget.tabActiveListenable ||
+        oldWidget.routeCoveredListenable != widget.routeCoveredListenable ||
+        oldWidget.isMutedListenable != widget.isMutedListenable ||
+        oldWidget.playbackSpeedListenable != widget.playbackSpeedListenable ||
+        oldWidget.autoAdvanceListenable != widget.autoAdvanceListenable) {
+      _rebuildPlayerListenable();
+    }
+  }
+
+  void _rebuildPlayerListenable() {
+    _playerListenable = Listenable.merge([
+      widget.activePageListenable,
+      widget.routeCoveredListenable,
+      if (widget.tabActiveListenable != null) widget.tabActiveListenable!,
+      widget.isMutedListenable,
+      widget.playbackSpeedListenable,
+      widget.autoAdvanceListenable,
+    ]);
+  }
+
+  String _resolveCaptionText(Post resolved) {
+    if (_cachedRawContent == resolved.content &&
+        _cachedRawTitle == resolved.title) {
+      return _cachedCaptionText;
+    }
+    _cachedRawContent = resolved.content;
+    _cachedRawTitle = resolved.title;
+    final cleanContent = ContentUtils.stripHtml(resolved.content);
+    final title = (resolved.title ?? '').trim();
+    _cachedCaptionText = title.isNotEmpty && cleanContent.isNotEmpty
+        ? '$title — $cleanContent'
+        : (title.isNotEmpty ? title : cleanContent);
+    return _cachedCaptionText;
+  }
 
   @override
   Widget build(BuildContext context) {
     final resolved = widget.feedController.resolvePost(widget.post);
-    final cleanContent = ContentUtils.stripHtml(resolved.content);
-    final title = (resolved.title ?? '').trim();
-    final captionText = title.isNotEmpty && cleanContent.isNotEmpty
-        ? '$title — $cleanContent'
-        : (title.isNotEmpty ? title : cleanContent);
+    final captionText = _resolveCaptionText(resolved);
     final isOwn = resolved.author.id == widget.authController.currentUser.id ||
         resolved.author.handle == widget.authController.currentUser.handle;
     final bottomPadding = MediaQuery.paddingOf(context).bottom;
 
-    return RepaintBoundary(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (resolved.videoUrl != null && resolved.videoUrl!.isNotEmpty)
-            AppVideoPlayer(
-              url: resolved.videoUrl!,
-              posterUrl: resolved.mediaUrls.isNotEmpty ? resolved.mediaUrls.first : null,
-              durationSeconds: resolved.videoDurationSeconds,
-              isActive: widget.isActive,
-              muted: widget.isMuted,
-              playbackSpeed: widget.playbackSpeed,
-              showShortsTimeline: true,
-              shortsTimelineBottomOffset: bottomPadding + 6,
-              autoPlay: true,
-              looping: !widget.autoAdvance,
-              fillContainer: true,
-              borderRadius: 0,
-              onCompleted: widget.autoAdvance ? widget.onVideoCompleted : null,
-              onDoubleTap: () {
-                if (!resolved.isLiked) {
-                  widget.feedController.toggleLike(resolved.id);
-                }
-              },
-            )
-          else if (resolved.mediaUrls.isNotEmpty)
-            AppMediaImage(source: resolved.mediaUrls.first, fit: BoxFit.cover)
-          else
-            const _FallbackBackdrop(),
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (resolved.videoUrl != null && resolved.videoUrl!.isNotEmpty)
+          ListenableBuilder(
+            listenable: _playerListenable,
+            builder: (context, _) {
+              final tabActive = widget.tabActiveListenable?.value ??
+                  widget.fallbackTabActive;
+              final isActive = tabActive &&
+                  !widget.routeCoveredListenable.value &&
+                  widget.activePageListenable.value == widget.pageIndex;
+              final autoAdvance = widget.autoAdvanceListenable.value;
+              return AppVideoPlayer(
+                url: resolved.videoUrl!,
+                posterUrl: resolved.mediaUrls.isNotEmpty
+                    ? resolved.mediaUrls.first
+                    : null,
+                durationSeconds: resolved.videoDurationSeconds,
+                isActive: isActive,
+                muted: widget.isMutedListenable.value,
+                playbackSpeed: widget.playbackSpeedListenable.value,
+                showShortsTimeline: true,
+                shortsTimelineBottomOffset: bottomPadding + 6,
+                autoPlay: true,
+                looping: !autoAdvance,
+                fillContainer: true,
+                borderRadius: 0,
+                onCompleted: autoAdvance ? widget.onVideoCompleted : null,
+                onDoubleTap: () {
+                  if (!resolved.isLiked) {
+                    widget.feedController.toggleLike(resolved.id);
+                  }
+                },
+              );
+            },
+          )
+        else if (resolved.mediaUrls.isNotEmpty)
+          AppMediaImage(source: resolved.mediaUrls.first, fit: BoxFit.cover)
+        else
+          const _FallbackBackdrop(),
           IgnorePointer(
             child: Container(
               decoration: BoxDecoration(
@@ -170,14 +238,9 @@ class _ShortPageCardState extends State<ShortPageCard> {
                           ),
                           decoration: BoxDecoration(
                             color: resolved.author.isFollowing
-                                ? Colors.white.withAlpha(32)
+                                ? Colors.white.withAlpha(34)
                                 : AppColors.primary,
                             borderRadius: BorderRadius.circular(999),
-                            border: Border.all(
-                              color: resolved.author.isFollowing
-                                  ? Colors.white.withAlpha(65)
-                                  : Colors.transparent,
-                            ),
                           ),
                           child: Text(
                             resolved.author.isFollowing
@@ -286,9 +349,6 @@ class _ShortPageCardState extends State<ShortPageCard> {
                           decoration: BoxDecoration(
                             color: Colors.white.withAlpha(28),
                             borderRadius: BorderRadius.circular(999),
-                            border: Border.all(
-                              color: Colors.white.withAlpha(24),
-                            ),
                           ),
                           child: Text(
                             '#$tag',
@@ -312,17 +372,18 @@ class _ShortPageCardState extends State<ShortPageCard> {
             child: ShortActionRail(
               post: resolved,
               isOwn: isOwn,
-              isMuted: widget.isMuted,
-              speedLabel: widget.speedLabel,
+              isMutedListenable: widget.isMutedListenable,
+              playbackSpeedListenable: widget.playbackSpeedListenable,
+              formatSpeed: widget.formatSpeed,
               feedController: widget.feedController,
               authController: widget.authController,
               onAuthorTap: widget.onAuthorTap,
               onCycleSpeed: widget.onCycleSpeed,
               onToggleMute: widget.onToggleMute,
+              runWithSheetGuard: widget.runWithSheetGuard,
             ),
           ),
         ],
-      ),
     );
   }
 }
@@ -337,7 +398,11 @@ class _FallbackBackdrop extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xFF000000), Color(0xFF16181C), Color(0xFF000000)],
+          colors: [
+            AppColors.backgroundDark,
+            AppColors.surfaceDarkElevated,
+            AppColors.backgroundDark,
+          ],
         ),
       ),
       child: Center(
@@ -346,8 +411,7 @@ class _FallbackBackdrop extends StatelessWidget {
           height: 78,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: Colors.white.withAlpha(20),
-            border: Border.all(color: Colors.white.withAlpha(45), width: 1.2),
+            color: AppColors.primary.withAlpha(36),
           ),
           child: const Icon(
             Icons.play_arrow_rounded,

@@ -5,6 +5,138 @@ import 'app_tokens.dart';
 
 export 'app_tokens.dart';
 
+/// Semantic theme extension providing borderless surface & accent tokens
+/// directly via `context.palette`.
+class AppPalette extends ThemeExtension<AppPalette> {
+  final Color canvas;
+  final Color surface;
+  final Color surfaceElevated;
+  final Color surfaceSubtle;
+  final Color accent;
+  final Color accentFill;
+  final Color accentSoft;
+  final Color textPrimary;
+  final Color textSecondary;
+  final Color textMuted;
+  final Color hairline;
+  final Color sendBg;
+  final Color sendFg;
+
+  const AppPalette({
+    required this.canvas,
+    required this.surface,
+    required this.surfaceElevated,
+    required this.surfaceSubtle,
+    required this.accent,
+    required this.accentFill,
+    required this.accentSoft,
+    required this.textPrimary,
+    required this.textSecondary,
+    required this.textMuted,
+    required this.hairline,
+    required this.sendBg,
+    required this.sendFg,
+  });
+
+  static const AppPalette light = AppPalette(
+    canvas: AppColors.backgroundLight,
+    surface: AppColors.surfaceLight,
+    surfaceElevated: AppColors.surfaceLightElevated,
+    surfaceSubtle: AppColors.surfaceLightSubtle,
+    accent: AppColors.primaryActive,
+    accentFill: AppColors.primaryActive,
+    accentSoft: AppColors.primarySurface,
+    textPrimary: AppColors.textPrimaryLight,
+    textSecondary: AppColors.textSecondaryLight,
+    textMuted: AppColors.textMutedLight,
+    hairline: AppColors.borderLight,
+    sendBg: AppColors.slateAccent,
+    sendFg: Colors.white,
+  );
+
+  static const AppPalette dark = AppPalette(
+    canvas: AppColors.backgroundDark,
+    surface: AppColors.surfaceDark,
+    surfaceElevated: AppColors.surfaceDarkElevated,
+    surfaceSubtle: AppColors.surfaceDarkSubtle,
+    accent: AppColors.primaryLight,
+    accentFill: AppColors.primary,
+    accentSoft: AppColors.primarySurfaceDark,
+    textPrimary: AppColors.textPrimaryDark,
+    textSecondary: AppColors.textSecondaryDark,
+    textMuted: AppColors.textMutedDark,
+    hairline: AppColors.borderDark,
+    sendBg: AppColors.primary,
+    sendFg: Colors.white,
+  );
+
+  @override
+  AppPalette copyWith({
+    Color? canvas,
+    Color? surface,
+    Color? surfaceElevated,
+    Color? surfaceSubtle,
+    Color? accent,
+    Color? accentFill,
+    Color? accentSoft,
+    Color? textPrimary,
+    Color? textSecondary,
+    Color? textMuted,
+    Color? hairline,
+    Color? sendBg,
+    Color? sendFg,
+  }) {
+    return AppPalette(
+      canvas: canvas ?? this.canvas,
+      surface: surface ?? this.surface,
+      surfaceElevated: surfaceElevated ?? this.surfaceElevated,
+      surfaceSubtle: surfaceSubtle ?? this.surfaceSubtle,
+      accent: accent ?? this.accent,
+      accentFill: accentFill ?? this.accentFill,
+      accentSoft: accentSoft ?? this.accentSoft,
+      textPrimary: textPrimary ?? this.textPrimary,
+      textSecondary: textSecondary ?? this.textSecondary,
+      textMuted: textMuted ?? this.textMuted,
+      hairline: hairline ?? this.hairline,
+      sendBg: sendBg ?? this.sendBg,
+      sendFg: sendFg ?? this.sendFg,
+    );
+  }
+
+  @override
+  AppPalette lerp(ThemeExtension<AppPalette>? other, double t) {
+    if (other is! AppPalette) return this;
+    return AppPalette(
+      canvas: Color.lerp(canvas, other.canvas, t) ?? canvas,
+      surface: Color.lerp(surface, other.surface, t) ?? surface,
+      surfaceElevated:
+          Color.lerp(surfaceElevated, other.surfaceElevated, t) ??
+              surfaceElevated,
+      surfaceSubtle:
+          Color.lerp(surfaceSubtle, other.surfaceSubtle, t) ?? surfaceSubtle,
+      accent: Color.lerp(accent, other.accent, t) ?? accent,
+      accentFill: Color.lerp(accentFill, other.accentFill, t) ?? accentFill,
+      accentSoft: Color.lerp(accentSoft, other.accentSoft, t) ?? accentSoft,
+      textPrimary:
+          Color.lerp(textPrimary, other.textPrimary, t) ?? textPrimary,
+      textSecondary:
+          Color.lerp(textSecondary, other.textSecondary, t) ?? textSecondary,
+      textMuted: Color.lerp(textMuted, other.textMuted, t) ?? textMuted,
+      hairline: Color.lerp(hairline, other.hairline, t) ?? hairline,
+      sendBg: Color.lerp(sendBg, other.sendBg, t) ?? sendBg,
+      sendFg: Color.lerp(sendFg, other.sendFg, t) ?? sendFg,
+    );
+  }
+}
+
+extension AppThemeContext on BuildContext {
+  AppPalette get palette =>
+      Theme.of(this).extension<AppPalette>() ??
+      (Theme.of(this).brightness == Brightness.dark
+          ? AppPalette.dark
+          : AppPalette.light);
+}
+
 abstract class AppTheme {
   static const double radiusXs = AppRadius.xs;
   static const double radiusSm = AppRadius.sm;
@@ -14,30 +146,34 @@ abstract class AppTheme {
   static const double radiusXl = AppRadius.xl;
   static const double radiusFull = AppRadius.full;
 
-  static const PageTransitionsTheme _transitionsTheme = PageTransitionsTheme();
+  static const PageTransitionsTheme _transitionsTheme = PageTransitionsTheme(
+    builders: <TargetPlatform, PageTransitionsBuilder>{
+      TargetPlatform.android: _FastAndroidPageTransitionsBuilder(),
+      // material_ui does not ship CupertinoPageTransitionsBuilder;
+      // FadeForwards keeps the horizontal, platform-native feel.
+      TargetPlatform.iOS: FadeForwardsPageTransitionsBuilder(),
+      TargetPlatform.macOS: FadeForwardsPageTransitionsBuilder(),
+    },
+  );
 
   static final ThemeData lightTheme = _buildLightTheme();
   static final ThemeData darkTheme = _buildDarkTheme();
 
   static ThemeData _buildLightTheme() {
-    final shapeCard = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(radiusCard),
-      side: const BorderSide(color: AppColors.borderLight, width: 1),
-    );
-
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
       splashFactory: InkRipple.splashFactory,
-      splashColor: AppColors.primary.withAlpha(48),
+      splashColor: AppColors.primaryActive.withAlpha(32),
       highlightColor: AppColors.primarySurface,
       pageTransitionsTheme: _transitionsTheme,
+      extensions: const [AppPalette.light],
       colorScheme: const ColorScheme.light(
         primary: AppColors.primaryActive,
         onPrimary: Colors.white,
         primaryContainer: AppColors.primarySurface,
         onPrimaryContainer: AppColors.primaryActive,
-        secondary: AppColors.primaryActive,
+        secondary: AppColors.primary,
         onSecondary: Colors.white,
         surface: AppColors.surfaceLight,
         onSurface: AppColors.textPrimaryLight,
@@ -55,13 +191,13 @@ abstract class AppTheme {
         systemOverlayStyle: SystemUiOverlayStyle.dark,
         titleTextStyle: TextStyle(
           color: AppColors.textPrimaryLight,
-          fontSize: 17,
+          fontSize: 18,
           fontWeight: FontWeight.w700,
           letterSpacing: -0.3,
         ),
       ),
       cardTheme: CardThemeData(
-        color: AppColors.surfaceLight,
+        color: AppColors.surfaceLightElevated,
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radiusCard),
@@ -70,7 +206,7 @@ abstract class AppTheme {
       ),
       dividerTheme: const DividerThemeData(
         color: AppColors.borderLight,
-        thickness: 1,
+        thickness: AppSizes.borderHairline,
         space: 1,
       ),
       snackBarTheme: SnackBarThemeData(
@@ -96,7 +232,10 @@ abstract class AppTheme {
       dialogTheme: DialogThemeData(
         backgroundColor: AppColors.surfaceLight,
         surfaceTintColor: Colors.transparent,
-        shape: shapeCard,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radiusXl),
+        ),
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith((states) {
@@ -113,10 +252,10 @@ abstract class AppTheme {
       ),
       chipTheme: ChipThemeData(
         backgroundColor: AppColors.surfaceLightElevated,
-        selectedColor: AppColors.primaryActive,
+        selectedColor: AppColors.primarySurface,
         labelStyle: const TextStyle(color: AppColors.textPrimaryLight),
-        secondaryLabelStyle: const TextStyle(color: Colors.white),
-        side: const BorderSide(color: AppColors.borderLight),
+        secondaryLabelStyle: const TextStyle(color: AppColors.primaryActive),
+        side: BorderSide.none,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radiusFull),
         ),
@@ -151,9 +290,10 @@ abstract class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
+          backgroundColor: AppColors.primarySurface,
           foregroundColor: AppColors.primaryActive,
-          overlayColor: AppColors.primarySurface,
-          side: const BorderSide(color: AppColors.borderLight),
+          overlayColor: AppColors.primary.withAlpha(32),
+          side: BorderSide.none,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(radiusFull),
           ),
@@ -176,9 +316,7 @@ abstract class AppTheme {
             }
             return AppColors.textPrimaryLight;
           }),
-          side: const WidgetStatePropertyAll(
-            BorderSide(color: AppColors.borderLight),
-          ),
+          side: const WidgetStatePropertyAll(BorderSide.none),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
@@ -186,48 +324,45 @@ abstract class AppTheme {
         fillColor: AppColors.surfaceLightElevated,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 16,
-          vertical: 12,
+          vertical: 13,
         ),
         hintStyle: const TextStyle(
           color: AppColors.textMutedLight,
-          fontSize: 13.5,
+          fontSize: 14,
         ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(radiusMd),
-          borderSide: const BorderSide(color: AppColors.borderLight, width: 1),
+          borderSide: BorderSide.none,
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(radiusMd),
-          borderSide: const BorderSide(color: AppColors.borderLight, width: 1),
+          borderSide: BorderSide.none,
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(radiusMd),
-          borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
+          borderSide:
+              const BorderSide(color: AppColors.primaryActive, width: 1.5),
         ),
       ),
     );
   }
 
   static ThemeData _buildDarkTheme() {
-    final shapeCard = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(radiusCard),
-      side: const BorderSide(color: AppColors.borderDarkElevated, width: 1),
-    );
-
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
       splashFactory: InkRipple.splashFactory,
-      splashColor: AppColors.primary.withAlpha(48),
+      splashColor: AppColors.primary.withAlpha(42),
       highlightColor: AppColors.primarySurfaceDark,
       pageTransitionsTheme: _transitionsTheme,
+      extensions: const [AppPalette.dark],
       colorScheme: const ColorScheme.dark(
         primary: AppColors.primary,
-        onPrimary: AppColors.onPrimary,
-        primaryContainer: AppColors.surfaceDarkSubtle,
-        onPrimaryContainer: Colors.white,
+        onPrimary: Colors.white,
+        primaryContainer: AppColors.primarySurfaceDark,
+        onPrimaryContainer: AppColors.primaryLight,
         secondary: AppColors.primaryLight,
-        onSecondary: Colors.white,
+        onSecondary: AppColors.backgroundDark,
         surface: AppColors.surfaceDark,
         onSurface: AppColors.textPrimaryDark,
         outline: AppColors.borderDark,
@@ -244,13 +379,13 @@ abstract class AppTheme {
         systemOverlayStyle: SystemUiOverlayStyle.light,
         titleTextStyle: TextStyle(
           color: AppColors.textPrimaryDark,
-          fontSize: 17,
+          fontSize: 18,
           fontWeight: FontWeight.w700,
           letterSpacing: -0.3,
         ),
       ),
       cardTheme: CardThemeData(
-        color: AppColors.surfaceDark,
+        color: AppColors.surfaceDarkElevated,
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radiusCard),
@@ -259,11 +394,11 @@ abstract class AppTheme {
       ),
       dividerTheme: const DividerThemeData(
         color: AppColors.borderDark,
-        thickness: 1,
+        thickness: AppSizes.borderHairline,
         space: 1,
       ),
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: AppColors.surfaceDarkElevated,
+        backgroundColor: AppColors.surfaceDarkSubtle,
         contentTextStyle: const TextStyle(
           color: AppColors.textPrimaryDark,
           fontSize: 13,
@@ -273,11 +408,10 @@ abstract class AppTheme {
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radiusMd),
-          side: const BorderSide(color: AppColors.borderDarkElevated),
         ),
       ),
       bottomSheetTheme: const BottomSheetThemeData(
-        backgroundColor: AppColors.surfaceDark,
+        backgroundColor: AppColors.surfaceDarkElevated,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(radiusXl)),
@@ -286,7 +420,10 @@ abstract class AppTheme {
       dialogTheme: DialogThemeData(
         backgroundColor: AppColors.surfaceDarkElevated,
         surfaceTintColor: Colors.transparent,
-        shape: shapeCard,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radiusXl),
+        ),
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith((states) {
@@ -299,36 +436,36 @@ abstract class AppTheme {
               ? AppColors.primary
               : AppColors.surfaceDarkSubtle;
         }),
-        trackOutlineColor: const WidgetStatePropertyAll(
-          AppColors.borderDarkElevated,
-        ),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
       ),
       chipTheme: ChipThemeData(
-        backgroundColor: AppColors.surfaceDarkElevated,
-        selectedColor: AppColors.primary,
-        side: const BorderSide(color: AppColors.borderDark),
+        backgroundColor: AppColors.surfaceDarkSubtle,
+        selectedColor: AppColors.primarySurfaceDark,
+        labelStyle: const TextStyle(color: AppColors.textPrimaryDark),
+        secondaryLabelStyle: const TextStyle(color: AppColors.primaryLight),
+        side: BorderSide.none,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radiusFull),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: AppColors.surfaceDarkElevated,
+        fillColor: AppColors.surfaceDarkSubtle,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 16,
-          vertical: 12,
+          vertical: 13,
         ),
         hintStyle: const TextStyle(
           color: AppColors.textMutedDark,
-          fontSize: 13.5,
+          fontSize: 14,
         ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(radiusMd),
-          borderSide: const BorderSide(color: AppColors.borderDark, width: 1),
+          borderSide: BorderSide.none,
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(radiusMd),
-          borderSide: const BorderSide(color: AppColors.borderDark, width: 1),
+          borderSide: BorderSide.none,
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(radiusMd),
@@ -336,16 +473,16 @@ abstract class AppTheme {
         ),
       ),
       textSelectionTheme: TextSelectionThemeData(
-        cursorColor: AppColors.primary,
+        cursorColor: AppColors.primaryLight,
         selectionColor: AppColors.primary.withAlpha(72),
-        selectionHandleColor: AppColors.primary,
+        selectionHandleColor: AppColors.primaryLight,
       ),
       progressIndicatorTheme: const ProgressIndicatorThemeData(
-        color: AppColors.primary,
+        color: AppColors.primaryLight,
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          foregroundColor: AppColors.primary,
+          foregroundColor: AppColors.primaryLight,
           overlayColor: AppColors.primarySurfaceDark,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(radiusMd),
@@ -355,8 +492,8 @@ abstract class AppTheme {
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           backgroundColor: AppColors.primary,
-          foregroundColor: AppColors.onPrimary,
-          overlayColor: AppColors.primaryLight,
+          foregroundColor: Colors.white,
+          overlayColor: AppColors.primaryHover,
           elevation: 0,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(radiusFull),
@@ -365,9 +502,10 @@ abstract class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: AppColors.primary,
-          overlayColor: AppColors.primarySurfaceDark,
-          side: const BorderSide(color: AppColors.borderDarkElevated),
+          backgroundColor: AppColors.primarySurfaceDark,
+          foregroundColor: AppColors.primaryLight,
+          overlayColor: AppColors.primary.withAlpha(36),
+          side: BorderSide.none,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(radiusFull),
           ),
@@ -382,19 +520,46 @@ abstract class AppTheme {
             if (states.contains(WidgetState.pressed)) {
               return AppColors.primarySurfaceDark;
             }
-            return AppColors.surfaceDarkElevated;
+            return AppColors.surfaceDarkSubtle;
           }),
           foregroundColor: WidgetStateProperty.resolveWith((states) {
             if (states.contains(WidgetState.selected)) {
-              return AppColors.onPrimary;
+              return Colors.white;
             }
             return AppColors.textPrimaryDark;
           }),
-          side: const WidgetStatePropertyAll(
-            BorderSide(color: AppColors.borderDarkElevated),
-          ),
+          side: const WidgetStatePropertyAll(BorderSide.none),
         ),
       ),
+    );
+  }
+}
+
+class _FastAndroidPageTransitionsBuilder extends PageTransitionsBuilder {
+  const _FastAndroidPageTransitionsBuilder();
+
+  @override
+  Duration get transitionDuration => AppDurations.normal;
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      return child;
+    }
+    final curved = CurvedAnimation(
+      parent: animation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    return FadeTransition(
+      opacity: curved,
+      child: child,
     );
   }
 }

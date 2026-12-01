@@ -202,6 +202,7 @@ export async function getPublishedContentList(options: {
       eq(posts.status, "published"),
       eq(posts.isIndexable, true),
       eq(users.isDeactivated, false),
+      eq(users.isPrivate, false),
     ];
 
     if (options.kind && options.kind !== "all") {
@@ -280,6 +281,7 @@ export async function getPublishedContentCategories(
       eq(posts.status, "published"),
       eq(posts.isIndexable, true),
       eq(users.isDeactivated, false),
+      eq(users.isPrivate, false),
     ];
 
     if (kind && kind !== "all") {
@@ -340,7 +342,8 @@ export async function getPublishedContentBySlugOrId(
           matchCondition,
           isNull(posts.deletedAt),
           eq(posts.status, "published"),
-          eq(users.isDeactivated, false)
+          eq(users.isDeactivated, false),
+          eq(users.isPrivate, false)
         )
       )
       .limit(1);
@@ -410,6 +413,8 @@ export async function getRelatedContentAndPillars(options: {
           isNull(posts.deletedAt),
           eq(posts.status, "published"),
           eq(posts.isIndexable, true),
+          eq(users.isDeactivated, false),
+          eq(users.isPrivate, false),
           or(
             eq(posts.contentKind, "article"),
             eq(posts.contentKind, "video"),
@@ -534,6 +539,7 @@ export async function getIndexableSitemapRecords() {
           eq(posts.status, "published"),
           eq(posts.isIndexable, true),
           eq(users.isDeactivated, false),
+          eq(users.isPrivate, false),
           or(
             eq(posts.contentKind, "article"),
             eq(posts.contentKind, "video"),

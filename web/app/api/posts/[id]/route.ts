@@ -4,6 +4,14 @@ import { requireAuth, getOptionalAuth } from "@/server/common/auth-guard";
 import { deletePost, getPostById, updatePost } from "@/server/modules/posts/posts.service";
 import { successResponse, errorResponse } from "@/server/common/response";
 import { AppError } from "@/server/common/errors";
+import { isSafeHttpUrl } from "@/server/common/security";
+
+const safeUrlOrRelative = z
+  .string()
+  .trim()
+  .refine((val) => val === "" || isSafeHttpUrl(val, { allowRelative: true }), {
+    message: "Noto‘g‘ri yoki xavfsiz bo‘lmagan havola",
+  });
 
 const VideoChapterSchema = z.object({
   time: z.string().max(16),
@@ -26,20 +34,27 @@ const UpdatePostSchema = z.object({
   category: z.string().max(64).optional(),
   tags: z.array(z.string().max(40)).max(10).optional(),
   tagIds: z.array(z.string().uuid()).max(8).optional(),
-  coverImageUrl: z.string().optional().nullable(),
+  coverImageUrl: safeUrlOrRelative.optional().nullable(),
   coverImageAlt: z.string().max(255).optional().nullable(),
   seoTitle: z.string().max(180).optional().nullable(),
   seoDescription: z.string().max(340).optional().nullable(),
   focusKeyword: z.string().max(120).optional().nullable(),
-  canonicalUrl: z.string().max(500).optional().nullable(),
-  videoUrl: z.string().optional().nullable(),
+  canonicalUrl: safeUrlOrRelative.max(500).optional().nullable(),
+  videoUrl: safeUrlOrRelative.optional().nullable(),
   youtubeVideoId: z.string().max(64).optional().nullable(),
   bunnyVideoId: z.string().max(128).optional().nullable(),
   videoDurationSeconds: z.number().int().min(0).optional().nullable(),
   videoChapters: z.array(VideoChapterSchema).max(50).optional(),
   transcript: z.string().optional().nullable(),
   mediaUrls: z
-    .array(z.string().url("Noto‘g‘ri rasm havolasi").or(z.string().startsWith("/")))
+    .array(
+      z
+        .string()
+        .trim()
+        .refine((val) => isSafeHttpUrl(val, { allowRelative: true }), {
+          message: "Noto‘g‘ri rasm havolasi",
+        })
+    )
     .max(4, "Ko‘pi bilan 4 tagacha rasm yuklash mumkin")
     .optional(),
 });

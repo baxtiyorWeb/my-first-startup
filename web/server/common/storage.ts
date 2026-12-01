@@ -5,6 +5,19 @@ const BUNNY_STORAGE_API_KEY = process.env.BUNNY_STORAGE_API_KEY || "";
 const BUNNY_STORAGE_ENDPOINT = process.env.BUNNY_STORAGE_ENDPOINT || "de.storage.bunnycdn.com";
 const BUNNY_CDN_URL = (process.env.BUNNY_CDN_URL || "https://local-network.b-cdn.net").replace(/\/$/, "");
 
+function assertSafeStorageSegment(raw: string, label: string): string {
+  const cleaned = raw.replace(/^\/+|\/+$/g, "");
+  if (
+    !cleaned ||
+    cleaned.includes("..") ||
+    cleaned.includes("\\") ||
+    /[\u0000-\u001f\u007f]/.test(cleaned)
+  ) {
+    throw AppError.badRequest(`Noto‘g‘ri ${label} yo‘li`);
+  }
+  return cleaned;
+}
+
 /**
  * Upload a binary file directly to Bunny.net Storage Zone
  * and return the public CDN URL.
@@ -19,9 +32,9 @@ export async function uploadToBunny(
     throw AppError.internal("BUNNY_STORAGE_API_KEY konfiguratsiyasi topilmadi");
   }
 
-  // Clean folder and filename
-  const cleanFolder = folder.replace(/^\/+|\/+$/g, "");
-  const cleanFileName = fileName.replace(/^\/+/, "");
+  // Clean and validate folder and filename against path traversal
+  const cleanFolder = assertSafeStorageSegment(folder, "papka");
+  const cleanFileName = assertSafeStorageSegment(fileName, "fayl");
   const storagePath = `${cleanFolder}/${cleanFileName}`;
 
   // Primary endpoint with automatic fallback to global endpoint if needed
@@ -36,11 +49,12 @@ export async function uploadToBunny(
         "Content-Type": mimeType || "application/octet-stream",
       },
       body: fileBuffer as unknown as BodyInit,
+      signal: AbortSignal.timeout(60_000),
     });
 
     if (!response.ok) {
       const errorText = await response.text().catch(() => "");
-      console.error(`[BUNNY STORAGE] Upload failed (HTTP ${response.status}):`, errorText);
+      console.error(`[BUNNY STORAGE] Upload failed (HTTP ${response.status}):`, errorText.slice(0, 300));
       throw AppError.internal(`Faylni bulutli xotiraga yuklashda xatolik yuz berdi (${response.status})`);
     }
 
@@ -51,7 +65,7 @@ export async function uploadToBunny(
     };
   } catch (err) {
     if (err instanceof AppError) throw err;
-    console.error("[BUNNY STORAGE] Unexpected upload error:", err);
+    console.error("[BUNNY STORAGE] Unexpected upload error:", err instanceof Error ? err.message : err);
     throw AppError.internal("Bulutli xotira bilan aloqada xatolik yuz berdi");
   }
 }
@@ -62,7 +76,7 @@ export async function uploadToBunny(
 export async function deleteFromBunny(storagePath: string): Promise<void> {
   if (!BUNNY_STORAGE_API_KEY) return;
 
-  const cleanPath = storagePath.replace(/^\/+/, "");
+  const cleanPath = assertSafeStorageSegment(storagePath, "saqlash");
   const deleteUrl = `https://${BUNNY_STORAGE_ENDPOINT}/${BUNNY_STORAGE_ZONE}/${cleanPath}`;
 
   try {
@@ -71,12 +85,13 @@ export async function deleteFromBunny(storagePath: string): Promise<void> {
       headers: {
         AccessKey: BUNNY_STORAGE_API_KEY,
       },
+      signal: AbortSignal.timeout(15_000),
     });
 
     if (!response.ok && response.status !== 404) {
       console.warn(`[BUNNY STORAGE] Delete warning (HTTP ${response.status}) for ${cleanPath}`);
     }
   } catch (err) {
-    console.error("[BUNNY STORAGE] Delete error:", err);
+    console.error("[BUNNY STORAGE] Delete error:", err instanceof Error ? err.message : err);
   }
 }

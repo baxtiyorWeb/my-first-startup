@@ -1,9 +1,12 @@
 import { type NextRequest } from "next/server";
 import { requireAuth } from "@/server/common/auth-guard";
 import { successResponse, errorResponse } from "@/server/common/response";
+import { AppError } from "@/server/common/errors";
 import { db } from "@/server/db";
 import { userSessions } from "@/server/db/schema";
-import { eq, and, ne } from "drizzle-orm";
+import { eq, and, ne, desc } from "drizzle-orm";
+import { getClientIp, isValidUuid } from "@/server/common/security";
+import { invalidateAuthCache } from "@/server/common/server-cache";
 
 export async function GET(req: NextRequest) {
   try {
@@ -12,14 +15,23 @@ export async function GET(req: NextRequest) {
     let rows = await db
       .select()
       .from(userSessions)
-      .where(eq(userSessions.userId, authUser.userId));
+      .where(eq(userSessions.userId, authUser.userId))
+      .orderBy(desc(userSessions.lastActiveAt))
+      .limit(50);
 
-    // If no sessions exist yet, create default active current session
+    // If no sessions exist yet, create a fallback session record from real request metadata
     if (rows.length === 0) {
-      const userAgent = req.headers.get("user-agent") || "Bravzer (Windows / Chrome)";
-      const isMobile = /mobile/i.test(userAgent);
-      const deviceName = isMobile ? "Mobil qurilma" : "Windows kompyuter";
-      const browser = userAgent.includes("Chrome") ? "Google Chrome" : userAgent.includes("Firefox") ? "Mozilla Firefox" : "Brauzer";
+      const userAgent = (req.headers.get("user-agent") || "Noma’lum brauzer").slice(0, 100);
+      const isMobile = /mobile|android|iphone|ipad/i.test(userAgent);
+      const deviceName = isMobile ? "Mobil qurilma" : "Kompyuter";
+      const browser = userAgent.includes("Chrome")
+        ? "Google Chrome"
+        : userAgent.includes("Firefox")
+          ? "Mozilla Firefox"
+          : userAgent.includes("Safari")
+            ? "Safari"
+            : "Brauzer";
+      const clientIp = getClientIp(req);
 
       const [newSession] = await db
         .insert(userSessions)
@@ -27,9 +39,9 @@ export async function GET(req: NextRequest) {
           userId: authUser.userId,
           deviceName,
           browser,
-          ipAddress: "127.0.0.1",
-          location: "Toshkent, O‘zbekiston",
-          isCurrent: true,
+          ipAddress: clientIp !== "unknown" ? clientIp.slice(0, 50) : null,
+          location: null,
+          isCurrent: false,
           lastActiveAt: new Date(),
         })
         .returning();
@@ -40,7 +52,7 @@ export async function GET(req: NextRequest) {
     // Map isCurrent dynamically based on the requesting token's sessionId
     const mappedRows = rows.map((s) => ({
       ...s,
-      isCurrent: authUser.sessionId ? s.id === authUser.sessionId : s.isCurrent,
+      isCurrent: authUser.sessionId ? s.id === authUser.sessionId : false,
     }));
 
     return successResponse({ sessions: mappedRows });
@@ -56,22 +68,28 @@ export async function DELETE(req: NextRequest) {
     const sessionId = searchParams.get("sessionId");
 
     if (sessionId) {
-      // Delete specific session
+      if (!isValidUuid(sessionId)) {
+        throw AppError.badRequest("Seans ID si noto‘g‘ri");
+      }
       await db
         .delete(userSessions)
         .where(and(eq(userSessions.id, sessionId), eq(userSessions.userId, authUser.userId)));
     } else {
-      // Delete all sessions except the caller's current session
       if (authUser.sessionId) {
         await db
           .delete(userSessions)
-          .where(and(eq(userSessions.userId, authUser.userId), ne(userSessions.id, authUser.sessionId)));
+          .where(
+            and(
+              eq(userSessions.userId, authUser.userId),
+              ne(userSessions.id, authUser.sessionId)
+            )
+          );
       } else {
-        await db
-          .delete(userSessions)
-          .where(and(eq(userSessions.userId, authUser.userId), eq(userSessions.isCurrent, false)));
+        await db.delete(userSessions).where(eq(userSessions.userId, authUser.userId));
       }
     }
+
+    invalidateAuthCache(authUser.userId);
 
     return successResponse({ message: "Seanslar yakunlandi" });
   } catch (error) {

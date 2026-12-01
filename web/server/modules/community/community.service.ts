@@ -21,9 +21,17 @@ import {
   type CommunityAttachment,
 } from "@/server/db/schema";
 import { AppError } from "@/server/common/errors";
+import { isCommunityModeratorUser } from "@/server/common/admin-guard";
 import { enforceRateLimit } from "@/server/common/rate-limiter";
+import { isValidUuid } from "@/server/common/security";
+import { TtlLruCache } from "@/server/common/server-cache";
 import { realtimeHub } from "@/server/modules/messages/realtime-hub";
 import { triggerNotification } from "@/server/modules/notifications/notifications.service";
+
+const communityStatsCache = new TtlLruCache<{
+  memberCount: number;
+  mediaCounts: { image: number; video: number; file: number };
+}>({ maxEntries: 10, defaultTtlMs: 30_000 });
 
 /**
  * Geters has exactly ONE official public community. There is no group
@@ -61,6 +69,7 @@ const ALLOWED_TYPING_BROADCAST_MS = 5000;
 export interface CommunityViewer {
   userId: string;
   role?: string | null;
+  systemRole?: string | null;
   email?: string | null;
 }
 
@@ -157,15 +166,10 @@ const typingTimers = new Map<string, NodeJS.Timeout>();
 const typingNames = new Map<string, string>();
 
 export function isCommunityModerator(viewer: CommunityViewer): boolean {
-  const role = (viewer.role || "").toUpperCase();
-  if (role === "ADMIN" || role === "SUPER_ADMIN") return true;
-
-  const adminEmails = (process.env.ADMIN_EMAILS || "")
-    .split(",")
-    .map((email) => email.trim().toLowerCase())
-    .filter(Boolean);
-  const email = (viewer.email || "").toLowerCase();
-  return adminEmails.length > 0 && adminEmails.includes(email);
+  return isCommunityModeratorUser({
+    email: viewer.email ?? null,
+    systemRole: viewer.systemRole ?? undefined,
+  });
 }
 
 /** Idempotently resolve (and seed once) the single official community row. */
@@ -281,12 +285,9 @@ export class CommunityService {
   /** Overview payload for the chat header and right information panel. */
   public static async getOverview(viewer: CommunityViewer): Promise<CommunityOverviewDto> {
     const community = await getOfficialCommunity();
+    const cachedStats = communityStatsCache.get(`stats:${community.id}`);
 
-    const [[memberStats], [membership], mediaCounts] = await Promise.all([
-      db
-        .select({ total: sql<number>`count(*)::int` })
-        .from(users)
-        .where(eq(users.isDeactivated, false)),
+    const [membership, stats] = await Promise.all([
       db
         .select()
         .from(communityMembers)
@@ -296,8 +297,24 @@ export class CommunityService {
             eq(communityMembers.userId, viewer.userId)
           )
         )
-        .limit(1),
-      this.countMedia(community.id),
+        .limit(1)
+        .then((rows) => rows[0]),
+      cachedStats
+        ? Promise.resolve(cachedStats)
+        : Promise.all([
+            db
+              .select({ total: sql<number>`count(*)::int` })
+              .from(users)
+              .where(eq(users.isDeactivated, false)),
+            this.countMedia(community.id),
+          ]).then(([memberRows, mediaCounts]) => {
+            const fresh = {
+              memberCount: memberRows[0]?.total ?? 0,
+              mediaCounts,
+            };
+            communityStatsCache.set(`stats:${community.id}`, fresh, 30_000);
+            return fresh;
+          }),
     ]);
 
     const unreadCount = await this.getUnreadCount(community.id, viewer.userId);
@@ -312,13 +329,13 @@ export class CommunityService {
         verified: community.verified,
         createdAt: community.createdAt.toISOString(),
       },
-      memberCount: memberStats?.total ?? 0,
+      memberCount: stats.memberCount,
       onlineCount: realtimeHub.getOnlineCount(),
       unreadCount,
       isMuted: membership?.isMuted ?? false,
       canModerate: isCommunityModerator(viewer),
       rules: COMMUNITY_RULES,
-      mediaCounts: mediaCounts,
+      mediaCounts: stats.mediaCounts,
     };
   }
 
@@ -436,6 +453,9 @@ export class CommunityService {
     let repliedMessage: { id: string; senderId: string; content: string } | null = null;
 
     if (input.replyToId) {
+      if (!isValidUuid(input.replyToId)) {
+        throw AppError.badRequest("Javob berilayotgan xabar ID si noto'g'ri");
+      }
       const [target] = await db
         .select({
           id: communityMessages.id,
@@ -515,6 +535,9 @@ export class CommunityService {
     messageId: string,
     rawContent: string
   ): Promise<CommunityMessageDto> {
+    if (!isValidUuid(messageId)) {
+      throw AppError.notFound("Xabar topilmadi");
+    }
     enforceRateLimit(`community:edit:${viewer.userId}`, 20, 60);
 
     const community = await getOfficialCommunity();
@@ -569,6 +592,9 @@ export class CommunityService {
     viewer: CommunityViewer,
     messageId: string
   ): Promise<{ id: string }> {
+    if (!isValidUuid(messageId)) {
+      throw AppError.notFound("Xabar topilmadi");
+    }
     enforceRateLimit(`community:delete:${viewer.userId}`, 30, 60);
 
     const community = await getOfficialCommunity();
@@ -613,6 +639,9 @@ export class CommunityService {
     messageId: string,
     emoji: string
   ): Promise<{ messageId: string; reactions: CommunityReactionDto[] }> {
+    if (!isValidUuid(messageId)) {
+      throw AppError.notFound("Xabar topilmadi");
+    }
     enforceRateLimit(`community:react:${viewer.userId}`, 60, 60);
 
     if (!ALLOWED_REACTIONS.includes(emoji as (typeof ALLOWED_REACTIONS)[number])) {
@@ -676,6 +705,9 @@ export class CommunityService {
     let readAt = new Date();
 
     if (resolvedId) {
+      if (!isValidUuid(resolvedId)) {
+        throw AppError.notFound("Xabar topilmadi");
+      }
       const [target] = await db
         .select({ id: communityMessages.id, createdAt: communityMessages.createdAt })
         .from(communityMessages)
@@ -712,7 +744,8 @@ export class CommunityService {
         )
       );
 
-    realtimeHub.broadcast({
+    // Emit read-marker sync to this user's devices only (do not broadcast globally)
+    realtimeHub.emitToUser(viewer.userId, {
       type: "message:read",
       data: { userId: viewer.userId, lastReadMessageId: resolvedId },
     });
@@ -831,6 +864,7 @@ export class CommunityService {
         avatarUrl: users.avatarUrl,
         verified: users.verified,
         role: users.role,
+        showOnlineStatus: users.showOnlineStatus,
         lastActiveAt: sql<Date | null>`max(${communityMessages.createdAt})`,
       })
       .from(users)
@@ -842,7 +876,15 @@ export class CommunityService {
         )
       )
       .where(eq(users.isDeactivated, false))
-      .groupBy(users.id, users.name, users.handle, users.avatarUrl, users.verified, users.role)
+      .groupBy(
+        users.id,
+        users.name,
+        users.handle,
+        users.avatarUrl,
+        users.verified,
+        users.role,
+        users.showOnlineStatus
+      )
       .orderBy(sql`max(${communityMessages.createdAt}) DESC NULLS LAST`, asc(users.name))
       .limit(limit + 1)
       .offset(offset);
@@ -858,7 +900,7 @@ export class CommunityService {
         avatarUrl: row.avatarUrl,
         verified: row.verified,
         role: row.role,
-        isOnline: realtimeHub.isUserOnline(row.id),
+        isOnline: row.showOnlineStatus ? realtimeHub.isUserOnline(row.id) : false,
         lastActiveAt: row.lastActiveAt ? new Date(row.lastActiveAt).toISOString() : null,
       })),
       hasMore,
@@ -1147,24 +1189,25 @@ export class CommunityService {
   private static async countMedia(
     communityId: string
   ): Promise<{ image: number; video: number; file: number }> {
-    const kinds: Array<"image" | "video" | "file"> = ["image", "video", "file"];
-    const counts = await Promise.all(
-      kinds.map(async (kind) => {
-        const [row] = await db
-          .select({ total: sql<number>`count(*)::int` })
-          .from(communityMessages)
-          .where(
-            and(
-              eq(communityMessages.communityId, communityId),
-              isNull(communityMessages.deletedAt),
-              sql`${communityMessages.attachments} @> ${JSON.stringify([{ kind }])}::jsonb`
-            )
-          );
-        return row?.total ?? 0;
+    const [row] = await db
+      .select({
+        image: sql<number>`count(*) filter (where ${communityMessages.attachments} @> '[{"kind":"image"}]'::jsonb)::int`,
+        video: sql<number>`count(*) filter (where ${communityMessages.attachments} @> '[{"kind":"video"}]'::jsonb)::int`,
+        file: sql<number>`count(*) filter (where ${communityMessages.attachments} @> '[{"kind":"file"}]'::jsonb)::int`,
       })
-    );
+      .from(communityMessages)
+      .where(
+        and(
+          eq(communityMessages.communityId, communityId),
+          isNull(communityMessages.deletedAt)
+        )
+      );
 
-    return { image: counts[0], video: counts[1], file: counts[2] };
+    return {
+      image: row?.image ?? 0,
+      video: row?.video ?? 0,
+      file: row?.file ?? 0,
+    };
   }
 
   private static async ensureMembership(communityId: string, userId: string): Promise<void> {

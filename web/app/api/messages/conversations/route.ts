@@ -3,6 +3,7 @@ import { requireAuth } from "@/server/common/auth-guard";
 import { MessagesService } from "@/server/modules/messages/messages.service";
 import { successResponse, errorResponse } from "@/server/common/response";
 import { AppError } from "@/server/common/errors";
+import { enforceRateLimit } from "@/server/common/rate-limiter";
 
 export const dynamic = "force-dynamic";
 
@@ -27,10 +28,12 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const authUser = await requireAuth(req);
+    enforceRateLimit(`dm_conv_create:${authUser.userId}`, 30, 600);
+
     const body = await req.json().catch(() => ({}));
     const targetIdentifier = body.recipientId || body.recipientHandle;
 
-    if (!targetIdentifier) {
+    if (!targetIdentifier || typeof targetIdentifier !== "string") {
       throw AppError.badRequest("recipientId yoki recipientHandle talab qilinadi");
     }
 

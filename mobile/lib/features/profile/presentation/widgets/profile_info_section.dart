@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/utils/date_formatter.dart';
-import '../../../../core/widgets/liquid_glass.dart';
 import '../../../../core/widgets/verified_badge.dart';
 import '../../models/user_profile.dart';
 
@@ -116,6 +116,17 @@ class ProfileInfoSection extends StatelessWidget {
                           .replaceAll(_profileWebsitePrefixRegex, ''),
                       isDark: isDark,
                       accentColor: activeAccent,
+                      onTap: () {
+                        final raw = profile!.website!.trim();
+                        final withScheme =
+                            _profileWebsitePrefixRegex.hasMatch(raw)
+                                ? raw
+                                : 'https://$raw';
+                        final uri = Uri.tryParse(withScheme);
+                        if (uri != null) {
+                          launchUrl(uri, mode: LaunchMode.externalApplication);
+                        }
+                      },
                     ),
                   _MetaGlassChip(
                     icon: Icons.calendar_today_outlined,
@@ -126,12 +137,12 @@ class ProfileInfoSection extends StatelessWidget {
                 ],
               ),
             const SizedBox(height: 16),
-            LiquidGlassContainer(
-              borderRadius: 16,
-              blurSigma: 16,
+            Container(
+              decoration: BoxDecoration(
+                color: AppColors.cardSurface(isDark),
+                borderRadius: BorderRadius.circular(16),
+              ),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
-              borderColor:
-                  isDark ? AppColors.borderDark : AppColors.borderLight,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceAround,
                 children: [
@@ -238,12 +249,14 @@ class _MetaGlassChip extends StatelessWidget {
   final String label;
   final bool isDark;
   final Color? accentColor;
+  final VoidCallback? onTap;
 
   const _MetaGlassChip({
     required this.icon,
     required this.label,
     required this.isDark,
     this.accentColor,
+    this.onTap,
   });
 
   @override
@@ -253,11 +266,12 @@ class _MetaGlassChip extends StatelessWidget {
     final iconColor = accentColor ??
         (isDark ? AppColors.textMutedDark : AppColors.textMutedLight);
 
-    return LiquidGlassContainer(
-      borderRadius: AppTheme.radiusFull,
-      blurSigma: 12,
-      borderColor: isDark ? AppColors.borderDark : AppColors.borderLight,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+    final chip = Container(
+      decoration: BoxDecoration(
+        color: AppColors.inputSurface(isDark),
+        borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -274,5 +288,7 @@ class _MetaGlassChip extends StatelessWidget {
         ],
       ),
     );
+    if (onTap == null) return chip;
+    return GestureDetector(onTap: onTap, child: chip);
   }
 }

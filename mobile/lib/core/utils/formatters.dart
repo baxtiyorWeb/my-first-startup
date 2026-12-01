@@ -16,6 +16,7 @@ abstract class NumberFormatter {
 
 abstract class ContentUtils {
   static const int _maxMemoEntries = 256;
+  static const int _maxHtmlToMdEntries = 128;
 
   static final RegExp _brRegex = RegExp(r'<br\s*/?>', caseSensitive: false);
   static final RegExp _blockEndRegex =
@@ -67,8 +68,21 @@ abstract class ContentUtils {
   static final RegExp _inlineCodeRegex = RegExp(r'`([^`]+?)`');
   static final RegExp _inlineLinkRegex =
       RegExp(r'\[([^\]]+)\]\((https?://[^\)]+)\)');
+  static final RegExp _htmlEntityRegex =
+      RegExp(r'&(?:nbsp|quot|#39|apos|lt|gt|amp);');
+  static const Map<String, String> _htmlEntityMap = {
+    '&nbsp;': ' ',
+    '&quot;': '"',
+    '&#39;': "'",
+    '&apos;': "'",
+    '&lt;': '<',
+    '&gt;': '>',
+    '&amp;': '&',
+  };
 
   static final LinkedHashMap<String, String> _stripHtmlCache =
+      LinkedHashMap<String, String>();
+  static final LinkedHashMap<String, String> _htmlToMarkdownCache =
       LinkedHashMap<String, String>();
   static final LinkedHashMap<(String, String, String, String), List<String>>
       _displayTagsCache =
@@ -78,6 +92,11 @@ abstract class ContentUtils {
   static String htmlToMarkdown(String raw) {
     if (!raw.contains('<') && !raw.contains('&')) {
       return cleanMarkdownArtifacts(raw.trim());
+    }
+    final cached = _htmlToMarkdownCache.remove(raw);
+    if (cached != null) {
+      _htmlToMarkdownCache[raw] = cached;
+      return cached;
     }
 
     var text = raw;
@@ -161,11 +180,23 @@ abstract class ContentUtils {
     text = decodeHtmlEntities(text);
 
     // 11. Clean up stray markdown residue (isolated **, dangling **, double markers)
-    return cleanMarkdownArtifacts(text);
+    final cleaned = cleanMarkdownArtifacts(text);
+    if (raw.length <= 8192) {
+      _htmlToMarkdownCache[raw] = cleaned;
+      while (_htmlToMarkdownCache.length > _maxHtmlToMdEntries) {
+        _htmlToMarkdownCache.remove(_htmlToMarkdownCache.keys.first);
+      }
+    }
+    return cleaned;
   }
 
   /// Cleans leftover markdown residue like isolated `**` lines, dangling `**`, and double markers.
   static String cleanMarkdownArtifacts(String text) {
+    if (!text.contains('*') &&
+        !text.contains('#') &&
+        !text.contains('\n\n\n')) {
+      return text.trim();
+    }
     var out = text;
     // Remove lines that consist ONLY of stars or hashes or spaces (e.g. "**", "*", "###")
     out = out.replaceAll(_isolatedMarkerLineRegex, '');
@@ -280,14 +311,11 @@ abstract class ContentUtils {
   }
 
   static String decodeHtmlEntities(String raw) {
-    return raw
-        .replaceAll('&nbsp;', ' ')
-        .replaceAll('&quot;', '"')
-        .replaceAll('&#39;', "'")
-        .replaceAll('&apos;', "'")
-        .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>')
-        .replaceAll('&amp;', '&');
+    if (!raw.contains('&')) return raw;
+    return raw.replaceAllMapped(
+      _htmlEntityRegex,
+      (m) => _htmlEntityMap[m.group(0)] ?? m.group(0)!,
+    );
   }
 
   static String htmlToCleanEditableText(String raw) {
@@ -303,21 +331,22 @@ abstract class ContentUtils {
       _stripHtmlCache[raw] = cached;
       return cached;
     }
-    final cleaned = raw
-        .replaceAll(_blockEndRegex, '\n\n')
-        .replaceAll(_liEndRegex, '\n')
-        .replaceAll(_liStartRegex, '• ')
-        .replaceAll(_brRegex, '\n')
-        .replaceAll(_htmlTagRegex, '')
-        .replaceAll('&nbsp;', ' ')
-        .replaceAll('&quot;', '"')
-        .replaceAll('&#39;', "'")
-        .replaceAll('&apos;', "'")
-        .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>')
-        .replaceAll('&amp;', '&')
-        .replaceAll(_multiNewlineRegex, '\n\n')
-        .trim();
+    var cleaned = raw;
+    if (cleaned.contains('<')) {
+      cleaned = cleaned
+          .replaceAll(_blockEndRegex, '\n\n')
+          .replaceAll(_liEndRegex, '\n')
+          .replaceAll(_liStartRegex, '• ')
+          .replaceAll(_brRegex, '\n')
+          .replaceAll(_htmlTagRegex, '');
+    }
+    if (cleaned.contains('&')) {
+      cleaned = decodeHtmlEntities(cleaned);
+    }
+    if (cleaned.contains('\n\n\n')) {
+      cleaned = cleaned.replaceAll(_multiNewlineRegex, '\n\n');
+    }
+    cleaned = cleaned.trim();
     if (raw.length <= 8192) {
       _stripHtmlCache[raw] = cleaned;
       while (_stripHtmlCache.length > _maxMemoEntries) {
@@ -339,9 +368,16 @@ abstract class ContentUtils {
     String? topic,
     String? projectStage,
   }) {
+    var hasExplicit = false;
+    for (final t in explicitTags) {
+      if (t.trim().isNotEmpty) {
+        hasExplicit = true;
+        break;
+      }
+    }
     final key = (
       explicitTags.join('\x01'),
-      content,
+      hasExplicit ? '' : content,
       topic ?? '',
       projectStage ?? '',
     );
@@ -352,9 +388,12 @@ abstract class ContentUtils {
     }
 
     final tags = <String>{};
-    for (final t in explicitTags) {
-      if (t.trim().isNotEmpty) {
-        tags.add(t.startsWith('#') ? t.trim() : '#${t.trim()}');
+    if (hasExplicit) {
+      for (final t in explicitTags) {
+        final trimmed = t.trim();
+        if (trimmed.isNotEmpty) {
+          tags.add(trimmed.startsWith('#') ? trimmed : '#$trimmed');
+        }
       }
     }
     if (tags.isEmpty) {
@@ -371,7 +410,7 @@ abstract class ContentUtils {
       tags.add('#${projectStage.toUpperCase()}');
     }
     final result = List<String>.unmodifiable(tags.take(4));
-    if (content.length <= 4096) {
+    if (hasExplicit || content.length <= 4096) {
       _displayTagsCache[key] = result;
       while (_displayTagsCache.length > _maxMemoEntries) {
         _displayTagsCache.remove(_displayTagsCache.keys.first);

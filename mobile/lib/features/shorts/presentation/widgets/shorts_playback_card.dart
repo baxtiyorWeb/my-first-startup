@@ -22,27 +22,22 @@ class ShortsPlaybackCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor =
-        isDark ? AppColors.surfaceDark : AppColors.surfaceLight;
-    final elevatedColor =
-        isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLightElevated;
-    final borderColor = isDark ? AppColors.borderDark : AppColors.borderLight;
+    final surfaceColor = AppColors.inputSurface(isDark);
+    final elevatedColor = AppColors.cardSurface(isDark);
+    final hairlineColor = AppColors.hairline(isDark);
     final textPrimary =
         isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight;
     final textSecondary =
         isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight;
     final textMuted = isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
-    final primaryTint =
-        isDark ? AppColors.primarySurfaceDark : AppColors.primarySurface;
-    final iconColor = isDark ? AppColors.primaryLight : AppColors.primary;
+    final primaryTint = AppColors.accentSurface(isDark);
+    final iconColor = AppColors.accent(isDark);
 
     return Material(
       color: elevatedColor,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTheme.radiusCard),
-        side: BorderSide(color: borderColor),
-      ),
+      borderRadius: BorderRadius.circular(AppTheme.radiusCard),
       clipBehavior: Clip.antiAlias,
       child: Column(
         children: [
@@ -90,7 +85,6 @@ class ShortsPlaybackCard extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: surfaceColor,
                     borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    border: Border.all(color: borderColor),
                   ),
                   child: Row(
                     children: allSpeeds.map((speed) {
@@ -99,11 +93,15 @@ class ShortsPlaybackCard extends StatelessWidget {
                         child: GestureDetector(
                           onTap: () => onSelectSpeed(speed),
                           child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 160),
+                            duration: reduceMotion
+                                ? Duration.zero
+                                : const Duration(milliseconds: 160),
                             padding: const EdgeInsets.symmetric(vertical: 7),
                             decoration: BoxDecoration(
                               color: selected
-                                  ? AppColors.primary
+                                  ? (isDark
+                                      ? AppColors.primary
+                                      : AppColors.primaryActive)
                                   : Colors.transparent,
                               borderRadius:
                                   BorderRadius.circular(AppTheme.radiusSm),
@@ -112,7 +110,7 @@ class ShortsPlaybackCard extends StatelessWidget {
                             child: Text(
                               formatSpeed(speed),
                               style: TextStyle(
-                                color: selected ? AppColors.onPrimary : textSecondary,
+                                color: selected ? Colors.white : textSecondary,
                                 fontSize: 12.5,
                                 fontWeight: selected
                                     ? FontWeight.w700
@@ -128,7 +126,11 @@ class ShortsPlaybackCard extends StatelessWidget {
               ],
             ),
           ),
-          Divider(height: 1, thickness: 1, color: borderColor),
+          Divider(
+            height: AppSizes.borderHairline,
+            thickness: AppSizes.borderHairline,
+            color: hairlineColor,
+          ),
           InkWell(
             onTap: () => onToggleAutoAdvance(!currentAutoAdvance),
             child: Padding(

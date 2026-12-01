@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { botService } from "@/server/bot-engine/bot-service";
 import { enforceAdminGuard } from "@/server/common/admin-guard";
+import { errorResponse } from "@/server/common/response";
 
 export async function POST(req: NextRequest) {
   const guardResponse = await enforceAdminGuard(req);
@@ -211,10 +212,6 @@ export async function POST(req: NextRequest) {
         );
     }
   } catch (error) {
-    console.error("[ADMIN_BOTS_ACTION_ERROR]", error);
-    return NextResponse.json(
-      { success: false, error: (error as Error).message },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }

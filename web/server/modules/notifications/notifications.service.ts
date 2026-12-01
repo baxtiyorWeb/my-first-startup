@@ -1,11 +1,14 @@
-import { eq, and, desc, lt, sql } from "drizzle-orm";
+import { eq, and, desc, lt, inArray, sql } from "drizzle-orm";
 import { db } from "@/server/db";
 import {
+  follows,
   notifications,
   notificationSettings,
+  userBlocks,
   users,
 } from "@/server/db/schema";
 import { AppError } from "@/server/common/errors";
+import { redactErrorForLog } from "@/server/common/security";
 import { sendFcmPush } from "./fcm.service";
 
 export interface NotificationItem {
@@ -24,8 +27,10 @@ export interface NotificationItem {
   };
 }
 
+const FANOUT_CHUNK_SIZE = 500;
+
 /**
- * Send Web Push notification via OneSignal REST API (Non-blocking)
+ * Send Web Push notification via OneSignal REST API (Non-blocking, bounded timeout)
  */
 export async function sendOneSignalPush(
   recipientUserIds: string[],
@@ -37,8 +42,7 @@ export async function sendOneSignalPush(
   const apiKey = process.env.ONESIGNAL_REST_API_KEY;
 
   if (!appId || !apiKey) {
-    // OneSignal credentials not configured yet, skip Push
-    return { success: false, error: "OneSignal API kalitlari .env da belgilanmagan" };
+    return { success: false, error: "OneSignal API kalitlari sozlanmagan" };
   }
 
   if (recipientUserIds.length === 0) return { success: true };
@@ -47,7 +51,9 @@ export async function sendOneSignalPush(
   const authHeader = `Key ${cleanApiKey}`;
 
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "https://geters.uz").replace(/\/$/, "");
-  const fullLink = link.startsWith("http") ? link : `${appUrl}${link.startsWith("/") ? "" : "/"}${link}`;
+  const fullLink = link.startsWith("http")
+    ? link
+    : `${appUrl}${link.startsWith("/") ? "" : "/"}${link}`;
   const iconUrl = `${appUrl}/logo.png`;
 
   try {
@@ -74,12 +80,13 @@ export async function sendOneSignalPush(
         Authorization: authHeader,
       },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(8_000),
     });
 
     if (!response.ok) {
       const errText = await response.text().catch(() => "");
-      console.warn(`[ONESIGNAL PUSH WARNING] HTTP ${response.status}:`, errText);
-      return { success: false, error: `OneSignal HTTP ${response.status}: ${errText}` };
+      console.warn(`[ONESIGNAL PUSH WARNING] HTTP ${response.status}:`, errText.slice(0, 200));
+      return { success: false, error: `OneSignal HTTP ${response.status}` };
     }
 
     const data = await response.json();
@@ -88,14 +95,15 @@ export async function sendOneSignalPush(
       return { success: false, error: data.errors.join(", "), ...data };
     }
     return { success: true, ...data };
-  } catch (err: any) {
-    console.error("[ONESIGNAL PUSH ERROR]:", err);
-    return { success: false, error: err?.message || "Push yuborishda xatolik" };
+  } catch (err: unknown) {
+    console.error("[ONESIGNAL PUSH ERROR]:", redactErrorForLog(err));
+    return { success: false, error: "Push yuborishda xatolik" };
   }
 }
 
 /**
- * Send notification to Telegram bot if TELEGRAM_BOT_TOKEN and target chat are configured
+ * Send admin/system alert to Telegram bot if TELEGRAM_BOT_TOKEN and target chat are configured.
+ * Strictly for operational/moderation alerts — NEVER call with private DM or user-to-user content.
  */
 export async function sendTelegramNotification(
   targetChatId: string | undefined,
@@ -104,13 +112,16 @@ export async function sendTelegramNotification(
   link: string
 ): Promise<boolean> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
-  const defaultChatId = process.env.TELEGRAM_NOTIFICATION_CHAT_ID || process.env.TELEGRAM_ADMIN_CHAT_ID;
+  const defaultChatId =
+    process.env.TELEGRAM_NOTIFICATION_CHAT_ID || process.env.TELEGRAM_ADMIN_CHAT_ID;
   const chatId = targetChatId || defaultChatId;
 
   if (!token || !chatId) return false;
 
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "https://www.geters.uz").replace(/\/$/, "");
-  const fullLink = link.startsWith("http") ? link : `${appUrl}${link.startsWith("/") ? "" : "/"}${link}`;
+  const fullLink = link.startsWith("http")
+    ? link
+    : `${appUrl}${link.startsWith("/") ? "" : "/"}${link}`;
 
   const text = `🔔 *${title}*\n\n${message}\n\n👉 [Platformada ko'rish](${fullLink})`;
 
@@ -124,10 +135,11 @@ export async function sendTelegramNotification(
         parse_mode: "Markdown",
         disable_web_page_preview: false,
       }),
+      signal: AbortSignal.timeout(8_000),
     });
     return res.ok;
   } catch (err) {
-    console.warn("[TELEGRAM_NOTIFY_ERROR]", err);
+    console.warn("[TELEGRAM_NOTIFY_ERROR]", redactErrorForLog(err));
     return false;
   }
 }
@@ -163,14 +175,14 @@ export async function triggerNotification(input: {
       if ((type === "comment" || type === "reply") && !settings.notifyComments) return;
       if (type === "follow" && !settings.notifyFollows) return;
       if (type === "new_post" && !settings.notifyNewPosts) return;
-      if (type === "share" as any && !settings.notifyShares) return;
+      if ((type as string) === "share" && !settings.notifyShares) return;
     }
 
     // 3. Smart Anti-Spam Aggregation for "like" & Throttling for "comment"/"reply"
     if (type === "like" && targetId) {
       const fifteenMinsAgo = new Date(Date.now() - 15 * 60 * 1000);
       const [existingLikeNotif] = await db
-        .select()
+        .select({ id: notifications.id })
         .from(notifications)
         .where(
           and(
@@ -183,7 +195,6 @@ export async function triggerNotification(input: {
         .limit(1);
 
       if (existingLikeNotif) {
-        // Aggregate: update existing notification timestamp & message to avoid spamming recipient
         await db
           .update(notifications)
           .set({
@@ -192,16 +203,15 @@ export async function triggerNotification(input: {
             createdAt: new Date(),
           })
           .where(eq(notifications.id, existingLikeNotif.id));
-        return; // Skip duplicate Web Push for rapid repeated likes
+        return;
       }
     }
 
-    // 3.1 Comment/Reply push throttling: Max 1 push notification per post per 5 minutes
     let skipPushForComment = false;
     if ((type === "comment" || type === "reply") && targetId) {
       const fiveMinsAgo = new Date(Date.now() - 5 * 60 * 1000);
       const [recentCommentNotif] = await db
-        .select()
+        .select({ id: notifications.id })
         .from(notifications)
         .where(
           and(
@@ -214,7 +224,7 @@ export async function triggerNotification(input: {
         .limit(1);
 
       if (recentCommentNotif) {
-        skipPushForComment = true; // In-app notification will still be inserted, but push is suppressed to avoid spam
+        skipPushForComment = true;
       }
     }
 
@@ -242,17 +252,15 @@ export async function triggerNotification(input: {
       }).catch(() => null);
       sendOneSignalPush([recipientId], title, message, link).catch(() => null);
     }
-
-    // 6. Non-blocking Telegram Notification Dispatch (if token & chat configured)
-    sendTelegramNotification(undefined, title, message, link).catch(() => null);
   } catch (err) {
-    console.error("[NOTIFICATIONS] Error triggering notification:", err);
+    console.error("[NOTIFICATIONS] Error triggering notification:", redactErrorForLog(err));
   }
 }
 
 /**
- * Trigger new post notifications to all followers and community members.
- * Smart batching: if same author posted recently, groups notifications to avoid spam.
+ * Notify actual followers about a newly published post in bounded chunks.
+ * Respects `author.isPrivate`, `userBlocks`, `isDeactivated`, and `notificationSettings`,
+ * avoids pool-exhausting loops, and sends push notifications once per chunk.
  */
 export async function notifyFollowersNewPost(
   authorId: string,
@@ -260,38 +268,49 @@ export async function notifyFollowersNewPost(
   postTitleOrSnippet: string
 ): Promise<void> {
   try {
-    const [author] = await db.select().from(users).where(eq(users.id, authorId)).limit(1);
-    if (!author) return;
-
-    // 1. Get all real registered users (excluding author and bots)
-    const communityRows = await db
-      .select({ id: users.id })
+    const [author] = await db
+      .select({
+        id: users.id,
+        name: users.name,
+        handle: users.handle,
+        isPrivate: users.isPrivate,
+        isDeactivated: users.isDeactivated,
+      })
       .from(users)
-      .where(and(eq(users.isBot, false), sql`${users.id} != ${authorId}`));
-
-    if (communityRows.length === 0) return;
-
-    const recipientUserIds = communityRows.map((r) => r.id);
-
-    // 2. Check if this author posted recently (within 10 minutes) — batch if so
-    const tenMinsAgo = new Date(Date.now() - 10 * 60 * 1000);
-    const recentPostNotifs = await db
-      .select({ id: notifications.id })
-      .from(notifications)
-      .where(
-        and(
-          eq(notifications.type, "new_post"),
-          eq(notifications.actorId, authorId),
-          sql`${notifications.createdAt} >= ${tenMinsAgo}`
-        )
-      )
+      .where(eq(users.id, authorId))
       .limit(1);
 
-    const isBurst = recentPostNotifs.length > 0;
+    if (!author || author.isDeactivated) return;
 
-    // 3. Count how many posts this author made in the last 10 minutes (for batch label)
-    const recentPostCount = await db
-      .select({ cnt: sql<number>`count(*)::int` })
+    // Select actual followers (non-bot, active, not blocked in either direction, not opted out)
+    const recipientRows = await db
+      .select({
+        id: users.id,
+        pushEnabled: notificationSettings.pushEnabled,
+      })
+      .from(follows)
+      .innerJoin(users, eq(follows.followerId, users.id))
+      .leftJoin(notificationSettings, eq(notificationSettings.userId, users.id))
+      .where(
+        and(
+          eq(follows.followingId, authorId),
+          eq(users.isBot, false),
+          eq(users.isDeactivated, false),
+          sql`${users.id} != ${authorId}`,
+          sql`(${notificationSettings.notifyNewPosts} IS NULL OR ${notificationSettings.notifyNewPosts} = true)`,
+          sql`NOT EXISTS (
+            SELECT 1 FROM ${userBlocks}
+            WHERE (${userBlocks.blockerId} = ${authorId}::uuid AND ${userBlocks.blockedId} = ${users.id})
+               OR (${userBlocks.blockerId} = ${users.id} AND ${userBlocks.blockedId} = ${authorId}::uuid)
+          )`
+        )
+      );
+
+    if (recipientRows.length === 0) return;
+
+    const tenMinsAgo = new Date(Date.now() - 10 * 60 * 1000);
+    const [recentPostStats] = await db
+      .select({ cnt: sql<number>`count(distinct ${notifications.targetId})::int` })
       .from(notifications)
       .where(
         and(
@@ -300,104 +319,95 @@ export async function notifyFollowersNewPost(
           sql`${notifications.createdAt} >= ${tenMinsAgo}`
         )
       );
-    const burstCount = (recentPostCount[0]?.cnt ?? 0) + 1; // +1 for the current post
+
+    const priorBurst = recentPostStats?.cnt ?? 0;
+    const isBurst = priorBurst > 0;
+    const burstCount = priorBurst + 1;
 
     const plainSnippet = postTitleOrSnippet.replace(/<[^>]*>/g, "").trim().slice(0, 80);
 
-    // 4. Determine title/message based on burst
     let pushTitle: string;
     let pushMessage: string;
     let pushLink: string;
 
     if (!isBurst) {
-      // Single post — specific deep link to the post
       pushTitle = `${author.name} yangi post ulashdi`;
       pushMessage = plainSnippet || "Yangi post bilan tanishing";
       pushLink = `/dashboard/posts/${postId}`;
     } else if (burstCount <= 5) {
-      // Small burst (2-5 posts) — link to author profile
       pushTitle = `${author.name} — ${burstCount} ta yangi post`;
       pushMessage = `So'nggi ${burstCount} ta post bilan tanishing`;
       pushLink = `/dashboard/u/${author.handle?.replace(/^@/, "")}`;
     } else if (burstCount <= 15) {
-      // Medium burst (6-15)
       pushTitle = `${author.name} — 5+ yangi post`;
       pushMessage = `Ko'p yangiliklar bor, ko'ring!`;
       pushLink = `/dashboard/u/${author.handle?.replace(/^@/, "")}`;
     } else {
-      // Large burst (16+) — link to home feed
       pushTitle = `Geters — Ko'plab yangi postlar`;
       pushMessage = `${author.name} va boshqalar faol. Lentaga qarang!`;
       pushLink = `/dashboard`;
     }
 
-    if (isBurst) {
-      // For burst: update existing notifications instead of flooding DB
-      // Only insert ONE in-app notification per recipient (upsert-like)
-      for (const recipientId of recipientUserIds) {
-        // Update the most recent new_post notification from this actor to this recipient
-        const [existing] = await db
-          .select()
-          .from(notifications)
+    const now = new Date();
+
+    for (let i = 0; i < recipientRows.length; i += FANOUT_CHUNK_SIZE) {
+      const chunk = recipientRows.slice(i, i + FANOUT_CHUNK_SIZE);
+      const chunkIds = chunk.map((r) => r.id);
+      const pushEnabledIds = chunk
+        .filter((r) => r.pushEnabled !== false)
+        .map((r) => r.id);
+
+      if (isBurst) {
+        // Bulk update existing recent burst notifications for this chunk
+        await db
+          .update(notifications)
+          .set({
+            title: pushTitle,
+            message: pushMessage,
+            link: pushLink,
+            isRead: false,
+            createdAt: now,
+          })
           .where(
             and(
-              eq(notifications.recipientId, recipientId),
+              inArray(notifications.recipientId, chunkIds),
               eq(notifications.type, "new_post"),
               eq(notifications.actorId, authorId),
               sql`${notifications.createdAt} >= ${tenMinsAgo}`
             )
-          )
-          .orderBy(desc(notifications.createdAt))
-          .limit(1);
-
-        if (existing) {
-          await db
-            .update(notifications)
-            .set({
-              title: pushTitle,
-              message: pushMessage,
-              link: pushLink,
-              isRead: false,
-              createdAt: new Date(),
-            })
-            .where(eq(notifications.id, existing.id));
-        }
+          );
+      } else {
+        // Single bulk INSERT for all recipients in this chunk
+        await db.insert(notifications).values(
+          chunkIds.map((recipientId) => ({
+            recipientId,
+            actorId: authorId,
+            type: "new_post",
+            targetId: postId,
+            targetType: "post",
+            title: pushTitle,
+            message: pushMessage,
+            link: pushLink,
+            isRead: false,
+          }))
+        );
       }
-    } else {
-      // First post: insert in-app notification for each user (non-blocking)
-      for (const recipientId of recipientUserIds) {
-        triggerNotification({
-          recipientId,
-          actorId: authorId,
-          type: "new_post",
-          targetId: postId,
-          targetType: "post",
-          title: pushTitle,
-          message: pushMessage,
-          link: pushLink,
-        }).catch(() => null);
+
+      if (pushEnabledIds.length > 0) {
+        await Promise.allSettled([
+          sendFcmPush(pushEnabledIds, {
+            title: pushTitle,
+            body: pushMessage,
+            link: pushLink,
+            type: "new_post",
+            targetId: postId,
+          }),
+          sendOneSignalPush(pushEnabledIds, pushTitle, pushMessage, pushLink),
+        ]);
       }
     }
-
-    // 5. Send batch Push via FCM (mobile) + OneSignal (web)
-    sendFcmPush(recipientUserIds, {
-      title: pushTitle,
-      body: pushMessage,
-      link: pushLink,
-      type: "new_post",
-      targetId: postId,
-    }).catch(() => null);
-    sendOneSignalPush(recipientUserIds, pushTitle, pushMessage, pushLink)
-      .then((res) => {
-        if (!res.success) {
-          console.warn("[ONESIGNAL new_post push failed]:", res.error);
-        } else {
-          console.log(`[ONESIGNAL] new_post push sent to ${recipientUserIds.length} users`);
-        }
-      })
-      .catch(() => null);
   } catch (err) {
-    console.error("[NOTIFICATIONS] Error notifying followers and community:", err);
+    console.error("[NOTIFICATIONS] Error notifying followers:", redactErrorForLog(err));
   }
 }
 
@@ -414,38 +424,42 @@ export async function getUserNotifications(
     const conditions = [eq(notifications.recipientId, userId)];
 
     if (cursor) {
-      conditions.push(lt(notifications.createdAt, new Date(cursor)));
+      const parsedCursor = new Date(cursor);
+      if (Number.isNaN(parsedCursor.getTime())) {
+        throw AppError.badRequest("Noto'g'ri cursor parametri");
+      }
+      conditions.push(lt(notifications.createdAt, parsedCursor));
     }
 
-    const rows = await db
-      .select({
-        id: notifications.id,
-        type: notifications.type,
-        title: notifications.title,
-        message: notifications.message,
-        link: notifications.link,
-        isRead: notifications.isRead,
-        createdAt: notifications.createdAt,
-        actorId: users.id,
-        actorName: users.name,
-        actorHandle: users.handle,
-        actorAvatarUrl: users.avatarUrl,
-      })
-      .from(notifications)
-      .leftJoin(users, eq(notifications.actorId, users.id))
-      .where(and(...conditions))
-      .orderBy(desc(notifications.createdAt))
-      .limit(queryLimit + 1);
+    const [rows, [unreadRes]] = await Promise.all([
+      db
+        .select({
+          id: notifications.id,
+          type: notifications.type,
+          title: notifications.title,
+          message: notifications.message,
+          link: notifications.link,
+          isRead: notifications.isRead,
+          createdAt: notifications.createdAt,
+          actorId: users.id,
+          actorName: users.name,
+          actorHandle: users.handle,
+          actorAvatarUrl: users.avatarUrl,
+        })
+        .from(notifications)
+        .leftJoin(users, eq(notifications.actorId, users.id))
+        .where(and(...conditions))
+        .orderBy(desc(notifications.createdAt))
+        .limit(queryLimit + 1),
+      db
+        .select({ val: sql<number>`count(*)::int` })
+        .from(notifications)
+        .where(and(eq(notifications.recipientId, userId), eq(notifications.isRead, false))),
+    ]);
 
     const hasMore = rows.length > queryLimit;
     const items = hasMore ? rows.slice(0, queryLimit) : rows;
     const nextCursor = hasMore ? items[items.length - 1].createdAt.toISOString() : null;
-
-    // Get unread count
-    const [unreadRes] = await db
-      .select({ val: sql<number>`count(*)::int` })
-      .from(notifications)
-      .where(and(eq(notifications.recipientId, userId), eq(notifications.isRead, false)));
 
     const formatted: NotificationItem[] = items.map((r) => ({
       id: r.id,
@@ -472,7 +486,7 @@ export async function getUserNotifications(
     };
   } catch (err) {
     if (err instanceof AppError) throw err;
-    console.error("[NOTIFICATIONS] Error getting user notifications:", err);
+    console.error("[NOTIFICATIONS] Error getting user notifications:", redactErrorForLog(err));
     throw AppError.internal("Bildirishnomalarni yuklashda xatolik yuz berdi");
   }
 }
@@ -494,7 +508,7 @@ export async function getUnreadCount(userId: string): Promise<number> {
 }
 
 /**
- * Mark single or all notifications as read
+ * Mark single or all notifications as read (only touches unread rows)
  */
 export async function markAsRead(userId: string, notificationId?: string): Promise<void> {
   try {
@@ -502,16 +516,22 @@ export async function markAsRead(userId: string, notificationId?: string): Promi
       await db
         .update(notifications)
         .set({ isRead: true })
-        .where(and(eq(notifications.id, notificationId), eq(notifications.recipientId, userId)));
+        .where(
+          and(
+            eq(notifications.id, notificationId),
+            eq(notifications.recipientId, userId),
+            eq(notifications.isRead, false)
+          )
+        );
     } else {
       await db
         .update(notifications)
         .set({ isRead: true })
-        .where(eq(notifications.recipientId, userId));
+        .where(and(eq(notifications.recipientId, userId), eq(notifications.isRead, false)));
     }
   } catch (err) {
     if (err instanceof AppError) throw err;
-    console.error("[NOTIFICATIONS] Error marking notification as read:", err);
+    console.error("[NOTIFICATIONS] Error marking notification as read:", redactErrorForLog(err));
     throw AppError.internal("Bildirishnomani o‘qilgan deb belgilashda xatolik yuz berdi");
   }
 }

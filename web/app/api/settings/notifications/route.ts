@@ -29,8 +29,8 @@ export async function GET(req: NextRequest) {
       .limit(1);
 
     if (!settings) {
-      // Initialize default settings
-      [settings] = await db
+      // Initialize default settings safely under concurrent requests
+      await db
         .insert(notificationSettings)
         .values({
           userId: authUser.userId,
@@ -43,7 +43,13 @@ export async function GET(req: NextRequest) {
           emailDigest: true,
           emailSecurity: true,
         })
-        .returning();
+        .onConflictDoNothing();
+
+      [settings] = await db
+        .select()
+        .from(notificationSettings)
+        .where(eq(notificationSettings.userId, authUser.userId))
+        .limit(1);
     }
 
     return successResponse({ settings });

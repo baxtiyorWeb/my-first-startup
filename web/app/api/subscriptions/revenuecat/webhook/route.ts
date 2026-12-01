@@ -1,6 +1,8 @@
 import { type NextRequest } from "next/server";
 import { errorResponse, successResponse } from "@/server/common/response";
 import { AppError } from "@/server/common/errors";
+import { enforceRateLimit } from "@/server/common/rate-limiter";
+import { getClientIp } from "@/server/common/security";
 import {
   parseRevenueCatWebhookEvent,
   verifyRevenueCatWebhookAuthorization,
@@ -14,6 +16,8 @@ import { handleRevenueCatWebhookEvent } from "@/server/modules/pricing/pricing.s
  */
 export async function POST(req: NextRequest) {
   try {
+    enforceRateLimit(`rc-webhook:${getClientIp(req)}`, 240, 60);
+
     if (!verifyRevenueCatWebhookAuthorization(req.headers.get("authorization"))) {
       throw AppError.unauthorized("RevenueCat webhook avtorizatsiyasi yaroqsiz");
     }

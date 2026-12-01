@@ -39,7 +39,13 @@ export function getAppOrigin(req: NextRequest): string {
     const isLocalHost = cleanHost.includes("localhost") || cleanHost.includes("127.0.0.1");
     // Validate host format (alphanumeric, dots, dashes, optional port)
     if (/^[a-zA-Z0-9.-]+(:\d+)?$/.test(cleanHost) && !(isProduction && isLocalHost)) {
-      const proto = req.headers.get("x-forwarded-proto") || (isLocalHost ? "http" : "https");
+      const rawProto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+      const proto =
+        rawProto === "http" || rawProto === "https"
+          ? rawProto
+          : isLocalHost
+            ? "http"
+            : "https";
       return `${proto}://${cleanHost}`;
     }
   }

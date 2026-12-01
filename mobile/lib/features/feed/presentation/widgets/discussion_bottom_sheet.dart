@@ -57,11 +57,14 @@ class _DiscussionBottomSheetState extends State<DiscussionBottomSheet> {
   final FocusNode _focusNode = FocusNode();
   final ValueNotifier<Comment?> _replyingToNotifier = ValueNotifier<Comment?>(null);
   final ValueNotifier<bool> _isSendingNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<List<Comment>> _commentsNotifier =
+      ValueNotifier<List<Comment>>(const []);
+  final ValueNotifier<bool> _isLoadingNotifier = ValueNotifier<bool>(true);
+  final ValueNotifier<String?> _loadErrorNotifier = ValueNotifier<String?>(null);
   final Set<String> _likingCommentIds = <String>{};
 
-  List<Comment> _comments = [];
-  bool _isLoading = true;
-  String? _loadError;
+  late final String _previewText =
+      widget.post.title ?? ContentUtils.excerpt(widget.post.content);
 
   @override
   void initState() {
@@ -76,34 +79,31 @@ class _DiscussionBottomSheetState extends State<DiscussionBottomSheet> {
     _focusNode.dispose();
     _replyingToNotifier.dispose();
     _isSendingNotifier.dispose();
+    _commentsNotifier.dispose();
+    _isLoadingNotifier.dispose();
+    _loadErrorNotifier.dispose();
     super.dispose();
   }
 
   Future<void> _loadComments({bool silent = false}) async {
     if (!silent) {
-      setState(() {
-        _isLoading = true;
-        _loadError = null;
-      });
+      _isLoadingNotifier.value = true;
+      _loadErrorNotifier.value = null;
     }
     try {
       final results =
           await widget.feedController.repository.getComments(widget.post.id);
       if (mounted) {
-        setState(() {
-          _comments = results;
-          _isLoading = false;
-          _loadError = null;
-        });
+        _commentsNotifier.value = results;
+        _isLoadingNotifier.value = false;
+        _loadErrorNotifier.value = null;
       }
     } catch (e) {
       if (mounted) {
-        setState(() {
-          _isLoading = false;
-          if (!silent) {
-            _loadError = 'Izohlarni yuklab bo\'lmadi';
-          }
-        });
+        _isLoadingNotifier.value = false;
+        if (!silent) {
+          _loadErrorNotifier.value = 'Izohlarni yuklab bo\'lmadi';
+        }
       }
     }
   }
@@ -140,13 +140,53 @@ class _DiscussionBottomSheetState extends State<DiscussionBottomSheet> {
     }
   }
 
+  List<Comment> _toggleLikeInTree(List<Comment> list, String targetId) {
+    return list.map((c) {
+      if (c.id == targetId) {
+        final nextLiked = !c.isLiked;
+        final nextCount = nextLiked
+            ? c.likesCount + 1
+            : (c.likesCount > 0 ? c.likesCount - 1 : 0);
+        return Comment(
+          id: c.id,
+          postId: c.postId,
+          author: c.author,
+          content: c.content,
+          createdAt: c.createdAt,
+          likesCount: nextCount,
+          isLiked: nextLiked,
+          replies: c.replies,
+        );
+      }
+      if (c.replies.isNotEmpty) {
+        final updatedReplies = _toggleLikeInTree(c.replies, targetId);
+        if (!identical(updatedReplies, c.replies)) {
+          return Comment(
+            id: c.id,
+            postId: c.postId,
+            author: c.author,
+            content: c.content,
+            createdAt: c.createdAt,
+            likesCount: c.likesCount,
+            isLiked: c.isLiked,
+            replies: updatedReplies,
+          );
+        }
+      }
+      return c;
+    }).toList(growable: false);
+  }
+
   Future<void> _handleCommentLike(Comment c) async {
     if (!_likingCommentIds.add(c.id)) return;
+    _commentsNotifier.value = _toggleLikeInTree(_commentsNotifier.value, c.id);
     try {
       await widget.feedController.repository.toggleCommentLike(widget.post.id, c.id);
-      await _loadComments(silent: true);
     } catch (_) {
-      // Silent retryable failure
+      if (mounted) {
+        _commentsNotifier.value =
+            _toggleLikeInTree(_commentsNotifier.value, c.id);
+      }
     } finally {
       _likingCommentIds.remove(c.id);
     }
@@ -158,203 +198,219 @@ class _DiscussionBottomSheetState extends State<DiscussionBottomSheet> {
     final screenHeight = MediaQuery.sizeOf(context).height;
     final maxHeight = screenHeight * 0.88;
     final showPreview = screenHeight >= 520;
-    final borderColor = isDark ? AppColors.borderDark : AppColors.borderLight;
+    final hairline = AppColors.hairline(isDark);
+    final handleColor = isDark
+        ? AppColors.borderDarkElevated
+        : AppColors.surfaceLightSubtle;
 
-    return RepaintBoundary(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: maxHeight),
-        child: Material(
-          color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
-          shape: RoundedRectangleBorder(
-            borderRadius: const BorderRadius.vertical(
-              top: Radius.circular(AppTheme.radiusXl),
-            ),
-            side: BorderSide(color: borderColor),
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: Material(
+        color: isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLight,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(AppTheme.radiusXl),
           ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Center(
-                child: Container(
-                  margin: const EdgeInsets.only(top: 10, bottom: 6),
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: borderColor,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Center(
+              child: Container(
+                margin: const EdgeInsets.only(top: 10, bottom: 6),
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: handleColor,
+                  borderRadius: BorderRadius.circular(2),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 12, 10),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 12, 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Munozaralar',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: isDark
+                                ? AppColors.textPrimaryDark
+                                : AppColors.textPrimaryLight,
+                          ),
+                        ),
+                        ValueListenableBuilder<List<Comment>>(
+                          valueListenable: _commentsNotifier,
+                          builder: (context, comments, _) {
+                            return Text(
+                              '${comments.length} ta asosiy fikr',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: isDark
+                                    ? AppColors.textMutedDark
+                                    : AppColors.textSecondaryLight,
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close, size: 20),
+                    color: isDark
+                        ? AppColors.textMutedDark
+                        : AppColors.textSecondaryLight,
+                  ),
+                ],
+              ),
+            ),
+            Divider(color: hairline, height: 1),
+            if (showPreview)
+              Container(
+                padding: const EdgeInsets.all(14),
+                color: AppColors.inputSurface(isDark),
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    AppAvatar(
+                      imageUrl: widget.post.author.avatarUrl,
+                      name: widget.post.author.name,
+                      size: 30,
+                    ),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            'Munozaralar',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: isDark
-                                  ? AppColors.textPrimaryDark
-                                  : AppColors.textPrimaryLight,
-                            ),
+                          Row(
+                            children: [
+                              Text(
+                                widget.post.author.name,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: isDark
+                                      ? AppColors.textPrimaryDark
+                                      : AppColors.textPrimaryLight,
+                                ),
+                              ),
+                              if (widget.post.author.verified) ...[
+                                const SizedBox(width: 4),
+                                const VerifiedBadge(size: 13),
+                              ],
+                            ],
                           ),
+                          const SizedBox(height: 2),
                           Text(
-                            '${_comments.length} ta asosiy fikr',
+                            _previewText,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 12,
                               color: isDark
-                                  ? AppColors.textMutedDark
+                                  ? AppColors.textSecondaryDark
                                   : AppColors.textSecondaryLight,
                             ),
                           ),
                         ],
                       ),
                     ),
-                    IconButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      icon: const Icon(Icons.close, size: 20),
-                      color: isDark
-                          ? AppColors.textMutedDark
-                          : AppColors.textSecondaryLight,
-                    ),
                   ],
                 ),
               ),
-              Divider(color: borderColor, height: 1),
-              if (showPreview)
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  color: isDark
-                      ? AppColors.surfaceDarkElevated
-                      : AppColors.backgroundLight,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      AppAvatar(
-                        imageUrl: widget.post.author.avatarUrl,
-                        name: widget.post.author.name,
-                        size: 30,
+            Expanded(
+              child: ListenableBuilder(
+                listenable: Listenable.merge([
+                  _isLoadingNotifier,
+                  _loadErrorNotifier,
+                  _commentsNotifier,
+                ]),
+                builder: (context, _) {
+                  if (_isLoadingNotifier.value) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final loadError = _loadErrorNotifier.value;
+                  if (loadError != null) {
+                    return Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            loadError,
+                            style: TextStyle(
+                              color: isDark
+                                  ? AppColors.textMutedDark
+                                  : AppColors.textMutedLight,
+                              fontSize: 13,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextButton(
+                            onPressed: _loadComments,
+                            child: const Text('Qayta urinish'),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Text(
-                                  widget.post.author.name,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: isDark
-                                        ? AppColors.textPrimaryDark
-                                        : AppColors.textPrimaryLight,
-                                  ),
-                                ),
-                                if (widget.post.author.verified) ...[
-                                  const SizedBox(width: 4),
-                                  const VerifiedBadge(size: 13),
-                                ],
-                              ],
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              widget.post.title ??
-                                  ContentUtils.excerpt(widget.post.content),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: isDark
-                                    ? AppColors.textSecondaryDark
-                                    : AppColors.textSecondaryLight,
-                              ),
-                            ),
-                          ],
+                    );
+                  }
+                  final comments = _commentsNotifier.value;
+                  if (comments.isEmpty) {
+                    return Center(
+                      child: Text(
+                        'Hozircha izohlar yo\'q.\nBirinchi bo\'lib fikr bildiring!',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: isDark
+                              ? AppColors.textMutedDark
+                              : AppColors.textMutedLight,
+                          fontSize: 13,
                         ),
                       ),
-                    ],
-                  ),
-                ),
-              Expanded(
-                child: _isLoading
-                    ? const Center(child: CircularProgressIndicator())
-                    : _loadError != null
-                        ? Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  _loadError!,
-                                  style: TextStyle(
-                                    color: isDark
-                                        ? AppColors.textMutedDark
-                                        : AppColors.textMutedLight,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                TextButton(
-                                  onPressed: _loadComments,
-                                  child: const Text('Qayta urinish'),
-                                ),
-                              ],
-                            ),
-                          )
-                        : _comments.isEmpty
-                            ? Center(
-                                child: Text(
-                                  'Hozircha izohlar yo\'q.\nBirinchi bo\'lib fikr bildiring!',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: isDark
-                                        ? AppColors.textMutedDark
-                                        : AppColors.textMutedLight,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                              )
-                            : ListView.separated(
-                                padding: const EdgeInsets.all(16),
-                                keyboardDismissBehavior:
-                                    ScrollViewKeyboardDismissBehavior.onDrag,
-                                physics: const BouncingScrollPhysics(),
-                                addAutomaticKeepAlives: false,
-                                itemCount: _comments.length,
-                                separatorBuilder: (_, _) =>
-                                    const SizedBox(height: 16),
-                                itemBuilder: (context, index) {
-                                  final comment = _comments[index];
-                                  return CommentThreadItem(
-                                    key: ValueKey('comment_${comment.id}'),
-                                    comment: comment,
-                                    onReplyTap: (c) {
-                                      _replyingToNotifier.value = c;
-                                      _focusNode.requestFocus();
-                                    },
-                                    onLikeTap: _handleCommentLike,
-                                    onReportTap: (c) => ReportBottomSheet.show(
-                                      context,
-                                      targetId: c.id,
-                                      targetType: 'comment',
-                                      authorName: c.author.name,
-                                      snippet: ContentUtils.excerpt(
-                                        c.content,
-                                        maxLength: 80,
-                                      ),
-                                      apiClient: widget.apiClient,
-                                    ),
-                                  );
-                                },
-                              ),
+                    );
+                  }
+                  return ListView.separated(
+                    padding: const EdgeInsets.all(16),
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    physics: const BouncingScrollPhysics(),
+                    addAutomaticKeepAlives: false,
+                    itemCount: comments.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 16),
+                    itemBuilder: (context, index) {
+                      final comment = comments[index];
+                      return CommentThreadItem(
+                        key: ValueKey('comment_${comment.id}'),
+                        comment: comment,
+                        onReplyTap: (c) {
+                          _replyingToNotifier.value = c;
+                          _focusNode.requestFocus();
+                        },
+                        onLikeTap: _handleCommentLike,
+                        onReportTap: (c) => ReportBottomSheet.show(
+                          context,
+                          targetId: c.id,
+                          targetType: 'comment',
+                          authorName: c.author.name,
+                          snippet: ContentUtils.excerpt(
+                            c.content,
+                            maxLength: 80,
+                          ),
+                          apiClient: widget.apiClient,
+                        ),
+                      );
+                    },
+                  );
+                },
               ),
+            ),
               KeyboardInsetPadding(
                 includeBottomSafeArea: true,
                 child: Column(
@@ -414,12 +470,17 @@ class _DiscussionBottomSheetState extends State<DiscussionBottomSheet> {
                       },
                     ),
                     Container(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
                       decoration: BoxDecoration(
                         color: isDark
-                            ? AppColors.surfaceDark
+                            ? AppColors.surfaceDarkElevated
                             : AppColors.surfaceLight,
-                        border: Border(top: BorderSide(color: borderColor)),
+                        border: Border(
+                          top: BorderSide(
+                            color: hairline,
+                            width: AppSizes.borderHairline,
+                          ),
+                        ),
                       ),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
@@ -429,21 +490,18 @@ class _DiscussionBottomSheetState extends State<DiscussionBottomSheet> {
                             child: AppAvatar(
                               name: widget.currentAuthor.name,
                               imageUrl: widget.currentAuthor.avatarUrl,
-                              size: 34,
+                              size: 36,
                             ),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Container(
                               padding:
-                                  const EdgeInsets.symmetric(horizontal: 14),
+                                  const EdgeInsets.symmetric(horizontal: 16),
                               decoration: BoxDecoration(
-                                color: isDark
-                                    ? AppColors.surfaceDarkElevated
-                                    : AppColors.surfaceLightElevated,
+                                color: AppColors.inputSurface(isDark),
                                 borderRadius:
-                                    BorderRadius.circular(AppTheme.radiusMd),
-                                border: Border.all(color: borderColor),
+                                    BorderRadius.circular(AppTheme.radiusFull),
                               ),
                               child: ValueListenableBuilder<Comment?>(
                                 valueListenable: _replyingToNotifier,
@@ -533,7 +591,6 @@ class _DiscussionBottomSheetState extends State<DiscussionBottomSheet> {
             ],
           ),
         ),
-      ),
-    );
+      );
   }
 }

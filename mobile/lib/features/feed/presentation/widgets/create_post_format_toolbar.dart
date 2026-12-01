@@ -14,10 +14,8 @@ class CreatePostFormatToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bgColor = isDark
-        ? AppColors.surfaceDarkSubtle
-        : AppColors.surfaceLightElevated;
-    final borderColor = isDark ? AppColors.borderDark : AppColors.borderLight;
+    final bgColor = AppColors.cardSurface(isDark);
+    final hairline = AppColors.hairline(isDark);
     final iconColor =
         isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight;
 
@@ -26,8 +24,8 @@ class CreatePostFormatToolbar extends StatelessWidget {
       decoration: BoxDecoration(
         color: bgColor,
         border: Border(
-          top: BorderSide(color: borderColor, width: 0.8),
-          bottom: BorderSide(color: borderColor, width: 0.8),
+          top: BorderSide(color: hairline, width: 0.7),
+          bottom: BorderSide(color: hairline, width: 0.7),
         ),
       ),
       child: ListView(

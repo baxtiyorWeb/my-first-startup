@@ -1,5 +1,8 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/server/common/auth-guard";
+import { enforceRateLimit } from "@/server/common/rate-limiter";
+import { errorResponse } from "@/server/common/response";
+import { AppError } from "@/server/common/errors";
 import {
   type FcmDispatchResult,
   isFcmConfigured,
@@ -10,6 +13,7 @@ import { sendOneSignalPush } from "@/server/modules/notifications/notifications.
 export async function POST(req: NextRequest) {
   try {
     const authUser = await requireAuth(req);
+    enforceRateLimit(`test-push:${authUser.userId}`, 3, 600);
 
     const hasOneSignal = Boolean(
       process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID &&
@@ -18,15 +22,7 @@ export async function POST(req: NextRequest) {
     const hasFcm = isFcmConfigured();
 
     if (!hasOneSignal && !hasFcm) {
-      return NextResponse.json(
-        {
-          success: false,
-          error:
-            "Push kalitlari topilmadi. .env faylida FIREBASE_* (FCM) yoki ONESIGNAL_* parametrlarini sozlang.",
-          configured: false,
-        },
-        { status: 400 }
-      );
+      throw AppError.badRequest("Push bildirishnoma xizmati hozircha sozlanmagan.");
     }
 
     const title = "Geters 🚀";
@@ -58,36 +54,24 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           success: false,
-          error:
-            fcmResult.error ||
-            oneSignalResult.error ||
-            "Push xizmati xabarni yetkaza olmadi.",
+          error: "Push xizmati xabarni yetkaza olmadi.",
           configured: true,
-          fcm: fcmResult,
-          oneSignal: oneSignalResult,
         },
-        { status: 502 }
+        { status: 502, headers: { "Cache-Control": "private, no-store" } }
       );
     }
 
-    return NextResponse.json({
-      success: true,
-      message: "Sinov bildirishnomasi muvaffaqiyatli yuborildi!",
-      userId: authUser.userId,
-      configured: true,
-      fcm: fcmResult,
-      oneSignal: oneSignalResult,
-    });
-  } catch (err: unknown) {
-    const status =
-      typeof err === "object" && err !== null && "statusCode" in err
-        ? Number((err as { statusCode?: number }).statusCode || 500)
-        : 500;
-    const message =
-      err instanceof Error ? err.message : "Server xatoligi yuz berdi";
     return NextResponse.json(
-      { success: false, error: message },
-      { status }
+      {
+        success: true,
+        message: "Sinov bildirishnomasi muvaffaqiyatli yuborildi!",
+        userId: authUser.userId,
+        configured: true,
+        sent: fcmResult.sent,
+      },
+      { headers: { "Cache-Control": "private, no-store" } }
     );
+  } catch (err: unknown) {
+    return errorResponse(err);
   }
 }

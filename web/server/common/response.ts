@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { AppError } from "./errors";
+import { logger } from "./logger";
 
 export interface ApiResponseSuccess<T> {
   success: true;
@@ -22,7 +23,12 @@ export function successResponse<T>(data: T, meta?: Record<string, unknown>, stat
     data,
     ...(meta ? { meta } : {}),
   };
-  return NextResponse.json(body, { status });
+  return NextResponse.json(body, {
+    status,
+    headers: {
+      "Cache-Control": "private, no-store",
+    },
+  });
 }
 
 export function errorResponse(error: unknown) {
@@ -35,11 +41,16 @@ export function errorResponse(error: unknown) {
         details: error.details,
       },
     };
-    return NextResponse.json(body, { status: error.statusCode });
+    return NextResponse.json(body, {
+      status: error.statusCode,
+      headers: {
+        "Cache-Control": "private, no-store",
+      },
+    });
   }
 
-  // Handle unhandled exceptions without leaking internal secrets
-  console.error("[Unhandled Exception]:", error);
+  // Log redacted exception internally without leaking secrets or stack traces to clients
+  logger.error("UNHANDLED_EXCEPTION", "Unhandled server error", { error });
   const fallback: ApiResponseError = {
     success: false,
     error: {
@@ -47,5 +58,10 @@ export function errorResponse(error: unknown) {
       message: "Serverda kutilmagan xatolik yuz berdi. Iltimos, keyinroq urinib ko‘ring.",
     },
   };
-  return NextResponse.json(fallback, { status: 500 });
+  return NextResponse.json(fallback, {
+    status: 500,
+    headers: {
+      "Cache-Control": "private, no-store",
+    },
+  });
 }

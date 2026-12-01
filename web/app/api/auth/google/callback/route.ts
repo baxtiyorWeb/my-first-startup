@@ -1,8 +1,26 @@
+import crypto from "crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { handleGoogleAuth } from "@/server/modules/auth/auth.service";
 import { getSessionCookieOptions } from "@/server/common/auth-guard";
 import { DEFAULT_LOCALE, isValidLocale } from "@/lib/i18n/config";
 import { getAppOrigin } from "@/server/common/origin";
+import { getClientIp, redactErrorForLog } from "@/server/common/security";
+import { checkRateLimit } from "@/server/common/rate-limiter";
+import { AppError } from "@/server/common/errors";
+
+function safeTimingEqual(a: string | undefined, b: string | null): boolean {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function redirectWithCleanOauthCookie(url: string): NextResponse {
+  const res = NextResponse.redirect(url);
+  res.cookies.delete("gogetters_oauth_state");
+  return res;
+}
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -12,6 +30,7 @@ export async function GET(req: NextRequest) {
 
   const expectedStateNonce = req.cookies.get("gogetters_oauth_state")?.value;
   const origin = getAppOrigin(req);
+  const clientIp = getClientIp(req);
 
   let locale = DEFAULT_LOCALE;
   let receivedNonce: string | null = null;
@@ -30,30 +49,29 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // Validate CSRF state nonce
-  if (!expectedStateNonce || !receivedNonce || receivedNonce !== expectedStateNonce) {
+  const limit = checkRateLimit(`google_callback:${clientIp}`, 30, 600);
+  if (!limit.allowed) {
+    return redirectWithCleanOauthCookie(`${origin}/${locale}/auth/login?error=rate_limited`);
+  }
+
+  // Constant-time anti-CSRF state nonce verification
+  if (!safeTimingEqual(expectedStateNonce, receivedNonce)) {
     console.error("[GOOGLE AUTH CALLBACK] Anti-CSRF OAuth state verification failed");
-    const errRes = NextResponse.redirect(`${origin}/${locale}/auth/login?error=csrf_verification_failed`);
-    errRes.cookies.delete("gogetters_oauth_state");
-    return errRes;
+    return redirectWithCleanOauthCookie(`${origin}/${locale}/auth/login?error=csrf_verification_failed`);
   }
 
   if (error || !code) {
     console.error("[GOOGLE AUTH CALLBACK] Error or missing code:", error);
-    const errRes = NextResponse.redirect(`${origin}/${locale}/auth/login?error=google_auth_failed`);
-    errRes.cookies.delete("gogetters_oauth_state");
-    return errRes;
+    return redirectWithCleanOauthCookie(`${origin}/${locale}/auth/login?error=google_auth_failed`);
   }
 
-  const clientId = process.env.GOOGLE_AUTH_CLIENT_ID;
+  const clientId = process.env.GOOGLE_AUTH_CLIENT_ID || process.env.GOOGLE_CLIENT_ID;
   const clientSecret =
     process.env.GOOGLE_AUTH_CLIENT_SECRET || process.env.GOOGLE_AUTH__CLIENT_SECRET;
 
   if (!clientId || !clientSecret) {
     console.error("[GOOGLE AUTH CALLBACK] Missing Google OAuth credentials in environment");
-    const errRes = NextResponse.redirect(`${origin}/${locale}/auth/login?error=server_config_error`);
-    errRes.cookies.delete("gogetters_oauth_state");
-    return errRes;
+    return redirectWithCleanOauthCookie(`${origin}/${locale}/auth/login?error=server_config_error`);
   }
 
   const redirectUri = `${origin}/api/auth/google/callback`;
@@ -70,12 +88,12 @@ export async function GET(req: NextRequest) {
         redirect_uri: redirectUri,
         grant_type: "authorization_code",
       }),
+      signal: AbortSignal.timeout(8_000),
     });
 
     if (!tokenRes.ok) {
-      const errText = await tokenRes.text();
-      console.error("[GOOGLE AUTH CALLBACK] Token exchange failed:", errText);
-      return NextResponse.redirect(`${origin}/${locale}/auth/login?error=token_exchange_failed`);
+      console.error(`[GOOGLE AUTH CALLBACK] Token exchange failed (HTTP ${tokenRes.status})`);
+      return redirectWithCleanOauthCookie(`${origin}/${locale}/auth/login?error=token_exchange_failed`);
     }
 
     const tokenData = await tokenRes.json();
@@ -84,31 +102,34 @@ export async function GET(req: NextRequest) {
     // 2. Fetch user profile from Google UserInfo endpoint
     const userinfoRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
       headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(8_000),
     });
 
     if (!userinfoRes.ok) {
-      console.error("[GOOGLE AUTH CALLBACK] Failed to fetch Google user info");
-      return NextResponse.redirect(`${origin}/${locale}/auth/login?error=userinfo_failed`);
+      console.error(`[GOOGLE AUTH CALLBACK] Failed to fetch Google user info (HTTP ${userinfoRes.status})`);
+      return redirectWithCleanOauthCookie(`${origin}/${locale}/auth/login?error=userinfo_failed`);
     }
 
     const googleProfile = await userinfoRes.json();
 
     if (!googleProfile.sub || !googleProfile.email) {
       console.error("[GOOGLE AUTH CALLBACK] Incomplete profile received from Google");
-      return NextResponse.redirect(`${origin}/${locale}/auth/login?error=incomplete_profile`);
+      return redirectWithCleanOauthCookie(`${origin}/${locale}/auth/login?error=incomplete_profile`);
+    }
+
+    if (googleProfile.email_verified !== true && googleProfile.email_verified !== "true") {
+      console.warn("[GOOGLE AUTH CALLBACK] Rejected unverified Google email");
+      return redirectWithCleanOauthCookie(`${origin}/${locale}/auth/login?error=email_not_verified`);
     }
 
     // 3. Process user in database and issue session
     const { token, user } = await handleGoogleAuth({
       googleId: googleProfile.sub,
-      email: googleProfile.email,
-      name: googleProfile.name || googleProfile.email.split("@")[0],
+      email: String(googleProfile.email).trim().toLowerCase(),
+      name: googleProfile.name || String(googleProfile.email).split("@")[0],
       avatarUrl: googleProfile.picture || null,
       meta: {
-        ipAddress:
-          req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-          req.headers.get("x-real-ip") ||
-          null,
+        ipAddress: clientIp !== "unknown" ? clientIp : null,
         userAgent: req.headers.get("user-agent"),
         platform: "web",
       },
@@ -116,10 +137,6 @@ export async function GET(req: NextRequest) {
 
     // 4. Set session cookie
     const cookieOpts = getSessionCookieOptions();
-
-    // 5. Determine destination:
-    // If not onboarded -> go to /onboarding (where they enter/confirm username (@handle), name, role, bio)
-    // If already onboarded -> go to /dashboard
     const targetPath = user.isOnboarded ? `/${locale}/dashboard` : `/${locale}/onboarding`;
     const response = NextResponse.redirect(`${origin}${targetPath}`);
 
@@ -135,7 +152,10 @@ export async function GET(req: NextRequest) {
 
     return response;
   } catch (err) {
-    console.error("[GOOGLE AUTH CALLBACK] Unexpected error:", err);
-    return NextResponse.redirect(`${origin}/${locale}/auth/login?error=auth_internal_error`);
+    if (err instanceof AppError && err.statusCode === 403) {
+      return redirectWithCleanOauthCookie(`${origin}/${locale}/auth/login?error=account_suspended`);
+    }
+    console.error("[GOOGLE AUTH CALLBACK] Unexpected error:", redactErrorForLog(err));
+    return redirectWithCleanOauthCookie(`${origin}/${locale}/auth/login?error=auth_internal_error`);
   }
 }

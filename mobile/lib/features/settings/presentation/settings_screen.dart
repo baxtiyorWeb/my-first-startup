@@ -363,14 +363,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     String? subtitle,
     required VoidCallback onTap,
     bool isDanger = false,
+    bool isExternal = true,
   }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return ListTile(
       dense: true,
       onTap: onTap,
       leading: Icon(
         icon,
         size: 19,
-        color: isDanger ? AppColors.danger : AppColors.primary,
+        color: isDanger ? AppColors.danger : AppColors.accent(isDark),
       ),
       title: Text(
         title,
@@ -383,7 +385,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       subtitle: subtitle != null
           ? Text(subtitle, style: const TextStyle(fontSize: 11.5))
           : null,
-      trailing: const Icon(Icons.open_in_new_rounded, size: 15),
+      trailing: Icon(
+        isExternal ? Icons.open_in_new_rounded : Icons.chevron_right_rounded,
+        size: isExternal ? 15 : 19,
+        color: isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
+      ),
     );
   }
 
@@ -392,6 +398,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(title: const Text('Sozlamalar')),
       body: ListenableBuilder(
         listenable:
@@ -405,7 +412,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               16,
               16,
               16,
-              MediaQuery.paddingOf(context).bottom + 24,
+              MediaQuery.viewPaddingOf(context).bottom + 24,
             ),
             physics: const BouncingScrollPhysics(),
             children: [
@@ -461,10 +468,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           : AppColors.textMutedLight,
                     ),
                   ),
-                  trailing: const Icon(
+                  trailing: Icon(
                     Icons.check_circle,
                     size: 18,
-                    color: AppColors.primary,
+                    color: AppColors.accent(isDark),
                   ),
                 ),
               ]),
@@ -494,6 +501,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   icon: Icons.block_rounded,
                   title: 'Bloklangan foydalanuvchilar',
                   subtitle: 'Bloklangan hisoblarni ko\'rish va boshqarish',
+                  isExternal: false,
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (_) =>
@@ -539,6 +547,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   subtitle: _isExporting
                       ? 'Tayyorlanmoqda...'
                       : 'Hisobingiz arxivi va postlaringizni yuklab olish',
+                  isExternal: false,
                   onTap: _isExporting ? () {} : _exportUserData,
                 ),
                 _linkTile(
@@ -571,11 +580,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ]),
               const SizedBox(height: 24),
-              OutlinedButton.icon(
+              TextButton.icon(
                 onPressed: _isDeleting ? null : _deleteAccount,
-                style: OutlinedButton.styleFrom(
+                style: TextButton.styleFrom(
+                  backgroundColor:
+                      AppColors.dangerSurface.withAlpha(isDark ? 65 : 26),
                   foregroundColor: AppColors.danger,
-                  side: const BorderSide(color: AppColors.danger),
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(AppTheme.radiusMd),
@@ -597,7 +607,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
               const SizedBox(height: 12),
-              OutlinedButton.icon(
+              TextButton.icon(
                 onPressed: () async {
                   final ok = await AppConfirmDialog.show(
                     context,
@@ -611,9 +621,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     widget.authController.logout();
                   }
                 },
-                style: OutlinedButton.styleFrom(
+                style: TextButton.styleFrom(
+                  backgroundColor:
+                      AppColors.dangerSurface.withAlpha(isDark ? 65 : 26),
                   foregroundColor: AppColors.danger,
-                  side: const BorderSide(color: AppColors.danger),
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(AppTheme.radiusMd),
@@ -646,10 +657,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _buildDividedCard(bool isDark, List<Widget> items) {
-    final borderColor = isDark ? AppColors.borderDark : AppColors.borderLight;
+    final hairlineColor = AppColors.hairline(isDark);
     final children = <Widget>[];
     for (var i = 0; i < items.length; i++) {
-      if (i > 0) children.add(Divider(color: borderColor, height: 1));
+      if (i > 0) {
+        children.add(
+          Divider(
+            color: hairlineColor,
+            height: AppSizes.borderHairline,
+            thickness: AppSizes.borderHairline,
+          ),
+        );
+      }
       children.add(items[i]);
     }
     return _buildCard(isDark, padding: EdgeInsets.zero, child: Column(children: children));
@@ -693,15 +712,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
       subtitle: Text(subtitle, style: const TextStyle(fontSize: 11.5)),
       trailing: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
         decoration: BoxDecoration(
-          color: isDark
-              ? AppColors.surfaceDarkElevated
-              : AppColors.surfaceLightElevated,
+          color: AppColors.inputSurface(isDark),
           borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: isDark ? AppColors.borderDark : AppColors.borderLight,
-          ),
         ),
         child: Text(
           'Tez orada',
@@ -733,13 +747,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     EdgeInsetsGeometry padding = const EdgeInsets.all(12),
   }) {
     return Material(
-      color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTheme.radiusCard),
-        side: BorderSide(
-          color: isDark ? AppColors.borderDark : AppColors.borderLight,
-        ),
-      ),
+      color: AppColors.cardSurface(isDark),
+      borderRadius: BorderRadius.circular(AppTheme.radiusCard),
       clipBehavior: Clip.antiAlias,
       child: Padding(
         padding: padding,
@@ -837,19 +846,14 @@ class _ThemeOptionTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(12),
-      side: BorderSide(
-        color: isSelected
-            ? AppColors.primary
-            : (isDark ? AppColors.borderDark : AppColors.borderLight),
-        width: isSelected ? 1.5 : 1,
-      ),
     );
+    final accent = AppColors.accent(isDark);
 
     return Expanded(
       child: Material(
         color: isSelected
-            ? (isDark ? AppColors.primarySurfaceDark : AppColors.primarySurface)
-            : (isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLightElevated),
+            ? AppColors.accentSurface(isDark)
+            : AppColors.inputSurface(isDark),
         shape: shape,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -863,8 +867,10 @@ class _ThemeOptionTile extends StatelessWidget {
                   icon,
                   size: 20,
                   color: isSelected
-                      ? AppColors.primary
-                      : (isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight),
+                      ? accent
+                      : (isDark
+                          ? AppColors.textSecondaryDark
+                          : AppColors.textSecondaryLight),
                 ),
                 const SizedBox(height: 6),
                 Text(
@@ -873,8 +879,10 @@ class _ThemeOptionTile extends StatelessWidget {
                     fontSize: 12,
                     fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
                     color: isSelected
-                        ? AppColors.primary
-                        : (isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight),
+                        ? accent
+                        : (isDark
+                            ? AppColors.textPrimaryDark
+                            : AppColors.textPrimaryLight),
                   ),
                 ),
               ],

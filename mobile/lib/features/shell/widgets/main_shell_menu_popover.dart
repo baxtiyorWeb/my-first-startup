@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
-import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/theme_controller.dart';
 import '../../../core/widgets/app_avatar.dart';
 import '../../../core/widgets/confirm_dialog.dart';
@@ -12,8 +12,8 @@ import '../../feed/data/feed_controller.dart';
 import '../../feed/models/author.dart';
 import '../../settings/presentation/settings_screen.dart';
 
-/// Anchored iOS 27-style Liquid Glass popover menu opened from the top-right
-/// AppBar menu button, replacing the full-height side drawer.
+/// Clean borderless minimalist popover menu opened from the top-right AppBar
+/// menu button.
 class MainShellMenuPopover extends StatelessWidget {
   final AuthController authController;
   final FeedController feedController;
@@ -21,6 +21,7 @@ class MainShellMenuPopover extends StatelessWidget {
   final NavigatorState rootNavigator;
   final ValueChanged<int> onSelectTab;
   final VoidCallback onOpenPricing;
+  final VoidCallback? onOpenCommunity;
   final ValueChanged<String> onOpenPostDetail;
   final ValueChanged<Author> onOpenAuthorProfile;
   final double menuWidth;
@@ -34,6 +35,7 @@ class MainShellMenuPopover extends StatelessWidget {
     required this.rootNavigator,
     required this.onSelectTab,
     required this.onOpenPricing,
+    this.onOpenCommunity,
     required this.onOpenPostDetail,
     required this.onOpenAuthorProfile,
     required this.menuWidth,
@@ -42,22 +44,20 @@ class MainShellMenuPopover extends StatelessWidget {
 
   static const List<BoxShadow> _lightShadows = [
     BoxShadow(
-      color: Color(0x18000000),
-      blurRadius: 24,
-      offset: Offset(0, 10),
-    ),
-  ];
-
-  static const List<BoxShadow> _darkShadows = [
-    BoxShadow(
-      color: Color(0x4E000000),
+      color: Color(0x180F172A),
       blurRadius: 28,
       offset: Offset(0, 12),
     ),
   ];
 
-  /// Opens the Liquid Glass menu popover anchored directly beneath the `≡`
-  /// button whose [anchorContext] was tapped.
+  static const List<BoxShadow> _darkShadows = [
+    BoxShadow(
+      color: Color(0x52000000),
+      blurRadius: 32,
+      offset: Offset(0, 14),
+    ),
+  ];
+
   static Future<void> show(
     BuildContext anchorContext, {
     required AuthController authController,
@@ -65,6 +65,7 @@ class MainShellMenuPopover extends StatelessWidget {
     required ThemeController themeController,
     required ValueChanged<int> onSelectTab,
     required VoidCallback onOpenPricing,
+    VoidCallback? onOpenCommunity,
     required ValueChanged<String> onOpenPostDetail,
     required ValueChanged<Author> onOpenAuthorProfile,
   }) async {
@@ -89,7 +90,7 @@ class MainShellMenuPopover extends StatelessWidget {
     final double maxAvailableHeight =
         (screenSize.height - viewPadding.bottom - minTop - 20.0)
             .clamp(220.0, screenSize.height);
-    final double top = (buttonRect.bottom + 4.0).clamp(
+    final double top = (buttonRect.bottom + 8.0).clamp(
       minTop,
       (screenSize.height - viewPadding.bottom - 260.0)
           .clamp(minTop, screenSize.height),
@@ -102,13 +103,14 @@ class MainShellMenuPopover extends StatelessWidget {
         (buttonRect.center.dx - left).clamp(28.0, menuWidth - 28.0);
     final double scaleOriginX =
         ((caretCenterX / menuWidth) * 2.0 - 1.0).clamp(-1.0, 1.0);
+    final bool reduceMotion = MediaQuery.disableAnimationsOf(anchorContext);
 
     await showGeneralDialog<void>(
       context: anchorContext,
       barrierDismissible: true,
       barrierLabel: 'Menyuni yopish',
       barrierColor: Colors.black.withValues(alpha: 0.16),
-      transitionDuration: const Duration(milliseconds: 260),
+      transitionDuration: reduceMotion ? Duration.zero : AppDurations.normal,
       pageBuilder: (ctx, animation, _) {
         return Stack(
           children: [
@@ -118,90 +120,65 @@ class MainShellMenuPopover extends StatelessWidget {
               child: AnimatedBuilder(
                 animation: animation,
                 builder: (context, popoverBody) {
+                  if (reduceMotion || animation.status == AnimationStatus.completed) {
+                    return ListenableBuilder(
+                      listenable: themeController,
+                      builder: (innerCtx, _) {
+                        final bool isDark =
+                            Theme.of(innerCtx).brightness == Brightness.dark;
+                        final surfaceBg = isDark
+                            ? AppColors.surfaceDarkElevated
+                            : Colors.white;
+
+                        return Container(
+                          decoration: BoxDecoration(
+                            color: surfaceBg,
+                            borderRadius: BorderRadius.circular(22),
+                            boxShadow: isDark ? _darkShadows : _lightShadows,
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: popoverBody!,
+                        );
+                      },
+                    );
+                  }
                   final double t = animation.value;
-                  final double visibility = Curves.easeOutCubic.transform(t);
+                  final double opacity = Curves.easeOutCubic.transform(t);
                   final Curve scaleCurve =
                       animation.status == AnimationStatus.reverse
                           ? Curves.easeInCubic
-                          : Curves.easeOutBack;
-                  final double scale = 0.88 + 0.12 * scaleCurve.transform(t);
-                  final double dy =
-                      -10.0 * (1.0 - Curves.easeOutCubic.transform(t));
+                          : Curves.easeOutCubic;
+                  final double scale = 0.90 + 0.10 * scaleCurve.transform(t);
+                  final double dy = -8.0 * (1.0 - opacity);
 
-                  return Transform.translate(
-                    offset: Offset(0, dy),
-                    child: Transform.scale(
-                      scale: scale,
-                      alignment: Alignment(scaleOriginX, -1.0),
-                      child: ListenableBuilder(
-                        listenable: Listenable.merge([
-                          authController,
-                          themeController,
-                        ]),
-                        builder: (innerCtx, _) {
-                          final bool isDark =
-                              Theme.of(innerCtx).brightness == Brightness.dark;
-                          final Brightness brightness =
-                              isDark ? Brightness.dark : Brightness.light;
+                  return Opacity(
+                    opacity: opacity,
+                    child: Transform.translate(
+                      offset: Offset(0, dy),
+                      child: Transform.scale(
+                        scale: scale,
+                        alignment: Alignment(scaleOriginX, -1.0),
+                        child: ListenableBuilder(
+                          listenable: themeController,
+                          builder: (innerCtx, _) {
+                            final bool isDark =
+                                Theme.of(innerCtx).brightness == Brightness.dark;
+                            final surfaceBg = isDark
+                                ? AppColors.surfaceDarkElevated
+                                : Colors.white;
 
-                          return Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Padding(
-                                padding: EdgeInsets.only(
-                                  left: caretCenterX - 8.0,
-                                ),
-                                child: Opacity(
-                                  opacity: visibility,
-                                  child: CustomPaint(
-                                    size: const Size(16, 7),
-                                    painter: _PopoverCaretPainter(
-                                      fillColor: isDark
-                                          ? const Color(0xD821282C)
-                                          : const Color(0xEBFFFFFF),
-                                      borderColor: isDark
-                                          ? Colors.white.withValues(alpha: 0.12)
-                                          : Colors.black
-                                              .withValues(alpha: 0.06),
-                                    ),
-                                  ),
-                                ),
+                            return Container(
+                              decoration: BoxDecoration(
+                                color: surfaceBg,
+                                borderRadius: BorderRadius.circular(22),
+                                boxShadow:
+                                    isDark ? _darkShadows : _lightShadows,
                               ),
-                              LiquidGlassLayer(
-                                settings: LiquidGlassSettings.ios27Regular(
-                                  brightness: brightness,
-                                  tintAmount: isDark ? 0.66 : 0.62,
-                                ).copyWith(
-                                  highlight: isDark ? 0.20 : 0.24,
-                                  refractionHeight: 11.0,
-                                  refractionAmount: 20.0,
-                                  contourStrength: isDark ? 0.50 : 0.28,
-                                ),
-                                defaultAppearance:
-                                    LiquidGlassAppearance.ios27Regular(
-                                  brightness: brightness,
-                                ),
-                                child: LiquidGlassVisibility(
-                                  visibility: visibility,
-                                  child: LiquidStretch(
-                                    interactionScale: 1.012,
-                                    stretch: 0.14,
-                                    resistance: 0.18,
-                                    child: LiquidGlass(
-                                      shape: const LiquidRoundedSuperellipse(
-                                        borderRadius: 24,
-                                      ),
-                                      shadows:
-                                          isDark ? _darkShadows : _lightShadows,
-                                      child: popoverBody!,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          );
-                        },
+                              clipBehavior: Clip.antiAlias,
+                              child: popoverBody!,
+                            );
+                          },
+                        ),
                       ),
                     ),
                   );
@@ -213,6 +190,7 @@ class MainShellMenuPopover extends StatelessWidget {
                   rootNavigator: rootNavigator,
                   onSelectTab: onSelectTab,
                   onOpenPricing: onOpenPricing,
+                  onOpenCommunity: onOpenCommunity,
                   onOpenPostDetail: onOpenPostDetail,
                   onOpenAuthorProfile: onOpenAuthorProfile,
                   menuWidth: menuWidth,
@@ -230,9 +208,7 @@ class MainShellMenuPopover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    final Color dividerColor = isDark
-        ? Colors.white.withValues(alpha: 0.10)
-        : Colors.black.withValues(alpha: 0.07);
+    final Color dividerColor = AppColors.hairline(isDark);
     final Color primaryText =
         isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight;
     final Color mutedText =
@@ -255,7 +231,7 @@ class MainShellMenuPopover extends StatelessWidget {
               final user = authController.currentUser;
 
               return SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+                padding: const EdgeInsets.all(10),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -269,14 +245,14 @@ class MainShellMenuPopover extends StatelessWidget {
                         onSelectTab(3);
                       },
                       child: Padding(
-                        padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+                        padding: const EdgeInsets.fromLTRB(6, 6, 6, 10),
                         child: Row(
                           children: [
                             AppAvatar(
                               imageUrl: user.avatarUrl,
                               name: user.name,
                               size: 42,
-                              isOnline: true,
+                              isOnline: user.showOnlineStatus,
                             ),
                             const SizedBox(width: 11),
                             Expanded(
@@ -317,7 +293,11 @@ class MainShellMenuPopover extends StatelessWidget {
                       ),
                     ),
 
-                    Divider(height: 1, thickness: 0.7, color: dividerColor),
+                    Divider(
+                      height: 1,
+                      thickness: AppSizes.borderHairline,
+                      color: dividerColor,
+                    ),
                     const SizedBox(height: 6),
 
                     // 2. Core Menu Items
@@ -343,6 +323,20 @@ class MainShellMenuPopover extends StatelessWidget {
                         });
                       },
                     ),
+                    if (onOpenCommunity != null)
+                      _PopoverMenuItem(
+                        icon: Icons.groups_outlined,
+                        label: 'Hamjamiyat',
+                        textColor: primaryText,
+                        chevronColor: chevronColor,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          Navigator.of(ctx).pop();
+                          WidgetsBinding.instance.addPostFrameCallback(
+                            (_) => onOpenCommunity!(),
+                          );
+                        },
+                      ),
                     _PopoverMenuItem(
                       icon: Icons.code_rounded,
                       label: 'Qo\'llanmalar (Cheat Sheets)',
@@ -567,14 +561,16 @@ class _PillSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final animDuration =
+        MediaQuery.disableAnimationsOf(context) ? Duration.zero : AppDurations.normal;
     final trackColor = value
-        ? AppColors.primary
+        ? (isDark ? AppColors.primary : AppColors.primaryActive)
         : (isDark
-            ? Colors.white.withValues(alpha: 0.22)
-            : const Color(0xFFD6DCE3));
+            ? AppColors.surfaceDarkSubtle
+            : AppColors.surfaceLightSubtle);
 
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
+      duration: animDuration,
       curve: Curves.easeOutCubic,
       width: 44,
       height: 26,
@@ -584,71 +580,18 @@ class _PillSwitch extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
       ),
       child: AnimatedAlign(
-        duration: const Duration(milliseconds: 200),
+        duration: animDuration,
         curve: Curves.easeOutCubic,
         alignment: value ? Alignment.centerRight : Alignment.centerLeft,
         child: Container(
           width: 21,
           height: 21,
-          decoration: BoxDecoration(
+          decoration: const BoxDecoration(
             color: Colors.white,
             shape: BoxShape.circle,
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.16),
-                blurRadius: 4,
-                offset: const Offset(0, 1.5),
-              ),
-            ],
           ),
         ),
       ),
     );
   }
-}
-
-class _PopoverCaretPainter extends CustomPainter {
-  final Color fillColor;
-  final Color borderColor;
-
-  const _PopoverCaretPainter({
-    required this.fillColor,
-    required this.borderColor,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final path = Path()
-      ..moveTo(0, size.height)
-      ..lineTo(size.width * 0.5 - 1.2, 1.0)
-      ..quadraticBezierTo(size.width * 0.5, 0, size.width * 0.5 + 1.2, 1.0)
-      ..lineTo(size.width, size.height)
-      ..close();
-
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = fillColor
-        ..style = PaintingStyle.fill,
-    );
-
-    final edgePath = Path()
-      ..moveTo(0, size.height)
-      ..lineTo(size.width * 0.5 - 1.2, 1.0)
-      ..quadraticBezierTo(size.width * 0.5, 0, size.width * 0.5 + 1.2, 1.0)
-      ..lineTo(size.width, size.height);
-
-    canvas.drawPath(
-      edgePath,
-      Paint()
-        ..color = borderColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.8,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_PopoverCaretPainter oldDelegate) =>
-      oldDelegate.fillColor != fillColor ||
-      oldDelegate.borderColor != borderColor;
 }

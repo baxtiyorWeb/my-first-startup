@@ -19,8 +19,12 @@ class CheatSheetsScreen extends StatefulWidget {
 class _CheatSheetsScreenState extends State<CheatSheetsScreen> {
   final TextEditingController _searchController = TextEditingController();
   final ValueNotifier<String> _queryNotifier = ValueNotifier<String>('');
-  String _selectedCategory = 'Barchasi';
+  final ValueNotifier<String> _categoryNotifier =
+      ValueNotifier<String>('Barchasi');
   bool _isOpeningDetail = false;
+  String? _cachedQuery;
+  String? _cachedCategory;
+  List<CheatSheet> _cachedFiltered = CheatSheetsData.list;
 
   static const List<String> _categories = [
     'Barchasi',
@@ -32,8 +36,29 @@ class _CheatSheetsScreenState extends State<CheatSheetsScreen> {
   @override
   void dispose() {
     _queryNotifier.dispose();
+    _categoryNotifier.dispose();
     _searchController.dispose();
     super.dispose();
+  }
+
+  List<CheatSheet> _resolveFiltered(String q, String category) {
+    if (_cachedQuery == q && _cachedCategory == category) {
+      return _cachedFiltered;
+    }
+    final filtered = CheatSheetsData.list.where((sheet) {
+      final matchesCat = category == 'Barchasi' || sheet.category == category;
+      final matchesSearch = q.isEmpty ||
+          sheet.title.toLowerCase().contains(q) ||
+          sheet.shortDescription.toLowerCase().contains(q) ||
+          sheet.sections.any((s) => s.commands.any((c) =>
+              c.command.toLowerCase().contains(q) ||
+              c.description.toLowerCase().contains(q)));
+      return matchesCat && matchesSearch;
+    }).toList(growable: false);
+    _cachedQuery = q;
+    _cachedCategory = category;
+    _cachedFiltered = filtered;
+    return filtered;
   }
 
   void _clearSearch() {
@@ -48,14 +73,7 @@ class _CheatSheetsScreenState extends State<CheatSheetsScreen> {
     return Scaffold(
       resizeToAvoidBottomInset: false,
       appBar: AppBar(
-        title: Text(
-          'Qo\'llanmalar & Cheat Sheet',
-          style: AppTypography.heading3.copyWith(
-            fontWeight: FontWeight.w800,
-            color:
-                isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
-          ),
-        ),
+        title: const Text('Qo\'llanmalar & Cheat Sheet'),
       ),
       body: Column(
         children: [
@@ -85,9 +103,6 @@ class _CheatSheetsScreenState extends State<CheatSheetsScreen> {
                   },
                 ),
                 isDense: true,
-                filled: true,
-                fillColor:
-                    isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
                 contentPadding: const EdgeInsets.symmetric(
                   horizontal: 16,
                   vertical: 12,
@@ -99,35 +114,32 @@ class _CheatSheetsScreenState extends State<CheatSheetsScreen> {
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: Row(
-              children: _categories.map((cat) {
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: BadgeChip(
-                    label: cat,
-                    isSelected: _selectedCategory == cat,
-                    onTap: () => setState(() => _selectedCategory = cat),
-                  ),
+            child: ValueListenableBuilder<String>(
+              valueListenable: _categoryNotifier,
+              builder: (context, selectedCategory, _) {
+                return Row(
+                  children: _categories.map((cat) {
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: BadgeChip(
+                        label: cat,
+                        isSelected: selectedCategory == cat,
+                        onTap: () => _categoryNotifier.value = cat,
+                      ),
+                    );
+                  }).toList(growable: false),
                 );
-              }).toList(),
+              },
             ),
           ),
           const SizedBox(height: 8),
           Expanded(
-            child: ValueListenableBuilder<String>(
-              valueListenable: _queryNotifier,
-              builder: (context, q, _) {
-                final filtered = CheatSheetsData.list.where((sheet) {
-                  final matchesCat = _selectedCategory == 'Barchasi' ||
-                      sheet.category == _selectedCategory;
-                  final matchesSearch = q.isEmpty ||
-                      sheet.title.toLowerCase().contains(q) ||
-                      sheet.shortDescription.toLowerCase().contains(q) ||
-                      sheet.sections.any((s) => s.commands.any((c) =>
-                          c.command.toLowerCase().contains(q) ||
-                          c.description.toLowerCase().contains(q)));
-                  return matchesCat && matchesSearch;
-                }).toList();
+            child: ListenableBuilder(
+              listenable: Listenable.merge([_queryNotifier, _categoryNotifier]),
+              builder: (context, _) {
+                final q = _queryNotifier.value;
+                final selectedCategory = _categoryNotifier.value;
+                final filtered = _resolveFiltered(q, selectedCategory);
 
                 if (filtered.isEmpty) {
                   return EmptyStateWidget(
@@ -138,8 +150,8 @@ class _CheatSheetsScreenState extends State<CheatSheetsScreen> {
                     actionText: 'Tozalash',
                     onAction: () {
                       _clearSearch();
-                      if (_selectedCategory != 'Barchasi') {
-                        setState(() => _selectedCategory = 'Barchasi');
+                      if (_categoryNotifier.value != 'Barchasi') {
+                        _categoryNotifier.value = 'Barchasi';
                       }
                     },
                   );
@@ -150,6 +162,7 @@ class _CheatSheetsScreenState extends State<CheatSheetsScreen> {
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
                   physics: const BouncingScrollPhysics(),
+                  addAutomaticKeepAlives: false,
                   itemCount: filtered.length + 1,
                   itemBuilder: (context, index) {
                     if (index == filtered.length) {
@@ -170,14 +183,12 @@ class _CheatSheetsScreenState extends State<CheatSheetsScreen> {
   }
 
   Widget _buildSheetCard(BuildContext context, CheatSheet item, bool isDark) {
+    final accent = AppColors.accent(isDark);
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+        color: AppColors.cardSurface(isDark),
         borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-        border: Border.all(
-          color: isDark ? AppColors.borderDark : AppColors.borderLight,
-        ),
       ),
       child: Material(
         color: Colors.transparent,
@@ -207,14 +218,12 @@ class _CheatSheetsScreenState extends State<CheatSheetsScreen> {
                       width: 40,
                       height: 40,
                       decoration: BoxDecoration(
-                        color: isDark
-                            ? AppColors.primarySurfaceDark
-                            : AppColors.primarySurface,
+                        color: AppColors.accentSurface(isDark),
                         borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                       ),
                       child: Icon(
                         _iconForKey(item.icon),
-                        color: AppColors.primary,
+                        color: accent,
                         size: 22,
                       ),
                     ),
@@ -235,7 +244,7 @@ class _CheatSheetsScreenState extends State<CheatSheetsScreen> {
                           Text(
                             item.category,
                             style: AppTypography.caption.copyWith(
-                              color: AppColors.primary,
+                              color: accent,
                               fontWeight: FontWeight.w600,
                             ),
                           ),

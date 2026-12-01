@@ -1,6 +1,4 @@
-/// Geters Unified Design System Tokens (Mobile ↔ Web 1:1 parity).
-///
-/// Mirrors `web/lib/design-tokens.ts` and `web/app/globals.css`.
+/// Geters Unified Design System Tokens (Mobile <-> Web parity).
 abstract class AppSpacing {
   static const double s1 = 4.0;
   static const double s2 = 8.0;
@@ -31,7 +29,7 @@ abstract class AppSizes {
 
   // Input heights
   static const double inputSm = 36.0;
-  static const double inputMd = 42.0;
+  static const double inputMd = 44.0;
   static const double inputLg = 48.0;
 
   // Icon sizes
@@ -48,7 +46,13 @@ abstract class AppSizes {
   static const double avatarLg = 44.0;
   static const double avatarXl = 72.0;
 
-  // Border widths
-  static const double borderHairline = 1.0;
+  // Hairlines & active focus strokes
+  static const double borderHairline = 0.7;
   static const double borderFocused = 1.5;
+}
+
+abstract class AppDurations {
+  static const Duration fast = Duration(milliseconds: 140);
+  static const Duration normal = Duration(milliseconds: 220);
+  static const Duration slow = Duration(milliseconds: 300);
 }

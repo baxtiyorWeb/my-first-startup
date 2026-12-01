@@ -15,6 +15,7 @@ import {
 import { successResponse, errorResponse } from "@/server/common/response";
 import { AppError } from "@/server/common/errors";
 import { checkRateLimit } from "@/server/common/rate-limiter";
+import { getClientIp } from "@/server/common/security";
 
 const GenericWebhookSchema = z.object({
   transactionId: z.string().uuid(),
@@ -22,14 +23,6 @@ const GenericWebhookSchema = z.object({
   status: z.enum(["succeeded", "failed", "refunded"]),
   paidAmount: z.number().int().min(0).optional(),
 });
-
-function clientIp(req: NextRequest): string {
-  return (
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    req.headers.get("x-real-ip")?.trim() ||
-    "unknown"
-  );
-}
 
 /**
  * Handles both inPAY callback shapes:
@@ -66,9 +59,12 @@ async function handleInpayNotification(
     return successResponse({ ignored: true, type: notification.eventType });
   }
 
+  // CRITICAL: For unsigned callbacks, never trust caller-supplied metadata.transaction_id;
+  // resolve the transaction strictly from our own stored provider orderId binding.
+  const isCryptographicallySigned = v2Valid || bodyValid;
   const transactionId =
-    notification.metadataTransactionId ??
-    (await findTransactionIdByProviderPayment(notification.orderId));
+    (await findTransactionIdByProviderPayment(notification.orderId)) ??
+    (isCryptographicallySigned ? notification.metadataTransactionId : null);
 
   if (!transactionId) {
     console.error("[inpay-webhook] matching transaction not found", {
@@ -114,7 +110,7 @@ async function handleInpayNotification(
 export async function POST(req: NextRequest) {
   try {
     // inPAY retries failed deliveries, so allow a generous but bounded budget.
-    const limit = checkRateLimit(`payment-webhook:${clientIp(req)}`, 240, 60);
+    const limit = checkRateLimit(`payment-webhook:${getClientIp(req)}`, 240, 60);
     if (!limit.allowed) {
       throw AppError.rateLimited("To'lov webhook so'rovlari limiti oshib ketdi");
     }

@@ -4,10 +4,11 @@ import { requireAuth } from "@/server/common/auth-guard";
 import { successResponse, errorResponse } from "@/server/common/response";
 import { AppError } from "@/server/common/errors";
 import { db } from "@/server/db";
-import { users } from "@/server/db/schema";
-import { eq } from "drizzle-orm";
+import { users, userSessions } from "@/server/db/schema";
+import { and, eq, ne } from "drizzle-orm";
 import { hashPassword, verifyPassword } from "@/server/common/crypto";
 import { enforceRateLimit } from "@/server/common/rate-limiter";
+import { invalidateAuthCache } from "@/server/common/server-cache";
 
 const PasswordSchema = z.object({
   currentPassword: z.string().optional(),
@@ -74,13 +75,31 @@ export async function POST(req: NextRequest) {
     // Cryptographically hash the new password using scrypt with random salt
     const secureHashedPassword = await hashPassword(newPassword);
 
-    await db
-      .update(users)
-      .set({
-        passwordHash: secureHashedPassword,
-        updatedAt: new Date(),
-      })
-      .where(eq(users.id, authUser.userId));
+    await db.transaction(async (tx) => {
+      await tx
+        .update(users)
+        .set({
+          passwordHash: secureHashedPassword,
+          updatedAt: new Date(),
+        })
+        .where(eq(users.id, authUser.userId));
+
+      // Revoke all other active sessions on password change
+      if (authUser.sessionId) {
+        await tx
+          .delete(userSessions)
+          .where(
+            and(
+              eq(userSessions.userId, authUser.userId),
+              ne(userSessions.id, authUser.sessionId)
+            )
+          );
+      } else {
+        await tx.delete(userSessions).where(eq(userSessions.userId, authUser.userId));
+      }
+    });
+
+    invalidateAuthCache(authUser.userId);
 
     return successResponse({ message: "Parol muvaffaqiyatli saqlandi" });
   } catch (error) {

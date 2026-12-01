@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/date_formatter.dart';
 import '../../../core/widgets/app_avatar.dart';
@@ -23,12 +24,20 @@ class NotificationsScreen extends StatefulWidget {
 }
 
 class _NotificationsScreenState extends State<NotificationsScreen> {
-  String _activeFilter = 'all';
-  bool _isMarkingAll = false;
+  final ValueNotifier<String> _activeFilterNotifier =
+      ValueNotifier<String>('all');
+  final ValueNotifier<bool> _isMarkingAllNotifier = ValueNotifier<bool>(false);
+
+  @override
+  void dispose() {
+    _activeFilterNotifier.dispose();
+    _isMarkingAllNotifier.dispose();
+    super.dispose();
+  }
 
   Future<void> _handleMarkAllAsRead() async {
-    if (_isMarkingAll) return;
-    setState(() => _isMarkingAll = true);
+    if (_isMarkingAllNotifier.value) return;
+    _isMarkingAllNotifier.value = true;
     final messenger = ScaffoldMessenger.of(context);
     try {
       await widget.controller.markAllAsRead();
@@ -54,9 +63,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         );
     } finally {
       if (mounted) {
-        setState(() => _isMarkingAll = false);
-      } else {
-        _isMarkingAll = false;
+        _isMarkingAllNotifier.value = false;
       }
     }
   }
@@ -96,23 +103,21 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
-        title: Text(
-          'Bildirishnomalar',
-          style: AppTypography.heading3.copyWith(
-            fontWeight: FontWeight.w800,
-            color:
-                isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
-          ),
-        ),
+        title: const Text('Bildirishnomalar'),
         actions: [
           ListenableBuilder(
-            listenable: widget.controller,
+            listenable: Listenable.merge([
+              widget.controller,
+              _isMarkingAllNotifier,
+            ]),
             builder: (context, _) {
               final hasUnread = widget.controller.unreadCount > 0;
               return TextButton.icon(
-                onPressed:
-                    hasUnread && !_isMarkingAll ? _handleMarkAllAsRead : null,
+                onPressed: hasUnread && !_isMarkingAllNotifier.value
+                    ? _handleMarkAllAsRead
+                    : null,
                 icon: const Icon(Icons.done_all, size: 16),
                 label: const Text('O\'qildi'),
               );
@@ -121,41 +126,45 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         ],
       ),
       body: ListenableBuilder(
-        listenable: widget.controller,
+        listenable: Listenable.merge([
+          widget.controller,
+          _activeFilterNotifier,
+        ]),
         builder: (context, _) {
           final allItems = widget.controller.items;
-          final displayedItems = _activeFilter == 'unread'
-              ? allItems.where((i) => !i.isRead).toList()
+          final activeFilter = _activeFilterNotifier.value;
+          final displayedItems = activeFilter == 'unread'
+              ? allItems.where((i) => !i.isRead).toList(growable: false)
               : allItems;
 
           return Column(
             children: [
-              Container(
+              Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
                   vertical: 10,
                 ),
-                color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
                 child: Row(
                   children: [
                     BadgeChip(
                       label: 'Barchasi (${allItems.length})',
-                      isSelected: _activeFilter == 'all',
-                      onTap: () => setState(() => _activeFilter = 'all'),
+                      isSelected: activeFilter == 'all',
+                      onTap: () => _activeFilterNotifier.value = 'all',
                     ),
                     const SizedBox(width: 8),
                     BadgeChip(
                       label:
                           'O\'qilmaganlar (${widget.controller.unreadCount})',
-                      isSelected: _activeFilter == 'unread',
-                      onTap: () => setState(() => _activeFilter = 'unread'),
+                      isSelected: activeFilter == 'unread',
+                      onTap: () => _activeFilterNotifier.value = 'unread',
                     ),
                   ],
                 ),
               ),
               Divider(
-                color: isDark ? AppColors.borderDark : AppColors.borderLight,
-                height: 1,
+                color: AppColors.hairline(isDark),
+                height: AppSizes.borderHairline,
+                thickness: AppSizes.borderHairline,
               ),
               Expanded(
                 child: widget.controller.isLoading
@@ -190,30 +199,33 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                 0,
                                 8,
                                 0,
-                                MediaQuery.paddingOf(context).bottom + 24,
+                                MediaQuery.viewPaddingOf(context).bottom + 24,
                               ),
                               physics: const AlwaysScrollableScrollPhysics(
                                 parent: BouncingScrollPhysics(),
                               ),
+                              addAutomaticKeepAlives: false,
                               itemCount: displayedItems.length,
                               separatorBuilder: (_, _) => Divider(
-                                color: isDark
-                                    ? AppColors.borderDark
-                                    : AppColors.borderLight,
-                                height: 1,
+                                color: AppColors.hairline(isDark),
+                                height: AppSizes.borderHairline,
+                                thickness: AppSizes.borderHairline,
                               ),
                               itemBuilder: (context, index) {
                                 final item = displayedItems[index];
                                 final icon = _getTypeIcon(item.type);
                                 final iconColor = _getTypeColor(item.type);
+                                final rowBg = !item.isRead
+                                    ? AppColors.accentSurface(isDark)
+                                        .withAlpha(isDark ? 150 : 180)
+                                    : (isDark
+                                        ? AppColors.backgroundDark
+                                        : AppColors.backgroundLight);
 
                                 return Material(
                                   color: !item.isRead
-                                      ? (isDark
-                                          ? AppColors.primarySurfaceDark
-                                              .withAlpha(110)
-                                          : AppColors.primarySurface
-                                              .withAlpha(120))
+                                      ? AppColors.accentSurface(isDark)
+                                          .withAlpha(isDark ? 150 : 180)
                                       : Colors.transparent,
                                   child: InkWell(
                                     onTap: () {
@@ -245,9 +257,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                                 padding:
                                                     const EdgeInsets.all(2),
                                                 decoration: BoxDecoration(
-                                                  color: isDark
-                                                      ? AppColors.surfaceDark
-                                                      : AppColors.surfaceLight,
+                                                  color: rowBg,
                                                   shape: BoxShape.circle,
                                                 ),
                                                 child: Container(
@@ -260,7 +270,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                                   child: Icon(
                                                     icon,
                                                     size: 10,
-                                                    color: AppColors.onPrimary,
+                                                    color: Colors.white,
                                                   ),
                                                 ),
                                               ),
@@ -331,8 +341,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                             margin: const EdgeInsets.only(top: 6),
                                             width: 8,
                                             height: 8,
-                                            decoration: const BoxDecoration(
-                                              color: AppColors.primary,
+                                            decoration: BoxDecoration(
+                                              color: AppColors.accent(isDark),
                                               shape: BoxShape.circle,
                                             ),
                                           ),

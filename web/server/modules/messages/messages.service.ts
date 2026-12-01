@@ -272,7 +272,7 @@ export class MessagesService {
    * Get all active conversations for current user
    */
   public static async getUserConversations(currentUserId: string): Promise<ConversationDTO[]> {
-    // 1. Fetch user's active conversation memberships
+    // 1. Fetch user's active conversation memberships (bounded)
     const userMemberships = await db
       .select({
         conversationId: conversationParticipants.conversationId,
@@ -286,61 +286,83 @@ export class MessagesService {
           eq(conversationParticipants.userId, currentUserId),
           eq(conversationParticipants.isArchived, false)
         )
-      );
+      )
+      .limit(100);
 
     if (userMemberships.length === 0) return [];
 
     const convIds = userMemberships.map((m) => m.conversationId);
 
-    // 2. Fetch conversations data
-    const convRows = await db
-      .select()
-      .from(conversations)
-      .where(inArray(conversations.id, convIds))
-      .orderBy(desc(conversations.lastMessageAt));
-
-    // 3. Fetch peer participants for these conversations
-    const peerParticipants = await db
-      .select({
-        conversationId: conversationParticipants.conversationId,
-        user: {
-          id: users.id,
-          name: users.name,
-          handle: users.handle,
-          role: users.role,
-          avatarUrl: users.avatarUrl,
-          verified: users.verified,
-          showOnlineStatus: users.showOnlineStatus,
-        },
-      })
-      .from(conversationParticipants)
-      .innerJoin(users, eq(conversationParticipants.userId, users.id))
-      .where(
-        and(
-          inArray(conversationParticipants.conversationId, convIds),
-          ne(conversationParticipants.userId, currentUserId)
+    // 2. Fetch conversations, peers, and batched unread counts in parallel (eliminates N+1)
+    const [convRows, peerParticipants, unreadRows] = await Promise.all([
+      db
+        .select()
+        .from(conversations)
+        .where(inArray(conversations.id, convIds))
+        .orderBy(desc(conversations.lastMessageAt)),
+      db
+        .select({
+          conversationId: conversationParticipants.conversationId,
+          user: {
+            id: users.id,
+            name: users.name,
+            handle: users.handle,
+            role: users.role,
+            avatarUrl: users.avatarUrl,
+            verified: users.verified,
+            showOnlineStatus: users.showOnlineStatus,
+          },
+        })
+        .from(conversationParticipants)
+        .innerJoin(users, eq(conversationParticipants.userId, users.id))
+        .where(
+          and(
+            inArray(conversationParticipants.conversationId, convIds),
+            ne(conversationParticipants.userId, currentUserId)
+          )
+        ),
+      db
+        .select({
+          conversationId: messages.conversationId,
+          unread: sql<number>`count(*)::int`,
+        })
+        .from(messages)
+        .innerJoin(
+          conversationParticipants,
+          and(
+            eq(conversationParticipants.conversationId, messages.conversationId),
+            eq(conversationParticipants.userId, currentUserId)
+          )
         )
-      );
+        .where(
+          and(
+            inArray(messages.conversationId, convIds),
+            ne(messages.senderId, currentUserId),
+            sql`${messages.deletedAt} IS NULL`,
+            sql`(${conversationParticipants.lastReadAt} IS NULL OR ${messages.createdAt} > ${conversationParticipants.lastReadAt})`
+          )
+        )
+        .groupBy(messages.conversationId),
+    ]);
 
     const peerMap = new Map<string, (typeof peerParticipants)[0]["user"]>();
     for (const p of peerParticipants) {
       peerMap.set(p.conversationId, p.user);
     }
 
-    const membershipMap = new Map<string, (typeof userMemberships)[0]>();
-    for (const m of userMemberships) {
-      membershipMap.set(m.conversationId, m);
+    const unreadMap = new Map<string, number>();
+    for (const u of unreadRows) {
+      unreadMap.set(u.conversationId, Number(u.unread) || 0);
     }
 
-    // 4. Build ConversationDTO list with unread counts
+    // 3. Build ConversationDTO list
     const result: ConversationDTO[] = [];
 
     for (const conv of convRows) {
       const peer = peerMap.get(conv.id);
       if (!peer) continue;
 
-      const mem = membershipMap.get(conv.id);
-      const unreadCount = await this.getUnreadCount(conv.id, currentUserId, mem?.lastReadAt);
+      const unreadCount = unreadMap.get(conv.id) ?? 0;
 
       const isOnline = peer.showOnlineStatus ? realtimeHub.isUserOnline(peer.id) : false;
       const lastSeen = peer.showOnlineStatus
@@ -391,45 +413,36 @@ export class MessagesService {
     peerLastReadMessageId: string | null;
     hasMore: boolean;
   }> {
-    // 1. Authorize: user must belong to conversation
-    const [membership] = await db
-      .select()
-      .from(conversationParticipants)
-      .where(
-        and(
-          eq(conversationParticipants.conversationId, conversationId),
-          eq(conversationParticipants.userId, currentUserId)
-        )
-      )
-      .limit(1);
+    const safeLimit = Math.min(Math.max(limit, 1), 100);
 
-    if (!membership) {
-      throw AppError.forbidden("Suhbatga kirish huquqingiz yo'q");
-    }
-
-    // 2. Fetch peer read state
-    const [peerMembership] = await db
+    // 1. Fetch conversation participants (checks membership and peer read state in 1 query)
+    const participants = await db
       .select({
+        userId: conversationParticipants.userId,
         lastReadAt: conversationParticipants.lastReadAt,
         lastReadMessageId: conversationParticipants.lastReadMessageId,
       })
       .from(conversationParticipants)
-      .where(
-        and(
-          eq(conversationParticipants.conversationId, conversationId),
-          ne(conversationParticipants.userId, currentUserId)
-        )
-      )
-      .limit(1);
+      .where(eq(conversationParticipants.conversationId, conversationId));
 
-    // 3. Query messages backward from cursor
+    const membership = participants.find((p) => p.userId === currentUserId);
+    if (!membership) {
+      throw AppError.forbidden("Suhbatga kirish huquqingiz yo'q");
+    }
+    const peerMembership = participants.find((p) => p.userId !== currentUserId);
+
+    // 2. Query messages backward from cursor
     const queryConditions = [
       eq(messages.conversationId, conversationId),
       sql`${messages.deletedAt} IS NULL`,
     ];
 
     if (cursor) {
-      queryConditions.push(lt(messages.createdAt, new Date(cursor)));
+      const parsedCursor = new Date(cursor);
+      if (Number.isNaN(parsedCursor.getTime())) {
+        throw AppError.badRequest("Noto'g'ri cursor parametri");
+      }
+      queryConditions.push(lt(messages.createdAt, parsedCursor));
     }
 
     const rows = await db
@@ -437,10 +450,10 @@ export class MessagesService {
       .from(messages)
       .where(and(...queryConditions))
       .orderBy(desc(messages.createdAt))
-      .limit(limit + 1);
+      .limit(safeLimit + 1);
 
-    const hasMore = rows.length > limit;
-    const items = hasMore ? rows.slice(0, limit) : rows;
+    const hasMore = rows.length > safeLimit;
+    const items = hasMore ? rows.slice(0, safeLimit) : rows;
 
     // Reverse to chronological order (oldest to newest)
     items.reverse();
@@ -478,8 +491,8 @@ export class MessagesService {
       mediaUrls?: string[];
     }
   ): Promise<MessageDTO> {
-    const { conversationId, clientMessageId, replyToId, messageType = "text", mediaUrls = [] } =
-      input;
+    const { conversationId, clientMessageId, replyToId, mediaUrls = [] } = input;
+    const messageType = input.messageType === "image" ? "image" : "text";
     const content = (input.content || "").trim();
 
     if (!content && mediaUrls.length === 0) {
@@ -488,6 +501,18 @@ export class MessagesService {
 
     if (content.length > 4000) {
       throw AppError.badRequest("Xabar uzunligi 4000 belgidan oshmasligi kerak");
+    }
+
+    // Verify replyToId belongs to the exact same conversation (prevents cross-conv IDOR)
+    if (replyToId) {
+      const [replyTarget] = await db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(and(eq(messages.id, replyToId), eq(messages.conversationId, conversationId)))
+        .limit(1);
+      if (!replyTarget) {
+        throw AppError.badRequest("Javob berilayotgan xabar ushbu suhbatda topilmadi");
+      }
     }
 
     // 1. Authorize: verify participation
@@ -662,13 +687,22 @@ export class MessagesService {
   }
 
   /**
-   * Mark a conversation as read by the current user
+   * Mark a conversation as read by the current user (requires participant membership)
    */
   public static async markConversationAsRead(
     currentUserId: string,
     conversationId: string,
     lastMessageId?: string
   ): Promise<void> {
+    const participants = await db
+      .select({ userId: conversationParticipants.userId })
+      .from(conversationParticipants)
+      .where(eq(conversationParticipants.conversationId, conversationId));
+
+    if (!participants.some((p) => p.userId === currentUserId)) {
+      throw AppError.forbidden("Suhbat a'zosi emassiz");
+    }
+
     const now = new Date();
 
     let resolvedLastMessageId = lastMessageId;
@@ -695,18 +729,7 @@ export class MessagesService {
         )
       );
 
-    // Find peer participants to broadcast read receipt
-    const participants = await db
-      .select({ userId: conversationParticipants.userId })
-      .from(conversationParticipants)
-      .where(
-        and(
-          eq(conversationParticipants.conversationId, conversationId),
-          ne(conversationParticipants.userId, currentUserId)
-        )
-      );
-
-    const peerIds = participants.map((p) => p.userId);
+    const peerIds = participants.filter((p) => p.userId !== currentUserId).map((p) => p.userId);
 
     realtimeHub.emitToUsers(peerIds, {
       type: "message:read",
@@ -720,7 +743,7 @@ export class MessagesService {
   }
 
   /**
-   * Set typing state
+   * Set typing state (requires participant membership)
    */
   public static async setTyping(
     currentUserId: string,
@@ -730,19 +753,18 @@ export class MessagesService {
     const participants = await db
       .select({ userId: conversationParticipants.userId })
       .from(conversationParticipants)
-      .where(
-        and(
-          eq(conversationParticipants.conversationId, conversationId),
-          sql`${conversationParticipants.userId} != ${currentUserId}`
-        )
-      );
+      .where(eq(conversationParticipants.conversationId, conversationId));
 
-    const peerIds = participants.map((p) => p.userId);
+    if (!participants.some((p) => p.userId === currentUserId)) {
+      throw AppError.forbidden("Suhbat a'zosi emassiz");
+    }
+
+    const peerIds = participants.filter((p) => p.userId !== currentUserId).map((p) => p.userId);
     realtimeHub.setTyping(conversationId, currentUserId, peerIds, isTyping);
   }
 
   /**
-   * Sync missed messages since a specific timestamp across all user conversations
+   * Sync missed messages since a specific timestamp across all user conversations (bounded)
    */
   public static async syncMissedMessages(
     currentUserId: string,
@@ -755,7 +777,8 @@ export class MessagesService {
     const memberships = await db
       .select({ conversationId: conversationParticipants.conversationId })
       .from(conversationParticipants)
-      .where(eq(conversationParticipants.userId, currentUserId));
+      .where(eq(conversationParticipants.userId, currentUserId))
+      .limit(100);
 
     if (memberships.length === 0) return [];
     const convIds = memberships.map((m) => m.conversationId);
@@ -770,7 +793,8 @@ export class MessagesService {
           sql`${messages.deletedAt} IS NULL`
         )
       )
-      .orderBy(messages.createdAt);
+      .orderBy(messages.createdAt)
+      .limit(200);
 
     return missed.map((m) => ({
       id: m.id,

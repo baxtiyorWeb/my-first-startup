@@ -1,17 +1,21 @@
 import type { NextConfig } from "next";
 
 const isProduction = process.env.NODE_ENV === "production";
+const includeSwaggerCdn = !isProduction || process.env.ENABLE_API_DOCS === "true";
 
 // Dev mode needs eval for fast refresh; production builds must not allow it.
+// Only allow unpkg.com in CSP when API docs are explicitly enabled.
 const scriptSrc = `'self' 'unsafe-inline'${
   isProduction ? "" : " 'unsafe-eval'"
-} https://cdn.onesignal.com https://onesignal.com https://unpkg.com`;
+} https://cdn.onesignal.com https://onesignal.com${includeSwaggerCdn ? " https://unpkg.com" : ""}`;
+
+const styleSrc = `'self' 'unsafe-inline'${includeSwaggerCdn ? " https://unpkg.com" : ""}`;
 
 const contentSecurityPolicy = [
   "default-src 'self'",
   `script-src ${scriptSrc}`,
   "worker-src 'self' blob: https://cdn.onesignal.com",
-  "style-src 'self' 'unsafe-inline' https://unpkg.com",
+  `style-src ${styleSrc}`,
   "img-src 'self' data: blob: https://*.b-cdn.net https://images.unsplash.com https://i.ytimg.com https://img.youtube.com https://lh3.googleusercontent.com https://*.onesignal.com https://cdn.onesignal.com",
   "media-src 'self' blob: https://*.b-cdn.net",
   "connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.b-cdn.net https://onesignal.com https://*.onesignal.com",
@@ -24,15 +28,15 @@ const contentSecurityPolicy = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
+  ...(process.env.NEXT_OUTPUT_STANDALONE === "true" ? { output: "standalone" as const } : {}),
   experimental: {
-    proxyClientMaxBodySize: "100mb",
+    proxyClientMaxBodySize: "55mb",
   },
   images: {
+    formats: ["image/avif", "image/webp"],
+    minimumCacheTTL: 86400,
     remotePatterns: [
-      {
-        protocol: "https",
-        hostname: "local-network.b-cdn.net",
-      },
       {
         protocol: "https",
         hostname: "*.b-cdn.net",
@@ -52,10 +56,6 @@ const nextConfig: NextConfig = {
       {
         protocol: "https",
         hostname: "*.googleusercontent.com",
-      },
-      {
-        protocol: "https",
-        hostname: "lh3.googleusercontent.com",
       },
     ],
   },

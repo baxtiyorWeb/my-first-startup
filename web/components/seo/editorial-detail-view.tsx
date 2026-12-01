@@ -33,6 +33,8 @@ import { VideoPlayerClient } from "./video-player-client";
 import { ContentCard } from "./content-card";
 import { DiscussionIsland } from "./discussion-island";
 import { UserAvatar } from "@/components/ui/user-avatar";
+import { isSafeHttpUrl, serializeJsonLd } from "@/lib/security/safe-output";
+import { sanitizeRichContent } from "@/server/common/sanitizer";
 
 interface EditorialDetailViewProps {
   item: PublicContentItem;
@@ -157,7 +159,14 @@ export function EditorialDetailView({
           locale: canonicalLocale,
         });
 
-  const { htmlWithIds, headings } = extractHeadingsAndInjectIds(item.content);
+  const safeCoverImageUrl =
+    item.coverImageUrl && isSafeHttpUrl(item.coverImageUrl, { allowRelative: true })
+      ? item.coverImageUrl
+      : null;
+
+  const { htmlWithIds, headings } = extractHeadingsAndInjectIds(
+    sanitizeRichContent(item.content)
+  );
 
   const dateFormatter = new Intl.DateTimeFormat(
     locale === "ru" ? "ru-RU" : locale === "en" ? "en-US" : "uz-UZ",
@@ -168,11 +177,11 @@ export function EditorialDetailView({
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#000000] text-slate-900 dark:text-slate-100">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbsSchema) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbsSchema) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(primarySchema) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(primarySchema) }}
       />
 
       <PublicNavbar />
@@ -283,19 +292,19 @@ export function EditorialDetailView({
                 videoUrl={item.videoUrl}
                 youtubeVideoId={item.youtubeVideoId}
                 bunnyVideoId={item.bunnyVideoId}
-                thumbnailUrl={item.coverImageUrl}
+                thumbnailUrl={safeCoverImageUrl}
                 chapters={item.videoChapters}
               />
-            ) : item.coverImageUrl ? (
+            ) : safeCoverImageUrl ? (
               <figure className="relative rounded-[20px] overflow-hidden border border-slate-200/90 dark:border-[#2f3336] bg-slate-100/80 dark:bg-[#0a0a0a] flex flex-col items-center justify-center">
                 {/* Ambient backdrop blur */}
                 <div
                   aria-hidden="true"
                   className="absolute inset-0 bg-center bg-cover blur-3xl opacity-25 dark:opacity-35 scale-110 pointer-events-none"
-                  style={{ backgroundImage: `url(${item.coverImageUrl})` }}
+                  style={{ backgroundImage: `url(${JSON.stringify(safeCoverImageUrl)})` }}
                 />
                 <a
-                  href={item.coverImageUrl}
+                  href={safeCoverImageUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="relative z-10 w-full flex items-center justify-center cursor-zoom-in group"
@@ -303,7 +312,7 @@ export function EditorialDetailView({
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={item.coverImageUrl}
+                    src={safeCoverImageUrl}
                     alt={item.coverImageAlt || item.title}
                     className="w-full h-auto max-h-[640px] object-contain rounded-[18px] transition-transform duration-200 group-hover:scale-[1.008] select-none"
                     loading="eager"

@@ -19,6 +19,7 @@ class TagsController extends ChangeNotifier {
   static const Duration _debounceDelay = Duration(milliseconds: 250);
 
   final TagsRepository _repository;
+  final bool _ownsRepository;
   final LocalCacheStore? _cacheStore;
 
   final LinkedHashMap<String, _CachedQueryEntry> _queryCache =
@@ -43,7 +44,8 @@ class TagsController extends ChangeNotifier {
   TagsController({
     TagsRepository? repository,
     this._cacheStore,
-  })  : _repository = repository ?? TagsRepositoryImpl();
+  })  : _ownsRepository = repository == null,
+        _repository = repository ?? TagsRepositoryImpl();
 
   ValueListenable<int> get trendingListenable => _trendingRevision;
   List<TagItem> get trendingTags => _trending;
@@ -81,6 +83,7 @@ class TagsController extends ChangeNotifier {
   Future<void> _doLoadTrending({bool forceRefresh = false}) async {
     if (_isLoadingTrending) return;
     _trendingError = null;
+    var returnedFromFreshCache = false;
 
     if (!forceRefresh && _trending.isEmpty && _cacheStore != null) {
       final cached = await _cacheStore.readJson(_trendingCacheKey);
@@ -89,7 +92,10 @@ class TagsController extends ChangeNotifier {
       if (cachedList.isNotEmpty) {
         _trending = cachedList;
         _notifyTrending();
-        if (cached != null && !cached.isStale) return;
+        if (cached != null && !cached.isStale) {
+          returnedFromFreshCache = true;
+          return;
+        }
       }
     }
 
@@ -118,11 +124,15 @@ class TagsController extends ChangeNotifier {
             : 'Teglarni yuklashda xatolik yuz berdi';
       }
     } finally {
-      if (!_disposed) {
+      if (!_disposed && !returnedFromFreshCache) {
         _isLoadingTrending = false;
         _notifyTrending();
       }
     }
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
   }
 
   void _notifyTrending() {
@@ -143,7 +153,7 @@ class TagsController extends ChangeNotifier {
       _searchSequence++;
       _isSearching = false;
       _suggestState = TagSuggestResponse.empty();
-      notifyListeners();
+      _notify();
       return;
     }
 
@@ -156,14 +166,14 @@ class TagsController extends ChangeNotifier {
       _queryCache[cacheKey] = cached;
       _suggestState = cached.response;
       _isSearching = false;
-      notifyListeners();
+      _notify();
       return;
     }
 
     final wasSearching = _isSearching;
     _isSearching = true;
     if (!wasSearching || !hadQuery || hadCreateError) {
-      notifyListeners();
+      _notify();
     }
 
     final seq = ++_searchSequence;
@@ -184,7 +194,7 @@ class TagsController extends ChangeNotifier {
     } finally {
       if (!_disposed && seq == _searchSequence) {
         _isSearching = false;
-        notifyListeners();
+        _notify();
       }
     }
   }
@@ -195,7 +205,7 @@ class TagsController extends ChangeNotifier {
 
     _isCreating = true;
     _createError = null;
-    notifyListeners();
+    _notify();
 
     try {
       final created = await _repository.createTag(candidate);
@@ -221,7 +231,7 @@ class TagsController extends ChangeNotifier {
     } finally {
       if (!_disposed) {
         _isCreating = false;
-        notifyListeners();
+        _notify();
       }
     }
   }
@@ -233,13 +243,13 @@ class TagsController extends ChangeNotifier {
     _suggestState = TagSuggestResponse.empty();
     _isSearching = false;
     _createError = null;
-    notifyListeners();
+    _notify();
   }
 
   void clearCreateError() {
     if (_createError == null) return;
     _createError = null;
-    notifyListeners();
+    _notify();
   }
 
   TagSuggestResponse _buildOfflineFallback(String query) {
@@ -297,6 +307,9 @@ class TagsController extends ChangeNotifier {
     _disposed = true;
     _debounceTimer?.cancel();
     _trendingRevision.dispose();
+    if (_ownsRepository && _repository is TagsRepositoryImpl) {
+      _repository.dispose();
+    }
     super.dispose();
   }
 }

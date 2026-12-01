@@ -19,7 +19,7 @@ class AppCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final defaultBg = isDark ? AppColors.surfaceDark : AppColors.surfaceLight;
+    final defaultBg = AppColors.cardSurface(isDark);
 
     final body = Padding(
       padding: padding,

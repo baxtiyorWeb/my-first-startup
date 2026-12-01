@@ -11,20 +11,17 @@ class FeedLoadingSkeleton extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final cardColor = isDark ? AppColors.surfaceDark : AppColors.surfaceLight;
-    final boneColor =
-        isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLightElevated;
-    final borderColor = isDark ? AppColors.borderDark : AppColors.borderLight;
+    final boneColor = AppColors.cardSurface(isDark);
+    final hairline = AppColors.hairline(isDark);
 
     return Column(
       children: List.generate(3, (index) {
         return Container(
-          margin: const EdgeInsets.only(bottom: 8),
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: cardColor,
             border: Border(
-              top: BorderSide(color: borderColor, width: 1),
-              bottom: BorderSide(color: borderColor, width: 1),
+              bottom: BorderSide(color: hairline, width: 0.7),
             ),
           ),
           child: Column(

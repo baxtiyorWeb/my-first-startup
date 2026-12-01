@@ -48,11 +48,8 @@ class ShortsOptionsSheet {
             final isDark = Theme.of(ctx).brightness == Brightness.dark;
             final surfaceColor =
                 isDark ? AppColors.surfaceDark : AppColors.surfaceLight;
-            final elevatedColor = isDark
-                ? AppColors.surfaceDarkElevated
-                : AppColors.surfaceLightElevated;
-            final borderColor =
-                isDark ? AppColors.borderDark : AppColors.borderLight;
+            final elevatedColor = AppColors.cardSurface(isDark);
+            final hairlineColor = AppColors.hairline(isDark);
             final textPrimary =
                 isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight;
             final textSecondary = isDark
@@ -72,9 +69,6 @@ class ShortsOptionsSheet {
                   16,
                   MediaQuery.paddingOf(ctx).bottom + 16,
                 ),
-                decoration: BoxDecoration(
-                  border: Border(top: BorderSide(color: borderColor)),
-                ),
                 child: SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -85,7 +79,9 @@ class ShortsOptionsSheet {
                         width: 36,
                         height: 4,
                         decoration: BoxDecoration(
-                          color: borderColor,
+                          color: isDark
+                              ? AppColors.borderDark
+                              : AppColors.borderLight,
                           borderRadius: BorderRadius.circular(2),
                         ),
                       ),
@@ -135,10 +131,7 @@ class ShortsOptionsSheet {
                     const SizedBox(height: 12),
                     Material(
                       color: elevatedColor,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(AppTheme.radiusCard),
-                        side: BorderSide(color: borderColor),
-                      ),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusCard),
                       clipBehavior: Clip.antiAlias,
                       child: Column(
                         children: [
@@ -153,10 +146,10 @@ class ShortsOptionsSheet {
                             },
                           ),
                           Divider(
-                            height: 1,
-                            thickness: 1,
+                            height: AppSizes.borderHairline,
+                            thickness: AppSizes.borderHairline,
                             indent: 58,
-                            color: borderColor,
+                            color: hairlineColor,
                           ),
                           _SheetActionRow(
                             icon: Icons.link_rounded,
@@ -172,10 +165,10 @@ class ShortsOptionsSheet {
                             },
                           ),
                           Divider(
-                            height: 1,
-                            thickness: 1,
+                            height: AppSizes.borderHairline,
+                            thickness: AppSizes.borderHairline,
                             indent: 58,
-                            color: borderColor,
+                            color: hairlineColor,
                           ),
                           if (isOwnPost) ...[
                             _SheetActionRow(
@@ -193,10 +186,10 @@ class ShortsOptionsSheet {
                               },
                             ),
                             Divider(
-                              height: 1,
-                              thickness: 1,
+                              height: AppSizes.borderHairline,
+                              thickness: AppSizes.borderHairline,
                               indent: 58,
-                              color: borderColor,
+                              color: hairlineColor,
                             ),
                             _SheetActionRow(
                               icon: Icons.delete_outline_rounded,

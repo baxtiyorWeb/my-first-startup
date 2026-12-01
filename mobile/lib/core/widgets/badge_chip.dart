@@ -20,34 +20,29 @@ class BadgeChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final selectedBg = isDark ? AppColors.primary : AppColors.primaryActive;
 
     final bg = isSelected
-        ? selectedBg
-        : (isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLightElevated);
+        ? AppColors.accentSurface(isDark)
+        : AppColors.inputSurface(isDark);
 
-    final text = isSelected
-        ? (isDark ? AppColors.onPrimary : Colors.white)
+    final textColor = isSelected
+        ? AppColors.accent(isDark)
         : (isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight);
 
-    final border = isSelected
-        ? selectedBg
-        : (isDark ? AppColors.borderDark : AppColors.borderLight);
-
     final content = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 13, color: text),
+            Icon(icon, size: 13.5, color: textColor),
             const SizedBox(width: 5),
           ],
           Text(
             label,
             style: AppTypography.badge.copyWith(
-              color: text,
-              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+              color: textColor,
+              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
             ),
           ),
         ],
@@ -59,7 +54,6 @@ class BadgeChip extends StatelessWidget {
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(AppTheme.radiusFull),
-          border: Border.all(color: border, width: 1),
         ),
         child: content,
       );
@@ -67,7 +61,6 @@ class BadgeChip extends StatelessWidget {
 
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(AppTheme.radiusFull),
-      side: BorderSide(color: border, width: 1),
     );
 
     return Material(
@@ -77,9 +70,8 @@ class BadgeChip extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         customBorder: shape,
-        splashColor: AppColors.primary.withAlpha(48),
-        highlightColor:
-            isDark ? AppColors.primarySurfaceDark : AppColors.primarySurface,
+        splashColor: AppColors.primary.withAlpha(40),
+        highlightColor: AppColors.accentSurface(isDark),
         child: content,
       ),
     );

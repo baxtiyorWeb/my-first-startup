@@ -84,6 +84,10 @@ class UploadServiceImpl implements UploadService {
   })  : _apiClient = apiClient,
         _sharedClient = apiClient == null ? http.Client() : null;
 
+  void close() {
+    _sharedClient?.close();
+  }
+
   @override
   Future<ValidatedMediaFile> validateImage(XFile file) async {
     final size = await file.length();

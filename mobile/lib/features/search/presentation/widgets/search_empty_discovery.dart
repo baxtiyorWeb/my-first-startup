@@ -64,7 +64,12 @@ class SearchEmptyDiscovery extends StatelessWidget {
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       physics: const BouncingScrollPhysics(),
       children: [
-        _sectionCard(child: _buildTrendingCard()),
+        _sectionCard(
+          child: ValueListenableBuilder<int>(
+            valueListenable: tagsController.trendingListenable,
+            builder: (context, _, _) => _buildTrendingCard(),
+          ),
+        ),
         const SizedBox(height: 16),
         _sectionCard(
           child: Column(
@@ -154,9 +159,8 @@ class SearchEmptyDiscovery extends StatelessWidget {
   Widget _sectionCard({required Widget child}) => Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+          color: AppColors.cardSurface(isDark),
           borderRadius: BorderRadius.circular(AppTheme.radiusCard),
-          border: Border.all(color: isDark ? AppColors.borderDark : AppColors.borderLight),
         ),
         child: child,
       );
@@ -173,17 +177,20 @@ class SearchEmptyDiscovery extends StatelessWidget {
         child: Row(
           children: [
             Container(
-              width: 22,
-              height: 22,
+              width: 24,
+              height: 24,
               decoration: BoxDecoration(
-                color: isDark ? AppColors.surfaceDarkSubtle : AppColors.surfaceLightElevated,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: isDark ? AppColors.borderDark : AppColors.borderLight),
+                color: AppColors.accentSurface(isDark),
+                borderRadius: BorderRadius.circular(7),
               ),
               alignment: Alignment.center,
               child: Text(
                 '$idx',
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.primary),
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.accent(isDark),
+                ),
               ),
             ),
             const SizedBox(width: 10),

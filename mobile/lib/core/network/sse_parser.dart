@@ -35,6 +35,11 @@ class SseFrameParser {
     final normalized = chunk.contains('\r')
         ? chunk.replaceAll('\r\n', '\n').replaceAll('\r', '\n')
         : chunk;
+    if (normalized.length > maxBufferLength) {
+      // Single chunk exceeds the safety cap; drop it to prevent OOM.
+      _buffer = '';
+      return const [];
+    }
     if (_buffer.length + normalized.length > maxBufferLength) {
       // Guard against unbounded memory growth from malformed streams.
       _buffer = '';
@@ -42,13 +47,17 @@ class SseFrameParser {
     _buffer += normalized;
 
     final events = <SseEvent>[];
+    var cursor = 0;
     while (true) {
-      final boundary = _buffer.indexOf('\n\n');
+      final boundary = _buffer.indexOf('\n\n', cursor);
       if (boundary < 0) break;
-      final frame = _buffer.substring(0, boundary);
-      _buffer = _buffer.substring(boundary + 2);
+      final frame = _buffer.substring(cursor, boundary);
+      cursor = boundary + 2;
       final event = parseFrame(frame);
       if (event != null) events.add(event);
+    }
+    if (cursor > 0) {
+      _buffer = cursor >= _buffer.length ? '' : _buffer.substring(cursor);
     }
     return events;
   }

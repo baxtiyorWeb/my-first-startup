@@ -38,20 +38,15 @@ class PostMediaSection extends StatelessWidget {
           ),
         if (post.mediaUrls.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
             child: GestureDetector(
               onTap: () => MediaLightbox.show(context, urls: post.mediaUrls),
               child: Container(
                 width: double.infinity,
-                height: 170,
+                height: 184,
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  color: isDark
-                      ? AppColors.surfaceDarkElevated
-                      : AppColors.surfaceLightElevated,
-                  border: Border.all(
-                    color: isDark ? AppColors.borderDark : AppColors.borderLight,
-                  ),
+                  borderRadius: BorderRadius.circular(16),
+                  color: AppColors.cardSurface(isDark),
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: Stack(
@@ -59,9 +54,9 @@ class PostMediaSection extends StatelessWidget {
                   children: [
                     AppMediaImage(
                       source: post.mediaUrls.first,
-                      width: (MediaQuery.sizeOf(context).width - 28)
+                      width: (MediaQuery.sizeOf(context).width - 32)
                           .clamp(240.0, 960.0),
-                      height: 170,
+                      height: 184,
                       fit: BoxFit.cover,
                     ),
                     if (post.mediaUrls.length > 1)
@@ -94,7 +89,7 @@ class PostMediaSection extends StatelessWidget {
           ),
         if (post.projectUrl != null && post.projectUrl!.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 8, 14, 2),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
             child: InkWell(
               onTap: () {
                 Clipboard.setData(ClipboardData(text: post.projectUrl!));
@@ -110,20 +105,15 @@ class PostMediaSection extends StatelessWidget {
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 decoration: BoxDecoration(
-                  color: isDark
-                      ? AppColors.surfaceDarkElevated
-                      : AppColors.surfaceLightElevated,
+                  color: AppColors.cardSurface(isDark),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: isDark ? AppColors.borderDark : AppColors.borderLight,
-                  ),
                 ),
                 child: Row(
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.open_in_new_rounded,
                       size: 16,
-                      color: AppColors.primary,
+                      color: AppColors.accent(isDark),
                     ),
                     const SizedBox(width: 8),
                     Expanded(

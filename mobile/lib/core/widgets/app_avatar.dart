@@ -47,43 +47,40 @@ class AppAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final decodeDim = size <= 48 ? 144 : 288;
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+    final decodeBound =
+        ((size * dpr) * 1.5).round().clamp(64, 320);
     final trimmedUrl = imageUrl?.trim() ?? '';
     final lowerUrl = trimmedUrl.toLowerCase();
     final isSvg = lowerUrl.contains('.svg') || lowerUrl.contains('/svg');
     final hasImage = trimmedUrl.startsWith('http') && !isSvg;
 
-    Widget avatar = Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: _gradientPair,
-        ),
-        border: Border.all(
-          color: isDark ? AppColors.borderDark : AppColors.borderLight,
-          width: 1,
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: hasImage
-          ? Image.network(
-              trimmedUrl,
-              fit: BoxFit.cover,
-              cacheWidth: decodeDim,
-              filterQuality: FilterQuality.medium,
-              gaplessPlayback: true,
-              errorBuilder: (_, _, _) => _buildFallback(),
-              loadingBuilder: (context, child, progress) {
-                if (progress == null) return child;
-                return _buildFallback();
-              },
-            )
-          : _buildFallback(),
-    );
+    Widget avatar = hasImage
+        ? ClipOval(
+            child: SizedBox(
+              width: size,
+              height: size,
+              child: Image(
+                image: ResizeImage(
+                  NetworkImage(trimmedUrl),
+                  width: decodeBound,
+                  height: decodeBound,
+                  policy: ResizeImagePolicy.fit,
+                ),
+                width: size,
+                height: size,
+                fit: BoxFit.cover,
+                filterQuality: FilterQuality.medium,
+                gaplessPlayback: true,
+                errorBuilder: (_, _, _) => _buildGradientFallback(),
+                frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+                  if (wasSynchronouslyLoaded || frame != null) return child;
+                  return _buildGradientFallback();
+                },
+              ),
+            ),
+          )
+        : _buildGradientFallback();
 
     if (ringColor != null) {
       avatar = Container(
@@ -112,7 +109,10 @@ class AppAvatar extends StatelessWidget {
                 color: AppColors.success,
                 shape: BoxShape.circle,
                 border: Border.all(
-                  color: ringColor ?? (isDark ? AppColors.surfaceDark : Colors.white),
+                  color: ringColor ??
+                      (isDark
+                          ? AppColors.backgroundDark
+                          : AppColors.backgroundLight),
                   width: 2,
                 ),
               ),
@@ -142,6 +142,22 @@ class AppAvatar extends StatelessWidget {
       );
     }
     return avatar;
+  }
+
+  Widget _buildGradientFallback() {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: _gradientPair,
+        ),
+      ),
+      child: _buildFallback(),
+    );
   }
 
   Widget _buildFallback() {

@@ -51,7 +51,8 @@ class MainShellScreen extends StatefulWidget {
   State<MainShellScreen> createState() => _MainShellScreenState();
 }
 
-class _MainShellScreenState extends State<MainShellScreen> {
+class _MainShellScreenState extends State<MainShellScreen>
+    with WidgetsBindingObserver {
   final List<Widget?> _tabWidgets = List<Widget?>.filled(4, null);
   final ValueNotifier<bool> _shortsActiveNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<int> _feedScrollToTopSignal = ValueNotifier<int>(0);
@@ -68,6 +69,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.pendingDeepLink?.addListener(_consumePendingDeepLink);
     if (widget.pendingDeepLink?.value != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -105,7 +107,21 @@ class _MainShellScreenState extends State<MainShellScreen> {
   }
 
   @override
+  void didHaveMemoryPressure() {
+    if (!mounted) return;
+    var evicted = false;
+    for (var i = 1; i < _tabWidgets.length; i++) {
+      if (i != _currentIndex && _tabWidgets[i] != null) {
+        _tabWidgets[i] = null;
+        evicted = true;
+      }
+    }
+    if (evicted) setState(() {});
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.pendingDeepLink?.removeListener(_consumePendingDeepLink);
     _shortsActiveNotifier.dispose();
     _feedScrollToTopSignal.dispose();
@@ -206,10 +222,10 @@ class _MainShellScreenState extends State<MainShellScreen> {
     if (_isPushingRoute) return;
     _isPushingRoute = true;
     AppVideoPlayer.releaseActive();
-    unawaited(action());
-    Future<void>.delayed(const Duration(milliseconds: 300), () {
-      _isPushingRoute = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _isPushingRoute = false;
     });
+    unawaited(action());
   }
 
   void _openCreateShortScreen() {
@@ -383,6 +399,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
       themeController: widget.themeController,
       onSelectTab: _onTabSelected,
       onOpenPricing: _openPricing,
+      onOpenCommunity: _openCommunity,
       onOpenPostDetail: _openPostDetail,
       onOpenAuthorProfile: _openAuthorProfile,
     );
@@ -451,7 +468,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
       },
       child: Scaffold(
         resizeToAvoidBottomInset: false,
-        extendBody: !isShortsTab,
+        extendBody: false,
         body: IndexedStack(
           index: _currentIndex,
           children: List.generate(4, (i) {

@@ -6,71 +6,33 @@ import {
   users,
   commentLikes,
   userBlocks,
-  follows,
 } from "@/server/db/schema";
 import { AppError } from "@/server/common/errors";
 import { sanitizeRichContent } from "@/server/common/sanitizer";
+import { isValidUuid } from "@/server/common/security";
 import { triggerNotification } from "@/server/modules/notifications/notifications.service";
+import { assertCanAccessPost } from "@/server/modules/posts/post-feed.service";
 import { buildCommentTree } from "./comment-tree";
 import type { CommentItemResponse } from "./comment-tree";
 
 export { buildCommentTree } from "./comment-tree";
 export type { CommentItemResponse } from "./comment-tree";
 
-const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /**
- * Get all comments for a post organized in nested reply trees
+ * Get all comments for a post organized in nested reply trees (bounded to 500)
  */
 export async function getCommentsForPost(
   postId: string,
   currentUserId?: string
 ): Promise<CommentItemResponse[]> {
-  if (!UUID_REGEX.test(postId)) {
+  if (!isValidUuid(postId)) {
     throw AppError.notFound("Post topilmadi");
   }
 
   try {
-    // Discussions inherit the visibility of their post: deleted posts are gone,
-    // private-account discussions are readable only by the author and followers.
-    const [targetPost] = await db
-      .select({
-        id: posts.id,
-        authorId: posts.authorId,
-        authorIsPrivate: users.isPrivate,
-      })
-      .from(posts)
-      .innerJoin(users, eq(users.id, posts.authorId))
-      .where(and(eq(posts.id, postId), isNull(posts.deletedAt)))
-      .limit(1);
+    await assertCanAccessPost(postId, currentUserId);
 
-    if (!targetPost) {
-      throw AppError.notFound("Post topilmadi");
-    }
-
-    const isAuthor = currentUserId === targetPost.authorId;
-    if (targetPost.authorIsPrivate && !isAuthor) {
-      let canView = false;
-      if (currentUserId) {
-        const [followRow] = await db
-          .select({ followerId: follows.followerId })
-          .from(follows)
-          .where(
-            and(
-              eq(follows.followerId, currentUserId),
-              eq(follows.followingId, targetPost.authorId)
-            )
-          )
-          .limit(1);
-        canView = Boolean(followRow);
-      }
-      if (!canView) {
-        throw AppError.forbidden(
-          "Ushbu hisob yopiq (Private). Munozarani ko‘rish uchun muallifga obuna bo‘ling."
-        );
-      }
-    }
+    const safeViewerId = isValidUuid(currentUserId) ? currentUserId : undefined;
 
     const rows = await db
       .select({
@@ -86,14 +48,21 @@ export async function getCommentsForPost(
         authorRole: users.role,
         authorAvatarUrl: users.avatarUrl,
         authorVerified: users.verified,
-        isLiked: currentUserId
-          ? sql<boolean>`EXISTS(SELECT 1 FROM ${commentLikes} WHERE ${commentLikes.commentId} = ${comments.id} AND ${commentLikes.userId} = ${currentUserId}::uuid)`
+        isLiked: safeViewerId
+          ? sql<boolean>`EXISTS(SELECT 1 FROM ${commentLikes} WHERE ${commentLikes.commentId} = ${comments.id} AND ${commentLikes.userId} = ${safeViewerId}::uuid)`
           : sql<boolean>`false`,
       })
       .from(comments)
       .innerJoin(users, eq(comments.authorId, users.id))
-      .where(and(eq(comments.postId, postId), isNull(comments.deletedAt)))
-      .orderBy(comments.createdAt);
+      .where(
+        and(
+          eq(comments.postId, postId),
+          isNull(comments.deletedAt),
+          eq(users.isDeactivated, false)
+        )
+      )
+      .orderBy(comments.createdAt)
+      .limit(500);
 
     return buildCommentTree(rows);
   } catch (err) {
@@ -112,51 +81,49 @@ export async function addComment(
   content: string,
   parentId?: string
 ): Promise<CommentItemResponse> {
+  if (!isValidUuid(postId)) {
+    throw AppError.notFound("Post topilmadi");
+  }
+  if (parentId && !isValidUuid(parentId)) {
+    throw AppError.badRequest("Javob yozilayotgan izoh ID si noto‘g‘ri");
+  }
+
   const sanitized = sanitizeRichContent(content);
   if (sanitized.length < 2) {
     throw AppError.validation("Izoh matni juda qisqa");
   }
 
   try {
-    // Check if post exists
-    const [post] = await db
-      .select({ id: posts.id, authorId: posts.authorId })
-      .from(posts)
-      .where(and(eq(posts.id, postId), isNull(posts.deletedAt)))
-      .limit(1);
+    const targetPost = await assertCanAccessPost(postId, userId);
 
-    if (!post) {
-      throw AppError.notFound("Post topilmadi");
-    }
-
-    // Check if either party blocked the other
-    if (post.authorId !== userId) {
-      const [blockRecord] = await db
-        .select({ blockerId: userBlocks.blockerId })
-        .from(userBlocks)
-        .where(
-          or(
-            and(eq(userBlocks.blockerId, post.authorId), eq(userBlocks.blockedId, userId)),
-            and(eq(userBlocks.blockerId, userId), eq(userBlocks.blockedId, post.authorId))
-          )
-        )
-        .limit(1);
-
-      if (blockRecord) {
-        throw AppError.forbidden("Bloklangan foydalanuvchining postiga izoh yozish taqiqlangan");
-      }
-    }
-
-    // If replying, check if parent comment exists and belongs to this post
+    let parentAuthorId: string | null = null;
     if (parentId) {
       const [parent] = await db
-        .select({ id: comments.id, postId: comments.postId })
+        .select({ id: comments.id, postId: comments.postId, authorId: comments.authorId })
         .from(comments)
         .where(and(eq(comments.id, parentId), isNull(comments.deletedAt)))
         .limit(1);
 
       if (!parent || parent.postId !== postId) {
         throw AppError.badRequest("Javob yozilayotgan izoh topilmadi");
+      }
+      parentAuthorId = parent.authorId;
+
+      if (parentAuthorId !== userId) {
+        const [parentBlock] = await db
+          .select({ blockerId: userBlocks.blockerId })
+          .from(userBlocks)
+          .where(
+            or(
+              and(eq(userBlocks.blockerId, parentAuthorId), eq(userBlocks.blockedId, userId)),
+              and(eq(userBlocks.blockerId, userId), eq(userBlocks.blockedId, parentAuthorId))
+            )
+          )
+          .limit(1);
+
+        if (parentBlock) {
+          throw AppError.forbidden("Bloklangan foydalanuvchining izohiga javob yozish taqiqlangan");
+        }
       }
     }
 
@@ -171,62 +138,51 @@ export async function addComment(
           content: sanitized,
           likesCount: 0,
         })
-        .returning();
+        .returning({ id: comments.id, createdAt: comments.createdAt });
 
-      // Increment post comments count
       await tx
         .update(posts)
         .set({ commentsCount: sql`${posts.commentsCount} + 1` })
         .where(eq(posts.id, postId));
 
-      insertedComment = { id: ins.id, createdAt: ins.createdAt };
+      insertedComment = ins;
     });
 
-    const [author] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+    const [author] = await db
+      .select({
+        id: users.id,
+        name: users.name,
+        handle: users.handle,
+        role: users.role,
+        avatarUrl: users.avatarUrl,
+        verified: users.verified,
+      })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
 
-    // Trigger notification asynchronously
-    if (parentId) {
-      // Notify parent comment author
-      db.select({ authorId: comments.authorId })
-        .from(comments)
-        .where(eq(comments.id, parentId))
-        .limit(1)
-        .then(([parent]) => {
-          if (parent) {
-            triggerNotification({
-              recipientId: parent.authorId,
-              actorId: userId,
-              type: "reply",
-              targetId: insertedComment!.id,
-              targetType: "comment",
-              title: "Yangi javob",
-              message: `${author.name} izohingizga javob qaytardi: "${sanitized.slice(0, 50)}"`,
-              link: `/dashboard/posts/${postId}`,
-            }).catch(() => null);
-          }
-        })
-        .catch(() => null);
-    } else {
-      // Notify post author
-      db.select({ authorId: posts.authorId, title: posts.title })
-        .from(posts)
-        .where(eq(posts.id, postId))
-        .limit(1)
-        .then(([p]) => {
-          if (p) {
-            triggerNotification({
-              recipientId: p.authorId,
-              actorId: userId,
-              type: "comment",
-              targetId: insertedComment!.id,
-              targetType: "comment",
-              title: "Yangi izoh",
-              message: `${author.name} postingizga izoh qoldirdi: "${sanitized.slice(0, 50)}"`,
-              link: `/dashboard/posts/${postId}`,
-            }).catch(() => null);
-          }
-        })
-        .catch(() => null);
+    if (parentId && parentAuthorId) {
+      triggerNotification({
+        recipientId: parentAuthorId,
+        actorId: userId,
+        type: "reply",
+        targetId: insertedComment!.id,
+        targetType: "comment",
+        title: "Yangi javob",
+        message: `${author.name} izohingizga javob qaytardi: "${sanitized.slice(0, 50)}"`,
+        link: `/dashboard/posts/${postId}`,
+      }).catch(() => null);
+    } else if (targetPost.authorId !== userId) {
+      triggerNotification({
+        recipientId: targetPost.authorId,
+        actorId: userId,
+        type: "comment",
+        targetId: insertedComment!.id,
+        targetType: "comment",
+        title: "Yangi izoh",
+        message: `${author.name} postingizga izoh qoldirdi: "${sanitized.slice(0, 50)}"`,
+        link: `/dashboard/posts/${postId}`,
+      }).catch(() => null);
     }
 
     return {
@@ -254,19 +210,19 @@ export async function addComment(
 }
 
 /**
- * Toggle like on a comment
+ * Atomic, race-safe like toggle on a comment
  */
 export async function toggleCommentLike(
   commentId: string,
   userId: string
 ): Promise<{ isLiked: boolean; likesCount: number }> {
-  if (!UUID_REGEX.test(commentId)) {
+  if (!isValidUuid(commentId)) {
     throw AppError.notFound("Izoh topilmadi");
   }
 
   try {
     const [commentRow] = await db
-      .select({ id: comments.id })
+      .select({ id: comments.id, postId: comments.postId })
       .from(comments)
       .where(and(eq(comments.id, commentId), isNull(comments.deletedAt)))
       .limit(1);
@@ -275,43 +231,54 @@ export async function toggleCommentLike(
       throw AppError.notFound("Izoh topilmadi");
     }
 
-    const [existing] = await db
-      .select()
-      .from(commentLikes)
-      .where(and(eq(commentLikes.commentId, commentId), eq(commentLikes.userId, userId)))
-      .limit(1);
+    await assertCanAccessPost(commentRow.postId, userId);
 
-    if (existing) {
-      await db.transaction(async (tx) => {
-        await tx
-          .delete(commentLikes)
-          .where(and(eq(commentLikes.commentId, commentId), eq(commentLikes.userId, userId)));
-        await tx
+    return await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select({ likesCount: comments.likesCount })
+        .from(comments)
+        .where(eq(comments.id, commentId))
+        .limit(1);
+
+      const deleted = await tx
+        .delete(commentLikes)
+        .where(and(eq(commentLikes.commentId, commentId), eq(commentLikes.userId, userId)))
+        .returning({ commentId: commentLikes.commentId });
+
+      if (deleted.length > 0) {
+        const [updated] = await tx
           .update(comments)
           .set({ likesCount: sql`GREATEST(0, ${comments.likesCount} - 1)` })
-          .where(eq(comments.id, commentId));
-      });
+          .where(eq(comments.id, commentId))
+          .returning({ count: comments.likesCount });
 
-      const [updated] = await db
-        .select({ count: comments.likesCount })
-        .from(comments)
-        .where(eq(comments.id, commentId));
-      return { isLiked: false, likesCount: updated?.count ?? 0 };
-    } else {
-      await db.transaction(async (tx) => {
-        await tx.insert(commentLikes).values({ commentId, userId });
-        await tx
+        return {
+          isLiked: false,
+          likesCount: updated?.count ?? Math.max(0, (current?.likesCount ?? 1) - 1),
+        };
+      }
+
+      const inserted = await tx
+        .insert(commentLikes)
+        .values({ commentId, userId })
+        .onConflictDoNothing({ target: [commentLikes.commentId, commentLikes.userId] })
+        .returning({ commentId: commentLikes.commentId });
+
+      if (inserted.length > 0) {
+        const [updated] = await tx
           .update(comments)
           .set({ likesCount: sql`${comments.likesCount} + 1` })
-          .where(eq(comments.id, commentId));
-      });
+          .where(eq(comments.id, commentId))
+          .returning({ count: comments.likesCount });
 
-      const [updated] = await db
-        .select({ count: comments.likesCount })
-        .from(comments)
-        .where(eq(comments.id, commentId));
-      return { isLiked: true, likesCount: updated?.count ?? 1 };
-    }
+        return {
+          isLiked: true,
+          likesCount: updated?.count ?? (current?.likesCount ?? 0) + 1,
+        };
+      }
+
+      return { isLiked: true, likesCount: current?.likesCount ?? 1 };
+    });
   } catch (err) {
     if (err instanceof AppError) throw err;
     console.error("[COMMENTS] Error toggling comment like:", err);

@@ -3,6 +3,8 @@ import { eq, desc, ilike, or, and, isNull, sql } from "drizzle-orm";
 import { db } from "@/server/db";
 import { posts, users } from "@/server/db/schema";
 import { enforceAdminGuard } from "@/server/common/admin-guard";
+import { errorResponse } from "@/server/common/response";
+import { escapeLikePattern } from "@/server/common/security";
 
 export async function GET(req: NextRequest) {
   const guardResponse = await enforceAdminGuard(req);
@@ -11,8 +13,8 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const filter = searchParams.get("filter") || "all"; // 'all' | 'real' | 'bots'
     const search = searchParams.get("q")?.trim() || "";
-    const limit = Math.min(Number(searchParams.get("limit") || 50), 100);
-    const offset = Number(searchParams.get("offset") || 0);
+    const limit = Math.min(Math.max(Number(searchParams.get("limit") || 50), 1), 100);
+    const offset = Math.max(Number(searchParams.get("offset") || 0), 0);
 
     const conditions = [isNull(posts.deletedAt)];
 
@@ -23,11 +25,12 @@ export async function GET(req: NextRequest) {
     }
 
     if (search) {
+      const escaped = escapeLikePattern(search);
       const searchCondition = or(
-        ilike(posts.title, `%${search}%`),
-        ilike(posts.content, `%${search}%`),
-        ilike(users.name, `%${search}%`),
-        ilike(users.handle, `%${search}%`)
+        ilike(posts.title, `%${escaped}%`),
+        ilike(posts.content, `%${escaped}%`),
+        ilike(users.name, `%${escaped}%`),
+        ilike(users.handle, `%${escaped}%`)
       );
       if (searchCondition) {
         conditions.push(searchCondition);
@@ -88,10 +91,6 @@ export async function GET(req: NextRequest) {
       },
     });
   } catch (error) {
-    console.error("[ADMIN_POSTS_ERROR]", error);
-    return NextResponse.json(
-      { success: false, error: (error as Error).message },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }

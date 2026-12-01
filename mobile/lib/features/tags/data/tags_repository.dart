@@ -16,9 +16,17 @@ abstract class TagsRepository {
 
 class TagsRepositoryImpl implements TagsRepository {
   final ApiClient _apiClient;
+  final bool _ownsApiClient;
 
   TagsRepositoryImpl({ApiClient? apiClient})
-      : _apiClient = apiClient ?? ApiClient();
+      : _ownsApiClient = apiClient == null,
+        _apiClient = apiClient ?? ApiClient();
+
+  void dispose() {
+    if (_ownsApiClient) {
+      _apiClient.close();
+    }
+  }
 
   @override
   Future<List<TagItem>> getTrendingTags({int limit = 12}) async {

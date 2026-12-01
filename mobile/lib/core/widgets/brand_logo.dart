@@ -26,8 +26,8 @@ class BrandLogo extends StatelessWidget {
           width: size,
           height: size,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(size * 0.30),
-            color: AppColors.textPrimaryLight,
+            borderRadius: BorderRadius.circular(size * 0.28),
+            color: AppColors.slateAccent,
           ),
           clipBehavior: Clip.antiAlias,
           child: Image.asset(

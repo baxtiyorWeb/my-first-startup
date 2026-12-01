@@ -66,12 +66,13 @@ class PostDetailCommentComposer extends StatelessWidget {
               ),
             ),
           Container(
-            padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
             decoration: BoxDecoration(
               color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
               border: Border(
                 top: BorderSide(
-                  color: isDark ? AppColors.borderDark : AppColors.borderLight,
+                  color: AppColors.hairline(isDark),
+                  width: AppSizes.borderHairline,
                 ),
               ),
             ),
@@ -83,21 +84,16 @@ class PostDetailCommentComposer extends StatelessWidget {
                     child: AppAvatar(
                       name: currentUserName,
                       imageUrl: currentUserAvatarUrl,
-                      size: 34,
+                      size: 36,
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
                       decoration: BoxDecoration(
-                        color: isDark
-                            ? AppColors.surfaceDarkElevated
-                            : AppColors.surfaceLightElevated,
-                        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                        border: Border.all(
-                          color: isDark ? AppColors.borderDark : AppColors.borderLight,
-                        ),
+                        color: AppColors.inputSurface(isDark),
+                        borderRadius: BorderRadius.circular(AppTheme.radiusFull),
                       ),
                       child: TextField(
                         controller: controller,

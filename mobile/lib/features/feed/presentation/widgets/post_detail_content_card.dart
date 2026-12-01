@@ -1,7 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/date_formatter.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/utils/intent_mapper.dart';
@@ -18,7 +17,7 @@ import '../../models/author.dart';
 import '../../models/post.dart';
 import 'post_action_bar.dart';
 
-class PostDetailContentCard extends StatelessWidget {
+class PostDetailContentCard extends StatefulWidget {
   final Post post;
   final FeedController feedController;
   final AuthController authController;
@@ -37,26 +36,57 @@ class PostDetailContentCard extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final fallbackTags = post.tagItems.isEmpty
-        ? ContentUtils.extractDisplayTags(
-            explicitTags: post.tags,
-            content: post.content,
-            topic: post.topic,
-            projectStage: post.projectStage,
-          )
-        : const <String>[];
+  State<PostDetailContentCard> createState() => _PostDetailContentCardState();
+}
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.surfaceDark : Colors.white,
-        borderRadius: BorderRadius.circular(AppTheme.radiusCard),
-        border: Border.all(
-          color: isDark ? AppColors.borderDark : AppColors.borderLight,
-        ),
-      ),
+class _PostDetailContentCardState extends State<PostDetailContentCard> {
+  String? _cachedContent;
+  List<String>? _cachedTags;
+  int _cachedTagItemsLen = -1;
+  String? _cachedTopic;
+  String? _cachedStage;
+  late List<String> _fallbackTags;
+
+  void _syncTags(Post post) {
+    if (post.tagItems.isNotEmpty) {
+      _fallbackTags = const <String>[];
+      _cachedTagItemsLen = post.tagItems.length;
+      return;
+    }
+    if (_cachedTagItemsLen != 0 ||
+        !identical(_cachedTags, post.tags) ||
+        _cachedContent != post.content ||
+        _cachedTopic != post.topic ||
+        _cachedStage != post.projectStage) {
+      _cachedTagItemsLen = 0;
+      _cachedTags = post.tags;
+      _cachedContent = post.content;
+      _cachedTopic = post.topic;
+      _cachedStage = post.projectStage;
+      _fallbackTags = ContentUtils.extractDisplayTags(
+        explicitTags: post.tags,
+        content: post.content,
+        topic: post.topic,
+        projectStage: post.projectStage,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final post = widget.post;
+    final feedController = widget.feedController;
+    final authController = widget.authController;
+    final onAuthorTap = widget.onAuthorTap;
+    final onTagTap = widget.onTagTap;
+    final onCommentTap = widget.onCommentTap;
+
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    _syncTags(post);
+    final fallbackTags = _fallbackTags;
+
+    return Padding(
+      padding: const EdgeInsets.all(0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -189,15 +219,8 @@ class PostDetailContentCard extends StatelessWidget {
                       maxHeight: 520,
                     ),
                     decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(14),
-                      color: isDark
-                          ? AppColors.surfaceDarkElevated
-                          : AppColors.surfaceLightElevated,
-                      border: Border.all(
-                        color: isDark
-                            ? AppColors.borderDark
-                            : AppColors.borderLight,
-                      ),
+                      borderRadius: BorderRadius.circular(16),
+                      color: AppColors.cardSurface(isDark),
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: AppMediaImage(
@@ -222,7 +245,7 @@ class PostDetailContentCard extends StatelessWidget {
                         return onTagTap == null
                             ? chip
                             : GestureDetector(
-                                onTap: () => onTagTap!(t.slug),
+                                onTap: () => onTagTap(t.slug),
                                 child: chip,
                               );
                       })
@@ -233,7 +256,7 @@ class PostDetailContentCard extends StatelessWidget {
                         return onTagTap == null
                             ? chip
                             : GestureDetector(
-                                onTap: () => onTagTap!(t.replaceFirst('#', '')),
+                                onTap: () => onTagTap(t.replaceFirst('#', '')),
                                 child: chip,
                               );
                       })
@@ -258,7 +281,7 @@ class PostDetailContentCard extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Divider(
-            color: isDark ? AppColors.borderDark : AppColors.borderLight,
+            color: AppColors.hairline(isDark),
             height: 1,
           ),
           const SizedBox(height: 4),
@@ -284,23 +307,20 @@ class _DetailProjectBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       margin: const EdgeInsets.only(top: 14),
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.surfaceDarkElevated : AppColors.backgroundLight,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: isDark ? AppColors.borderDark : AppColors.borderLight,
-        ),
+        color: AppColors.cardSurface(isDark),
+        borderRadius: BorderRadius.circular(14),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.rocket_launch_rounded,
                 size: 16,
-                color: AppColors.primary,
+                color: AppColors.accent(isDark),
               ),
               const SizedBox(width: 6),
               const Text(

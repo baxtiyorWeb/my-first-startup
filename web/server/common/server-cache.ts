@@ -90,15 +90,22 @@ export class TtlLruCache<T = unknown> {
   }
 }
 
+export interface CachedAuthSessionState {
+  userExists: boolean;
+  isDeactivated: boolean;
+  isSuspended: boolean;
+  sessionExists: boolean;
+  email: string | null;
+  role: string;
+  systemRole: string;
+  isOnboarded: boolean;
+}
+
 const globalCacheHost = globalThis as unknown as {
   __getersFeedCache?: TtlLruCache<unknown>;
   __getersPricingCache?: TtlLruCache<unknown>;
   __getersTagCache?: TtlLruCache<unknown>;
-  __getersAuthSessionCache?: TtlLruCache<{
-    userExists: boolean;
-    isDeactivated: boolean;
-    sessionExists: boolean;
-  }>;
+  __getersAuthSessionCache?: TtlLruCache<CachedAuthSessionState>;
   __getersActionIdemCache?: TtlLruCache<unknown>;
 };
 
@@ -125,8 +132,8 @@ export const tagCache =
 
 export const authSessionCache =
   globalCacheHost.__getersAuthSessionCache ??
-  (globalCacheHost.__getersAuthSessionCache = new TtlLruCache({
-    maxEntries: 500,
+  (globalCacheHost.__getersAuthSessionCache = new TtlLruCache<CachedAuthSessionState>({
+    maxEntries: 5000,
     defaultTtlMs: 15_000,
   }));
 
@@ -145,10 +152,10 @@ export function invalidateFeedCaches(): void {
 }
 
 export function invalidatePostCaches(postId: string, userId?: string): void {
-  feedCache.invalidatePrefix("feed:");
-  feedCache.invalidatePrefix("shorts:");
   feedCache.invalidatePrefix(`post:${postId}:`);
   if (userId) {
+    feedCache.invalidatePrefix(`feed:u:${userId}:`);
+    feedCache.invalidatePrefix(`shorts:u:${userId}:`);
     feedCache.invalidatePrefix(`bookmarks:${userId}:`);
   }
 }

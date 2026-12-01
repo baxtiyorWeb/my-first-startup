@@ -27,9 +27,10 @@ function toSafeUserId(userId?: string): string | undefined {
 
 function buildVisibilityConditions(safeUserId?: string) {
   if (!safeUserId) {
-    return [eq(users.isPrivate, false)];
+    return [eq(users.isDeactivated, false), eq(users.isPrivate, false)];
   }
   return [
+    eq(users.isDeactivated, false),
     sql`NOT EXISTS (
       SELECT 1 FROM ${userBlocks}
       WHERE (${userBlocks.blockerId} = ${posts.authorId} AND ${userBlocks.blockedId} = ${safeUserId}::uuid)
@@ -40,6 +41,91 @@ function buildVisibilityConditions(safeUserId?: string) {
       OR EXISTS (SELECT 1 FROM ${follows} WHERE ${follows.followerId} = ${safeUserId}::uuid AND ${follows.followingId} = ${posts.authorId})
     )`,
   ];
+}
+
+/**
+ * Shared authorization check for viewing or interacting with a post
+ * (enforces published status, active author, bidirectional block list, and private accounts).
+ */
+export async function assertCanAccessPost(
+  postId: string,
+  viewerId?: string
+): Promise<{ id: string; authorId: string; status: string; title: string | null; content: string }> {
+  const safeUserId = toSafeUserId(viewerId);
+  if (!UUID_REGEX.test(postId)) {
+    throw AppError.notFound("Post topilmadi");
+  }
+
+  const [row] = await db
+    .select({
+      id: posts.id,
+      authorId: posts.authorId,
+      status: posts.status,
+      title: posts.title,
+      content: posts.content,
+      authorIsPrivate: users.isPrivate,
+      authorIsDeactivated: users.isDeactivated,
+    })
+    .from(posts)
+    .innerJoin(users, eq(posts.authorId, users.id))
+    .where(and(eq(posts.id, postId), isNull(posts.deletedAt)))
+    .limit(1);
+
+  if (!row || row.authorIsDeactivated) {
+    throw AppError.notFound("Post topilmadi");
+  }
+
+  const isSelf = safeUserId === row.authorId;
+  if (row.status !== "published" && !isSelf) {
+    throw AppError.notFound("Post topilmadi");
+  }
+
+  if (safeUserId && !isSelf) {
+    const [blockRecord] = await db
+      .select({ blockerId: userBlocks.blockerId })
+      .from(userBlocks)
+      .where(
+        or(
+          and(eq(userBlocks.blockerId, row.authorId), eq(userBlocks.blockedId, safeUserId)),
+          and(eq(userBlocks.blockerId, safeUserId), eq(userBlocks.blockedId, row.authorId))
+        )
+      )
+      .limit(1);
+
+    if (blockRecord) {
+      throw AppError.notFound("Post topilmadi");
+    }
+  }
+
+  if (row.authorIsPrivate && !isSelf) {
+    let isFollower = false;
+    if (safeUserId) {
+      const [followRow] = await db
+        .select({ followerId: follows.followerId })
+        .from(follows)
+        .where(
+          and(
+            eq(follows.followerId, safeUserId),
+            eq(follows.followingId, row.authorId)
+          )
+        )
+        .limit(1);
+      isFollower = Boolean(followRow);
+    }
+    if (!isFollower) {
+      throw AppError.forbidden(
+        "Ushbu hisob yopiq (Private). Postni ko‘rish uchun muallifga obuna bo‘ling."
+      );
+    }
+  }
+
+  return {
+    id: row.id,
+    authorId: row.authorId,
+    status: row.status,
+    title: row.title,
+    content: row.content,
+  };
 }
 
 function buildPostSelectFields(safeUserId?: string, includeTranscript = false) {
@@ -263,17 +349,23 @@ export async function getPostById(
       .select({
         ...buildPostSelectFields(safeUserId, true),
         authorIsPrivate: users.isPrivate,
+        authorIsDeactivated: users.isDeactivated,
       })
       .from(posts)
       .innerJoin(users, eq(posts.authorId, users.id))
       .where(and(eq(posts.id, postId), isNull(posts.deletedAt)))
       .limit(1);
 
-    if (!row) {
+    if (!row || row.authorIsDeactivated) {
       throw AppError.notFound("Post topilmadi");
     }
 
-    if (safeUserId && safeUserId !== row.authorId) {
+    const isSelf = safeUserId === row.authorId;
+    if (row.status !== "published" && !isSelf) {
+      throw AppError.notFound("Post topilmadi");
+    }
+
+    if (safeUserId && !isSelf) {
       const [blockRecord] = await db
         .select({ blockerId: userBlocks.blockerId })
         .from(userBlocks)
@@ -290,13 +382,10 @@ export async function getPostById(
       }
     }
 
-    if (row.authorIsPrivate) {
-      const isSelf = safeUserId === row.authorId;
-      if (!isSelf && !row.isFollowingAuthor) {
-        throw AppError.forbidden(
-          "Ushbu hisob yopiq (Private). Postni ko‘rish uchun muallifga obuna bo‘ling."
-        );
-      }
+    if (row.authorIsPrivate && !isSelf && !row.isFollowingAuthor) {
+      throw AppError.forbidden(
+        "Ushbu hisob yopiq (Private). Postni ko‘rish uchun muallifga obuna bo‘ling."
+      );
     }
 
     const tagsMap = await loadActiveTagsForPosts([row.id]);
@@ -335,7 +424,8 @@ export async function getBookmarkedPosts(
         and(
           eq(bookmarks.userId, safeUserId),
           eq(posts.status, "published"),
-          isNull(posts.deletedAt)
+          isNull(posts.deletedAt),
+          ...buildVisibilityConditions(safeUserId)
         )
       )
       .orderBy(desc(bookmarks.createdAt))

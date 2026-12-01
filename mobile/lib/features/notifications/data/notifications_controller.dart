@@ -8,6 +8,7 @@ class NotificationsController extends ChangeNotifier {
   List<NotificationItem> _items = [];
   bool _isLoading = true;
   int _unreadCount = 0;
+  int _loadSeq = 0;
   Future<void>? _loadInFlight;
   bool _disposed = false;
 
@@ -40,7 +41,8 @@ class NotificationsController extends ChangeNotifier {
 
   Future<void> load() {
     if (_loadInFlight != null) return _loadInFlight!;
-    final future = _doLoad();
+    final seq = ++_loadSeq;
+    final future = _doLoad(seq);
     _loadInFlight = future;
     future.whenComplete(() {
       if (identical(_loadInFlight, future)) {
@@ -50,18 +52,18 @@ class NotificationsController extends ChangeNotifier {
     return future;
   }
 
-  Future<void> _doLoad() async {
+  Future<void> _doLoad(int seq) async {
     if (_items.isEmpty) {
       _isLoading = true;
       _notify();
     }
     try {
       final fetched = await _repository.getNotifications();
-      if (_disposed) return;
+      if (_disposed || seq != _loadSeq) return;
       _items = fetched;
       _recomputeUnread();
     } finally {
-      if (!_disposed) {
+      if (!_disposed && seq == _loadSeq) {
         _isLoading = false;
         _notify();
       }
@@ -69,8 +71,9 @@ class NotificationsController extends ChangeNotifier {
   }
 
   Future<void> markAsRead(String id) async {
+    final seq = _loadSeq;
     await _repository.markAsRead(id);
-    if (_disposed) return;
+    if (_disposed || seq != _loadSeq) return;
     final idx = _items.indexWhere((i) => i.id == id);
     if (idx != -1 && !_items[idx].isRead) {
       _items[idx] = _items[idx].copyWith(isRead: true);
@@ -80,8 +83,9 @@ class NotificationsController extends ChangeNotifier {
   }
 
   Future<void> markAllAsRead() async {
+    final seq = _loadSeq;
     await _repository.markAllAsRead();
-    if (_disposed) return;
+    if (_disposed || seq != _loadSeq) return;
     if (_unreadCount == 0 && _items.every((i) => i.isRead)) return;
     _items = _items.map((i) => i.copyWith(isRead: true)).toList();
     _unreadCount = 0;
@@ -89,6 +93,7 @@ class NotificationsController extends ChangeNotifier {
   }
 
   void clear() {
+    _loadSeq++;
     _loadInFlight = null;
     if (_items.isEmpty && _unreadCount == 0 && !_isLoading) return;
     _items = [];

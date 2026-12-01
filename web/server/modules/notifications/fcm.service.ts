@@ -133,6 +133,7 @@ async function getFcmAccessToken(
       grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
       assertion,
     }),
+    signal: AbortSignal.timeout(8_000),
   });
 
   if (!response.ok) {
@@ -241,6 +242,7 @@ export async function sendFcmPush(
               "Content-Type": "application/json; charset=utf-8",
               Authorization: `Bearer ${accessToken}`,
             },
+            signal: AbortSignal.timeout(8_000),
             body: JSON.stringify({
               message: {
                 ...buildFcmTarget(token),

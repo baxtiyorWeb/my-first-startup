@@ -1,5 +1,5 @@
 import { type NextRequest } from "next/server";
-import { desc, eq, or } from "drizzle-orm";
+import { and, desc, eq, or } from "drizzle-orm";
 import { requireAuth } from "@/server/common/auth-guard";
 import { db } from "@/server/db";
 import { media } from "@/server/db/schema";
@@ -7,8 +7,13 @@ import { successResponse, errorResponse } from "@/server/common/response";
 
 export async function GET(req: NextRequest) {
   try {
-    await requireAuth(req);
+    const authUser = await requireAuth(req);
     const type = req.nextUrl.searchParams.get("type") || "video";
+
+    const typeFilter =
+      type === "video"
+        ? or(eq(media.mediaType, "video"), eq(media.mediaType, "youtube"))
+        : eq(media.mediaType, "image");
 
     const rows = await db
       .select({
@@ -23,11 +28,7 @@ export async function GET(req: NextRequest) {
         createdAt: media.createdAt,
       })
       .from(media)
-      .where(
-        type === "video"
-          ? or(eq(media.mediaType, "video"), eq(media.mediaType, "youtube"))
-          : eq(media.mediaType, "image")
-      )
+      .where(and(eq(media.uploadedBy, authUser.userId), typeFilter))
       .orderBy(desc(media.createdAt))
       .limit(40);
 

@@ -10,6 +10,7 @@ import {
   generateFAQSchema,
 } from "@/lib/seo/schema";
 import { PublicNavbar } from "@/components/seo/public-navbar";
+import { serializeJsonLd } from "@/lib/security/safe-output";
 import { PublicFooter } from "@/components/seo/public-footer";
 import { ContentCard } from "@/components/seo/content-card";
 import { getPublishedContentList } from "@/server/modules/content/seo-content.service";
@@ -280,15 +281,15 @@ export default async function LocaleHomePage({
       {/* Schema.org Structured Data */}
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteSchema) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(websiteSchema) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationSchema) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(organizationSchema) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(faqSchema) }}
       />
 
       <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#020809] text-slate-900 dark:text-slate-100 transition-colors">

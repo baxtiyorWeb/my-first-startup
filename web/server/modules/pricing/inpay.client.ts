@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { AppError } from "@/server/common/errors";
+import { redactErrorForLog } from "@/server/common/security";
 
 /**
  * inPAY API v1 client (https://inpay.uz/api).
@@ -258,7 +259,7 @@ async function authorizeInpay(forceRefresh = false): Promise<string> {
       cache: "no-store",
     });
   } catch (error) {
-    console.error("[inpay] authorization request failed", error);
+    console.error("[inpay] authorization request failed:", redactErrorForLog(error));
     throw providerError("To'lov tizimiga ulanib bo'lmadi. Birozdan so'ng qayta urinib ko'ring.");
   }
 

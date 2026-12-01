@@ -6,6 +6,7 @@ import { db } from "@/server/db";
 import { follows, userBlocks, users } from "@/server/db/schema";
 import { eq, and, or } from "drizzle-orm";
 import { z } from "zod";
+import { isValidUuid } from "@/server/common/security";
 
 const BlockUserSchema = z.object({
   userId: z.string().uuid("Foydalanuvchi ID si noto‘g‘ri"),
@@ -40,8 +41,8 @@ export async function DELETE(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const targetUserId = searchParams.get("userId");
 
-    if (!targetUserId) {
-      throw AppError.badRequest("Foydalanuvchi ID si ko‘rsatilmadi");
+    if (!targetUserId || !isValidUuid(targetUserId)) {
+      throw AppError.badRequest("Foydalanuvchi ID si noto‘g‘ri");
     }
 
     await db
@@ -84,29 +85,31 @@ export async function POST(req: NextRequest) {
       throw AppError.notFound("Foydalanuvchi topilmadi");
     }
 
-    await db
-      .insert(userBlocks)
-      .values({
-        blockerId: authUser.userId,
-        blockedId: targetUserId,
-      })
-      .onConflictDoNothing();
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(userBlocks)
+        .values({
+          blockerId: authUser.userId,
+          blockedId: targetUserId,
+        })
+        .onConflictDoNothing();
 
-    // Remove mutual follow relationships so blocked accounts leave feeds immediately.
-    await db
-      .delete(follows)
-      .where(
-        or(
-          and(
-            eq(follows.followerId, authUser.userId),
-            eq(follows.followingId, targetUserId)
-          ),
-          and(
-            eq(follows.followerId, targetUserId),
-            eq(follows.followingId, authUser.userId)
+      // Remove mutual follow relationships so blocked accounts leave feeds immediately.
+      await tx
+        .delete(follows)
+        .where(
+          or(
+            and(
+              eq(follows.followerId, authUser.userId),
+              eq(follows.followingId, targetUserId)
+            ),
+            and(
+              eq(follows.followerId, targetUserId),
+              eq(follows.followingId, authUser.userId)
+            )
           )
-        )
-      );
+        );
+    });
 
     return successResponse({ message: "Foydalanuvchi bloklandi", userId: targetUserId });
   } catch (error) {

@@ -109,6 +109,10 @@ class _FeedScreenState extends State<FeedScreen> {
       _refreshFeed();
       return;
     }
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scrollController.jumpTo(0);
+      return;
+    }
     _scrollController.animateTo(
       0,
       duration: const Duration(milliseconds: 320),
@@ -358,25 +362,21 @@ class _FeedScreenState extends State<FeedScreen> {
                       child: InputChip(
                         label: Text(
                           '#$topicLabel',
-                          style: const TextStyle(
-                            fontSize: 12,
+                          style: TextStyle(
+                            fontSize: 12.5,
                             fontWeight: FontWeight.w600,
-                            color: AppColors.primary,
+                            color: AppColors.accent(isDark),
                           ),
                         ),
-                        deleteIcon: const Icon(
+                        deleteIcon: Icon(
                           Icons.close_rounded,
                           size: 16,
-                          color: AppColors.primary,
+                          color: AppColors.accent(isDark),
                         ),
                         onDeleted: () =>
                             widget.feedController.setTopicFilter(null),
-                        backgroundColor: isDark
-                            ? AppColors.primarySurfaceDark
-                            : AppColors.primarySurface,
-                        side: BorderSide(
-                          color: AppColors.primary.withAlpha(70),
-                        ),
+                        backgroundColor: AppColors.accentSurface(isDark),
+                        side: BorderSide.none,
                         visualDensity: VisualDensity.compact,
                       ),
                     ),
@@ -401,7 +401,7 @@ class _FeedScreenState extends State<FeedScreen> {
                     hasScrollBody: false,
                     child: Padding(
                       padding: EdgeInsets.only(
-                        bottom: MediaQuery.paddingOf(context).bottom + 16,
+                        bottom: MediaQuery.viewPaddingOf(context).bottom + 16,
                       ),
                       child: EmptyStateWidget(
                         icon: hasError
@@ -504,8 +504,10 @@ class _FeedScreenState extends State<FeedScreen> {
             ),
 
             SliverToBoxAdapter(
-              child: SizedBox(
-                height: MediaQuery.paddingOf(context).bottom + 16,
+              child: Builder(
+                builder: (ctx) => SizedBox(
+                  height: MediaQuery.viewPaddingOf(ctx).bottom + 16,
+                ),
               ),
             ),
           ],
@@ -528,46 +530,46 @@ class _PendingSyncBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final accent = AppColors.accent(isDark);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       child: Material(
-        color: isDark ? AppColors.primarySurfaceDark : AppColors.primarySurface,
+        color: AppColors.accentSurface(isDark),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-          side: BorderSide(color: AppColors.primary.withAlpha(65)),
+          borderRadius: BorderRadius.circular(12),
         ),
         clipBehavior: Clip.antiAlias,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.cloud_sync_outlined,
                 size: 16,
-                color: AppColors.primary,
+                color: accent,
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   '$count ta amal sinxronizatsiyani kutmoqda',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
-                    color: AppColors.primary,
+                    color: accent,
                   ),
                 ),
               ),
               InkWell(
                 onTap: onRetryTap,
                 borderRadius: BorderRadius.circular(6),
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                   child: Text(
                     'Sinxronlash',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: AppColors.primary,
+                      color: accent,
                       decoration: TextDecoration.underline,
                     ),
                   ),
@@ -606,11 +608,7 @@ class _AppBarCircleAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final shape = CircleBorder(
-      side: BorderSide(
-        color: isDark ? AppColors.borderDark : AppColors.borderLight,
-      ),
-    );
+    const shape = CircleBorder();
 
     return Tooltip(
       message: tooltip,
@@ -618,17 +616,15 @@ class _AppBarCircleAction extends StatelessWidget {
         clipBehavior: Clip.none,
         children: [
           Material(
-            color: isDark
-                ? AppColors.surfaceDarkElevated
-                : AppColors.surfaceLight,
+            color: AppColors.inputSurface(isDark),
             shape: shape,
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: onTap,
               customBorder: shape,
               child: SizedBox(
-                width: 38,
-                height: 38,
+                width: 40,
+                height: 40,
                 child: Icon(
                   icon,
                   size: 20,

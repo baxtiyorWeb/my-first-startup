@@ -12,10 +12,13 @@ import 'post_action_repository.dart';
 import 'post_action_service.dart';
 
 class FeedController extends ChangeNotifier {
+  static const int _maxInMemoryItems = 240;
+
   final FeedRepository _repository;
   final LocalCacheStore _cacheStore;
   final PostActionController actionController;
   final bool _ownsActionController;
+  final ApiClient? _ownedDefaultApiClient;
 
   List<Post> _rawPosts = [];
   List<Post> _rawShorts = [];
@@ -51,8 +54,11 @@ class FeedController extends ChangeNotifier {
   int _postsLoadSeq = 0;
   int _categoriesLoadSeq = 0;
   int _shortsLoadSeq = 0;
+  int _bookmarksLoadSeq = 0;
   final Map<String, Future<void>> _postsInFlight = {};
   final Map<String, Future<void>> _shortsInFlight = {};
+  Future<void>? _bookmarksInFlight;
+  final Set<String> _followInFlight = <String>{};
   bool _disposed = false;
 
   bool _isLoading = true;
@@ -69,28 +75,51 @@ class FeedController extends ChangeNotifier {
   String? _selectedCategoryFilter;
   List<FeedCategory> _categories = const [];
 
-  FeedController(
-    this._repository, {
-    LocalCacheStore? cacheStore,
-    PostActionController? actionController,
-    bool autoLoad = true,
-  })  : _cacheStore = cacheStore ?? LocalCacheStore(),
-        _ownsActionController = actionController == null,
-        actionController = actionController ??
-            PostActionController(
-              repository: PostActionRepository(
-                apiClient: _repository is FeedRepositoryImpl
-                    ? _repository.apiClient
-                    : ApiClient(),
-              ),
-            ) {
-    this.actionController.bookmarksVersion.addListener(_onBookmarksChanged);
+  FeedController._internal(
+    this._repository,
+    this._cacheStore,
+    this.actionController,
+    this._ownsActionController,
+    this._ownedDefaultApiClient,
+    bool autoLoad,
+  ) {
+    actionController.bookmarksVersion.addListener(_onBookmarksChanged);
     if (autoLoad) {
       loadPosts();
       loadCategories();
     } else {
       _isLoading = false;
     }
+  }
+
+  factory FeedController(
+    FeedRepository repository, {
+    LocalCacheStore? cacheStore,
+    PostActionController? actionController,
+    bool autoLoad = true,
+  }) {
+    final resolvedCache = cacheStore ?? LocalCacheStore();
+    final ownsAction = actionController == null;
+    ApiClient? ownedDefaultApiClient;
+    late final PostActionController resolvedAction;
+    if (actionController != null) {
+      resolvedAction = actionController;
+    } else {
+      final apiClient = repository is FeedRepositoryImpl
+          ? repository.apiClient
+          : (ownedDefaultApiClient = ApiClient());
+      resolvedAction = PostActionController(
+        repository: PostActionRepository(apiClient: apiClient),
+      );
+    }
+    return FeedController._internal(
+      repository,
+      resolvedCache,
+      resolvedAction,
+      ownsAction,
+      ownedDefaultApiClient,
+      autoLoad,
+    );
   }
 
   FeedRepository get repository => _repository;
@@ -218,7 +247,9 @@ class FeedController extends ChangeNotifier {
 
   void _onBookmarksChanged() {
     _cachedBookmarkedPosts = null;
-    _notify(feedChanged: false, filterChanged: false);
+    if (!_disposed) {
+      notifyListeners();
+    }
   }
 
   void _notify({bool feedChanged = true, bool filterChanged = false}) {
@@ -244,6 +275,9 @@ class FeedController extends ChangeNotifier {
       _postsLoadSeq++;
       _shortsLoadSeq++;
       _categoriesLoadSeq++;
+      _bookmarksLoadSeq++;
+      _isLoadingMore = false;
+      _isLoadingMoreShorts = false;
       _resetInMemoryLists();
       _notify(feedChanged: true, filterChanged: true);
     }
@@ -256,6 +290,9 @@ class FeedController extends ChangeNotifier {
     _postsLoadSeq++;
     _shortsLoadSeq++;
     _categoriesLoadSeq++;
+    _bookmarksLoadSeq++;
+    _isLoadingMore = false;
+    _isLoadingMoreShorts = false;
     _resetInMemoryLists();
     await _cacheStore.clearUserScope(scope);
     _cacheStore.setUserScope('guest');
@@ -295,6 +332,7 @@ class FeedController extends ChangeNotifier {
     if (!forceRefresh && _postsInFlight.containsKey(cacheKey)) {
       return _postsInFlight[cacheKey]!;
     }
+    _isLoadingMore = false;
     final seq = ++_postsLoadSeq;
     final future = _doLoadPosts(
       cacheKey: cacheKey,
@@ -315,6 +353,7 @@ class FeedController extends ChangeNotifier {
     required int seq,
     required bool forceRefresh,
   }) async {
+    var handledFromFreshCache = false;
     if (!forceRefresh && _rawPosts.isEmpty) {
       // Fast synchronous memory-cache hit prevents skeleton flash on tab/filter switches.
       final memHit = _cacheStore.peekMemory(cacheKey, allowStale: true);
@@ -328,7 +367,10 @@ class FeedController extends ChangeNotifier {
           _rawPosts = _sortPostsList(decoded, _activeSort);
           _isLoading = false;
           _notify();
-          if (!memHit.isStale) return;
+          if (!memHit.isStale) {
+            handledFromFreshCache = true;
+            return;
+          }
         }
       }
     }
@@ -341,7 +383,10 @@ class FeedController extends ChangeNotifier {
         _rawPosts = _sortPostsList(cached.posts, _activeSort);
         _isLoading = false;
         _notify();
-        if (!cached.isStale) return;
+        if (!cached.isStale) {
+          handledFromFreshCache = true;
+          return;
+        }
       }
     }
     if (_rawPosts.isEmpty && !_isLoading) {
@@ -375,7 +420,7 @@ class FeedController extends ChangeNotifier {
       if (_disposed || seq != _postsLoadSeq) return;
       _errorMessage = e.toString();
     } finally {
-      if (!_disposed && seq == _postsLoadSeq) {
+      if (!_disposed && seq == _postsLoadSeq && !handledFromFreshCache) {
         _isLoading = false;
         _notify();
       }
@@ -386,6 +431,11 @@ class FeedController extends ChangeNotifier {
     if (_isLoadingMore ||
         _postsNextCursor == null ||
         _postsNextCursor!.isEmpty) {
+      return;
+    }
+    if (_rawPosts.length >= _maxInMemoryItems) {
+      _postsNextCursor = null;
+      _notify();
       return;
     }
     final seq = _postsLoadSeq;
@@ -402,11 +452,17 @@ class FeedController extends ChangeNotifier {
       );
       if (_disposed || seq != _postsLoadSeq) return;
       actionController.ingestPosts(page.posts, notify: false);
-      _rawPosts = FeedCacheHelper.mergePaginated(_rawPosts, page.posts);
-      _postsNextCursor = page.nextCursor;
+      final merged = FeedCacheHelper.mergePaginated(_rawPosts, page.posts);
+      if (merged.length >= _maxInMemoryItems) {
+        _rawPosts = merged.take(_maxInMemoryItems).toList();
+        _postsNextCursor = null;
+      } else {
+        _rawPosts = merged;
+        _postsNextCursor = page.nextCursor;
+      }
     } catch (_) {
     } finally {
-      if (!_disposed) {
+      if (!_disposed && seq == _postsLoadSeq) {
         _isLoadingMore = false;
         _notify();
       }
@@ -418,11 +474,13 @@ class FeedController extends ChangeNotifier {
       _activeShortsFilter = filter;
       _rawShorts = [];
       _shortsNextCursor = null;
+      _isLoadingMoreShorts = false;
     }
     final cacheKey = 'shorts_$_activeShortsFilter';
     if (!forceRefresh && _shortsInFlight.containsKey(cacheKey)) {
       return _shortsInFlight[cacheKey]!;
     }
+    _isLoadingMoreShorts = false;
     final seq = ++_shortsLoadSeq;
     final future = _doLoadShorts(
       filter: _activeShortsFilter,
@@ -445,6 +503,7 @@ class FeedController extends ChangeNotifier {
     required int seq,
     required bool forceRefresh,
   }) async {
+    var handledFromFreshCache = false;
     if (!forceRefresh && _rawShorts.isEmpty) {
       final memHit = _cacheStore.peekMemory(cacheKey, allowStale: true);
       if (memHit != null && memHit.data is List) {
@@ -457,7 +516,10 @@ class FeedController extends ChangeNotifier {
           _rawShorts = decoded;
           _isShortsLoading = false;
           _notify(feedChanged: false);
-          if (!memHit.isStale) return;
+          if (!memHit.isStale) {
+            handledFromFreshCache = true;
+            return;
+          }
         }
       }
     }
@@ -473,7 +535,10 @@ class FeedController extends ChangeNotifier {
           _rawShorts = cached.posts;
           _isShortsLoading = false;
           _notify(feedChanged: false);
-          if (!cached.isStale) return;
+          if (!cached.isStale) {
+            handledFromFreshCache = true;
+            return;
+          }
         }
       }
     }
@@ -497,7 +562,7 @@ class FeedController extends ChangeNotifier {
       if (_disposed || seq != _shortsLoadSeq) return;
       _shortsErrorMessage = e.toString();
     } finally {
-      if (!_disposed && seq == _shortsLoadSeq) {
+      if (!_disposed && seq == _shortsLoadSeq && !handledFromFreshCache) {
         _isShortsLoading = false;
         _notify(feedChanged: false);
       }
@@ -508,6 +573,11 @@ class FeedController extends ChangeNotifier {
     if (_isLoadingMoreShorts ||
         _shortsNextCursor == null ||
         _shortsNextCursor!.isEmpty) {
+      return;
+    }
+    if (_rawShorts.length >= _maxInMemoryItems) {
+      _shortsNextCursor = null;
+      _notify(feedChanged: false);
       return;
     }
     final seq = _shortsLoadSeq;
@@ -521,41 +591,69 @@ class FeedController extends ChangeNotifier {
       );
       if (_disposed || seq != _shortsLoadSeq) return;
       actionController.ingestPosts(page.posts, notify: false);
-      _rawShorts = FeedCacheHelper.mergePaginated(_rawShorts, page.posts);
-      _shortsNextCursor = page.nextCursor;
+      final merged = FeedCacheHelper.mergePaginated(_rawShorts, page.posts);
+      if (merged.length >= _maxInMemoryItems) {
+        _rawShorts = merged.take(_maxInMemoryItems).toList();
+        _shortsNextCursor = null;
+      } else {
+        _rawShorts = merged;
+        _shortsNextCursor = page.nextCursor;
+      }
     } catch (_) {
     } finally {
-      if (!_disposed) {
+      if (!_disposed && seq == _shortsLoadSeq) {
         _isLoadingMoreShorts = false;
         _notify(feedChanged: false);
       }
     }
   }
 
-  Future<void> loadBookmarks({bool forceRefresh = false}) async {
+  Future<void> loadBookmarks({bool forceRefresh = false}) {
+    if (!forceRefresh && _bookmarksInFlight != null) {
+      return _bookmarksInFlight!;
+    }
+    final seq = ++_bookmarksLoadSeq;
+    final future = _doLoadBookmarks(seq: seq, forceRefresh: forceRefresh);
+    _bookmarksInFlight = future;
+    future.whenComplete(() {
+      if (identical(_bookmarksInFlight, future)) {
+        _bookmarksInFlight = null;
+      }
+    });
+    return future;
+  }
+
+  Future<void> _doLoadBookmarks({
+    required int seq,
+    required bool forceRefresh,
+  }) async {
     const cacheKey = 'bookmarks_list';
+    var handledFromFreshCache = false;
     if (!forceRefresh && _rawBookmarks.isEmpty) {
       final cached =
           await FeedCacheHelper.readCachedPostsWithMeta(_cacheStore, cacheKey);
-      if (_disposed) return;
+      if (_disposed || seq != _bookmarksLoadSeq) return;
       if (cached != null) {
         actionController.ingestPosts(cached.posts, notify: false);
         _rawBookmarks = cached.posts;
         _notify(feedChanged: false);
-        if (!cached.isStale) return;
+        if (!cached.isStale) {
+          handledFromFreshCache = true;
+          return;
+        }
       }
     }
     _isBookmarksLoading = true;
     _notify(feedChanged: false);
     try {
       final saved = await _repository.getBookmarks(limit: 40);
-      if (_disposed) return;
+      if (_disposed || seq != _bookmarksLoadSeq) return;
       actionController.ingestPosts(saved, notify: false);
       _rawBookmarks = saved;
       await FeedCacheHelper.writeCachedPosts(_cacheStore, cacheKey, saved);
     } catch (_) {
     } finally {
-      if (!_disposed) {
+      if (!_disposed && seq == _bookmarksLoadSeq && !handledFromFreshCache) {
         _isBookmarksLoading = false;
         _notify(feedChanged: false);
       }
@@ -567,6 +665,7 @@ class FeedController extends ChangeNotifier {
     _activeTab = tab;
     _rawPosts = [];
     _postsNextCursor = null;
+    _isLoadingMore = false;
     _notify(feedChanged: false, filterChanged: true);
     loadCategories();
     loadPosts();
@@ -578,6 +677,7 @@ class FeedController extends ChangeNotifier {
     _selectedCategoryFilter = next;
     _rawPosts = [];
     _postsNextCursor = null;
+    _isLoadingMore = false;
     _notify(feedChanged: false, filterChanged: true);
     loadPosts();
   }
@@ -612,6 +712,7 @@ class FeedController extends ChangeNotifier {
     _selectedTopicFilter = next;
     _rawPosts = [];
     _postsNextCursor = null;
+    _isLoadingMore = false;
     _notify(feedChanged: false, filterChanged: true);
     loadPosts();
   }
@@ -727,12 +828,28 @@ class FeedController extends ChangeNotifier {
   }
 
   Future<bool> toggleFollowAuthor(String handle) async {
-    final nextFollow = await _repository.toggleFollowAuthor(handle);
-    _rawPosts = FeedCacheHelper.updateAuthorFollow(_rawPosts, handle, nextFollow);
-    _rawShorts =
-        FeedCacheHelper.updateAuthorFollow(_rawShorts, handle, nextFollow);
-    _notify();
-    return nextFollow;
+    final clean = handle.replaceFirst('@', '').trim().toLowerCase();
+    if (clean.isEmpty || !_followInFlight.add(clean)) {
+      final existing = _rawPosts.cast<Post?>().firstWhere(
+            (p) =>
+                p!.author.handle.replaceFirst('@', '').toLowerCase() == clean,
+            orElse: () => null,
+          );
+      return existing?.author.isFollowing ?? false;
+    }
+    final scopeAtCall = _cacheStore.userScope;
+    try {
+      final nextFollow = await _repository.toggleFollowAuthor(handle);
+      if (_disposed || scopeAtCall != _cacheStore.userScope) return nextFollow;
+      _rawPosts =
+          FeedCacheHelper.updateAuthorFollow(_rawPosts, handle, nextFollow);
+      _rawShorts =
+          FeedCacheHelper.updateAuthorFollow(_rawShorts, handle, nextFollow);
+      _notify();
+      return nextFollow;
+    } finally {
+      _followInFlight.remove(clean);
+    }
   }
 
   Future<void> recordView(String postId) async {
@@ -755,6 +872,7 @@ class FeedController extends ChangeNotifier {
     _feedVersion.dispose();
     _filterVersion.dispose();
     if (_ownsActionController) actionController.dispose();
+    _ownedDefaultApiClient?.close();
     super.dispose();
   }
 }

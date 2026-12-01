@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
@@ -161,7 +162,6 @@ class VideoCenterOverlay extends StatelessWidget {
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: Colors.black.withAlpha(140),
-                border: Border.all(color: Colors.white.withAlpha(80)),
               ),
               child: const Icon(
                 Icons.refresh_rounded,
@@ -191,7 +191,6 @@ class VideoCenterOverlay extends StatelessWidget {
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           color: Colors.black.withAlpha(125),
-          border: Border.all(color: Colors.white.withAlpha(90)),
         ),
         child: const Icon(
           Icons.play_arrow_rounded,
@@ -203,22 +202,60 @@ class VideoCenterOverlay extends StatelessWidget {
   }
 }
 
-class VideoHeartBurst extends StatelessWidget {
+class VideoHeartBurst extends StatefulWidget {
   final bool visible;
 
   const VideoHeartBurst({super.key, required this.visible});
 
   @override
+  State<VideoHeartBurst> createState() => _VideoHeartBurstState();
+}
+
+class _VideoHeartBurstState extends State<VideoHeartBurst> {
+  bool _mounted = false;
+  Timer? _unmountTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _mounted = widget.visible;
+  }
+
+  @override
+  void didUpdateWidget(covariant VideoHeartBurst oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.visible) {
+      _unmountTimer?.cancel();
+      if (!_mounted) _mounted = true;
+    } else if (oldWidget.visible && !widget.visible && _mounted) {
+      _unmountTimer?.cancel();
+      _unmountTimer = Timer(const Duration(milliseconds: 220), () {
+        if (mounted && !widget.visible) {
+          setState(() => _mounted = false);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _unmountTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    if (!_mounted) return const SizedBox.shrink();
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return IgnorePointer(
       child: Center(
         child: AnimatedScale(
-          scale: visible ? 1.15 : 0.0,
-          duration: const Duration(milliseconds: 220),
+          scale: widget.visible ? 1.15 : 0.0,
+          duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 220),
           curve: Curves.elasticOut,
           child: AnimatedOpacity(
-            opacity: visible ? 1.0 : 0.0,
-            duration: const Duration(milliseconds: 180),
+            opacity: widget.visible ? 1.0 : 0.0,
+            duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 180),
             child: const Icon(
               Icons.favorite_rounded,
               color: AppColors.like,

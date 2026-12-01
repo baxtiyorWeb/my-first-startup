@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { enforceAdminGuard } from "@/server/common/admin-guard";
+import { errorResponse } from "@/server/common/response";
+import { AppError } from "@/server/common/errors";
+import { isValidUuid } from "@/server/common/security";
 import {
   listAccountDeletionRequests,
   resolveAccountDeletionRequest,
@@ -11,8 +14,8 @@ export async function GET(req: NextRequest) {
 
   try {
     const { searchParams } = new URL(req.url);
-    const limit = Math.min(Number(searchParams.get("limit") || 100), 200);
-    const offset = Number(searchParams.get("offset") || 0);
+    const limit = Math.min(Math.max(Number(searchParams.get("limit") || 100), 1), 200);
+    const offset = Math.max(Number(searchParams.get("offset") || 0), 0);
 
     const requests = await listAccountDeletionRequests(limit, offset);
 
@@ -21,11 +24,7 @@ export async function GET(req: NextRequest) {
       data: { requests, total: requests.length },
     });
   } catch (error) {
-    console.error("[ADMIN_ACCOUNT_DELETIONS_GET_ERROR]", error);
-    return NextResponse.json(
-      { success: false, error: (error as Error).message },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }
 
@@ -38,11 +37,8 @@ export async function POST(req: NextRequest) {
     const requestId = typeof body.id === "string" ? body.id : "";
     const action = body.action === "reject" ? "reject" : "approve";
 
-    if (!requestId) {
-      return NextResponse.json(
-        { success: false, error: "So'rov ID si ko'rsatilmadi" },
-        { status: 400 }
-      );
+    if (!requestId || !isValidUuid(requestId)) {
+      throw AppError.badRequest("So'rov ID si noto'g'ri");
     }
 
     const result = await resolveAccountDeletionRequest(
@@ -53,10 +49,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true, message: result.message });
   } catch (error) {
-    console.error("[ADMIN_ACCOUNT_DELETIONS_POST_ERROR]", error);
-    return NextResponse.json(
-      { success: false, error: (error as Error).message },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }

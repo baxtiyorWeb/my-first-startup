@@ -104,6 +104,7 @@ class ActionSyncEngine with WidgetsBindingObserver {
 
     try {
       await queue.ensureLoaded();
+      final scopeAtStart = queue.userScope;
       final ready = queue.takeReadyActions(
         limit: 50,
         ignoreBackoff: ignoreBackoff,
@@ -122,12 +123,14 @@ class ActionSyncEngine with WidgetsBindingObserver {
         outcomes = await repository.syncBatch(ready);
       } catch (e) {
         if (e is ApiException && (e.statusCode == 404 || e.statusCode == 501)) {
-          outcomes = await _replayIndividually(ready);
+          outcomes = await _replayIndividually(ready, scopeAtStart: scopeAtStart);
         } else {
-          await _handleBatchTransportError(ready, e);
+          await _handleBatchTransportError(ready, e, scopeAtStart: scopeAtStart);
           return;
         }
       }
+
+      if (_isDisposed || scopeAtStart != queue.userScope) return;
 
       final byKey = {for (final o in outcomes) o.idempotencyKey: o};
       final succeededKeys = <String>[];
@@ -172,6 +175,7 @@ class ActionSyncEngine with WidgetsBindingObserver {
         }
       }
 
+      if (_isDisposed || scopeAtStart != queue.userScope) return;
       if (retryUpdates.isNotEmpty) {
         await queue.markRetryBatch(retryUpdates);
       }
@@ -181,6 +185,7 @@ class ActionSyncEngine with WidgetsBindingObserver {
       if (succeededKeys.isNotEmpty) {
         await queue.markSucceeded(succeededKeys);
       }
+      if (_isDisposed || scopeAtStart != queue.userScope) return;
 
       for (final cb in syncedCallbacks) {
         onActionSynced?.call(cb.item, cb.outcome);
@@ -203,12 +208,14 @@ class ActionSyncEngine with WidgetsBindingObserver {
   }
 
   Future<List<PostActionOutcome>> _replayIndividually(
-    List<PendingAction> items,
-  ) async {
+    List<PendingAction> items, {
+    required String scopeAtStart,
+  }) async {
     final results = <PostActionOutcome>[];
     final remaining = <PendingAction>[];
 
     for (var idx = 0; idx < items.length; idx++) {
+      if (_isDisposed || scopeAtStart != queue.userScope) break;
       final item = items[idx];
       try {
         late final PostActionOutcome res;
@@ -234,8 +241,10 @@ class ActionSyncEngine with WidgetsBindingObserver {
             );
             break;
         }
+        if (_isDisposed || scopeAtStart != queue.userScope) break;
         results.add(res);
       } catch (e) {
+        if (_isDisposed || scopeAtStart != queue.userScope) break;
         if (e is ApiException && e.statusCode == 404) {
           results.add(
             PostActionOutcome(
@@ -249,7 +258,11 @@ class ActionSyncEngine with WidgetsBindingObserver {
         } else {
           remaining.addAll(items.sublist(idx));
           if (remaining.isNotEmpty) {
-            await _handleBatchTransportError(remaining, e);
+            await _handleBatchTransportError(
+              remaining,
+              e,
+              scopeAtStart: scopeAtStart,
+            );
           }
           break;
         }
@@ -260,8 +273,10 @@ class ActionSyncEngine with WidgetsBindingObserver {
 
   Future<void> _handleBatchTransportError(
     List<PendingAction> items,
-    Object error,
-  ) async {
+    Object error, {
+    required String scopeAtStart,
+  }) async {
+    if (_isDisposed || scopeAtStart != queue.userScope) return;
     if (error is ApiException && error.statusCode == 401) {
       await queue.markRetryBatch([
         for (final item in items)

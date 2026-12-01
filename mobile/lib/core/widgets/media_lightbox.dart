@@ -18,12 +18,16 @@ class MediaLightbox extends StatefulWidget {
   }) {
     if (urls.isEmpty) return Future.value();
     final safeIndex = initialIndex.clamp(0, urls.length - 1);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Navigator.of(context).push(
       PageRouteBuilder(
-        opaque: false,
-        transitionDuration: const Duration(milliseconds: 200),
-        reverseTransitionDuration: const Duration(milliseconds: 180),
-        barrierColor: Colors.black.withAlpha(240),
+        opaque: true,
+        transitionDuration: reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 200),
+        reverseTransitionDuration: reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 180),
         pageBuilder: (_, _, _) => MediaLightbox(
           urls: urls,
           initialIndex: safeIndex,
@@ -73,7 +77,7 @@ class _MediaLightboxState extends State<MediaLightbox> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.black.withAlpha(240),
+      backgroundColor: Colors.black,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         foregroundColor: Colors.white,
@@ -119,6 +123,7 @@ class _MediaLightboxState extends State<MediaLightbox> {
               child: AppMediaImage(
                 source: widget.urls[index],
                 fit: BoxFit.contain,
+                maxCacheWidth: 1440,
                 errorColor: Colors.white54,
               ),
             ),

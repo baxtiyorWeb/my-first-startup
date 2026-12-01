@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/constants/api_constants.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_avatar.dart';
 import '../../../core/widgets/confirm_dialog.dart';
 import '../../../core/widgets/keyboard_inset_padding.dart';
@@ -48,6 +49,8 @@ class CommunityScreen extends StatefulWidget {
 
 class _CommunityScreenState extends State<CommunityScreen>
     with WidgetsBindingObserver {
+  static const int _maxInMemoryMessages = 300;
+
   late final CommunityStreamClient _stream = widget.streamFactory != null
       ? widget.streamFactory!()
       : CommunityStreamClient(
@@ -60,28 +63,33 @@ class _CommunityScreenState extends State<CommunityScreen>
   final ScrollController _scrollController = ScrollController();
   final FocusNode _focusNode = FocusNode();
   final ImagePicker _picker = ImagePicker();
-  final Map<String, GlobalKey> _messageKeys = {};
   final Set<String> _pendingReactions = {};
   final Set<String> _deletingIds = {};
+
+  final ValueNotifier<bool> _isConnectedNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<String?> _typingLabelNotifier = ValueNotifier<String?>(null);
+  final ValueNotifier<String?> _highlightIdNotifier = ValueNotifier<String?>(null);
+  final ValueNotifier<CommunityMessage?> _replyToNotifier =
+      ValueNotifier<CommunityMessage?>(null);
+  final ValueNotifier<int> _messagesVersion = ValueNotifier<int>(0);
+  final ValueNotifier<bool> _isSendingNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _isUploadingNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _isLoadingMoreNotifier = ValueNotifier<bool>(false);
 
   CommunityOverview? _overview;
   final List<CommunityMessage> _messages = [];
   bool _isLoading = true;
   bool _isRefreshing = false;
-  bool _isLoadingMore = false;
-  bool _isSending = false;
-  bool _isUploading = false;
-  bool _isConnected = false;
   bool _hasMore = false;
   String? _nextCursor;
   String? _error;
-  String? _highlightId;
   Timer? _highlightTimer;
-  CommunityMessage? _replyTo;
-  String? _typingLabel;
   Timer? _typingTimer;
   DateTime _lastTypingSent = DateTime.fromMillisecondsSinceEpoch(0);
   final Map<String, Timer> _typingTimers = {};
+  final Map<String, String> _typingUsers = {};
+  bool _scrollQueued = false;
+  bool _pendingAnimateScroll = false;
 
   @override
   void initState() {
@@ -90,10 +98,10 @@ class _CommunityScreenState extends State<CommunityScreen>
     _textController.addListener(_onComposerTextChanged);
     _scrollController.addListener(_onScroll);
     _stream.onConnected = () {
-      if (mounted) setState(() => _isConnected = true);
+      if (mounted) _isConnectedNotifier.value = true;
     };
     _stream.onDisconnected = () {
-      if (mounted) setState(() => _isConnected = false);
+      if (mounted) _isConnectedNotifier.value = false;
     };
     _stream.onEvent = _handleStreamEvent;
     _stream.start();
@@ -104,6 +112,16 @@ class _CommunityScreenState extends State<CommunityScreen>
     final hasText = _textController.text.trim().isNotEmpty;
     if (_hasComposerText.value != hasText) {
       _hasComposerText.value = hasText;
+    }
+  }
+
+  void _syncTypingLabel() {
+    if (_typingUsers.isEmpty) {
+      _typingLabelNotifier.value = null;
+    } else if (_typingUsers.length == 1) {
+      _typingLabelNotifier.value = '${_typingUsers.values.first} yozmoqda';
+    } else {
+      _typingLabelNotifier.value = '${_typingUsers.length} kishi yozmoqda';
     }
   }
 
@@ -127,8 +145,18 @@ class _CommunityScreenState extends State<CommunityScreen>
     for (final timer in _typingTimers.values) {
       timer.cancel();
     }
+    _typingTimers.clear();
+    _typingUsers.clear();
     _textController.removeListener(_onComposerTextChanged);
     _hasComposerText.dispose();
+    _isConnectedNotifier.dispose();
+    _typingLabelNotifier.dispose();
+    _highlightIdNotifier.dispose();
+    _replyToNotifier.dispose();
+    _messagesVersion.dispose();
+    _isSendingNotifier.dispose();
+    _isUploadingNotifier.dispose();
+    _isLoadingMoreNotifier.dispose();
     _stream.dispose();
     _textController.dispose();
     _scrollController.dispose();
@@ -154,17 +182,42 @@ class _CommunityScreenState extends State<CommunityScreen>
       final overview = results[1] as CommunityOverview;
       if (!mounted) return;
       final shouldScrollBottom = !silent || _messages.isEmpty;
-      setState(() {
+      final localUnsent =
+          _messages.where((m) => m.pending || m.failed).toList();
+      final wasEmpty = _messages.isEmpty;
+
+      if (silent && _messages.length > page.messages.length) {
+        for (final msg in page.messages) {
+          _mergeMessage(msg);
+        }
+      } else {
         _messages
           ..clear()
           ..addAll(page.messages);
-        _messageKeys.clear();
+        for (final local in localUnsent) {
+          final matched = _messages.any(
+            (m) =>
+                m.id == local.id ||
+                (local.clientMessageId != null &&
+                    m.clientMessageId == local.clientMessageId),
+          );
+          if (!matched) _mergeMessage(local);
+        }
         _hasMore = page.hasMore;
         _nextCursor = page.nextCursor;
+      }
+
+      if (_isLoading || wasEmpty != _messages.isEmpty || _overview == null) {
+        setState(() {
+          _overview = overview;
+          _isLoading = false;
+          _error = null;
+        });
+      } else {
         _overview = overview;
-        _isLoading = false;
         _error = null;
-      });
+      }
+      _messagesVersion.value++;
       if (shouldScrollBottom) {
         _scrollToBottom(animated: false);
       }
@@ -183,26 +236,33 @@ class _CommunityScreenState extends State<CommunityScreen>
   }
 
   Future<void> _loadMore() async {
-    if (_isLoadingMore || !_hasMore || _nextCursor == null) return;
-    setState(() => _isLoadingMore = true);
-    final previousMax = _scrollController.hasClients
-        ? _scrollController.position.maxScrollExtent
-        : 0.0;
-    final previousOffset =
-        _scrollController.hasClients ? _scrollController.offset : 0.0;
+    if (_isLoadingMoreNotifier.value || !_hasMore || _nextCursor == null) {
+      return;
+    }
+    if (_messages.length >= _maxInMemoryMessages) {
+      _hasMore = false;
+      _messagesVersion.value++;
+      return;
+    }
+    _isLoadingMoreNotifier.value = true;
     try {
       final page = await widget.repository.getMessages(cursor: _nextCursor);
       if (!mounted) return;
-      setState(() {
-        _messages.insertAll(0, page.messages);
+      final existingIds = _messages.map((m) => m.id).toSet();
+      final older =
+          page.messages.where((m) => !existingIds.contains(m.id)).toList();
+      final available = _maxInMemoryMessages - _messages.length;
+      if (available <= 0) {
+        _hasMore = false;
+      } else if (older.length > available) {
+        _messages.insertAll(0, older.sublist(older.length - available));
+        _hasMore = false;
+      } else {
+        _messages.insertAll(0, older);
         _hasMore = page.hasMore;
-        _nextCursor = page.nextCursor;
-      });
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!_scrollController.hasClients) return;
-        final delta = _scrollController.position.maxScrollExtent - previousMax;
-        _scrollController.jumpTo(previousOffset + delta);
-      });
+      }
+      _nextCursor = page.nextCursor;
+      _messagesVersion.value++;
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -210,29 +270,39 @@ class _CommunityScreenState extends State<CommunityScreen>
         );
       }
     } finally {
-      if (mounted) setState(() => _isLoadingMore = false);
+      if (mounted) _isLoadingMoreNotifier.value = false;
     }
   }
 
   void _onScroll() {
     if (!_scrollController.hasClients) return;
-    if (_scrollController.offset <= 60 && _hasMore && !_isLoadingMore) {
+    final pos = _scrollController.position;
+    if (pos.pixels >= pos.maxScrollExtent - 80 &&
+        _hasMore &&
+        !_isLoadingMoreNotifier.value) {
       _loadMore();
     }
   }
 
   void _scrollToBottom({bool animated = true}) {
+    if (animated) _pendingAnimateScroll = true;
+    if (_scrollQueued) return;
+    _scrollQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_scrollController.hasClients) return;
-      final target = _scrollController.position.maxScrollExtent;
-      if (animated) {
+      _scrollQueued = false;
+      final shouldAnimate = _pendingAnimateScroll;
+      _pendingAnimateScroll = false;
+      if (!mounted || !_scrollController.hasClients) return;
+      final current = _scrollController.position.pixels;
+      if (shouldAnimate) {
+        if (current.abs() < 4) return;
         _scrollController.animateTo(
-          target,
+          0,
           duration: const Duration(milliseconds: 220),
           curve: Curves.easeOut,
         );
-      } else {
-        _scrollController.jumpTo(target);
+      } else if (current.abs() >= 2) {
+        _scrollController.jumpTo(0);
       }
     });
   }
@@ -250,11 +320,14 @@ class _CommunityScreenState extends State<CommunityScreen>
         final raw = data['message'];
         if (raw is Map<String, dynamic>) {
           final message = CommunityMessage.fromJson(raw);
-          final wasAtBottom = _scrollController.hasClients &&
-              _scrollController.position.maxScrollExtent -
-                      _scrollController.offset <
-                  140;
-          setState(() => _mergeMessage(message));
+          final wasEmpty = _messages.isEmpty;
+          final wasAtBottom = !_scrollController.hasClients ||
+              _scrollController.position.pixels <= 140;
+          _mergeMessage(message);
+          if (wasEmpty) {
+            setState(() {});
+          }
+          _messagesVersion.value++;
           if (wasAtBottom || message.isMine) _scrollToBottom();
           _markRead();
         }
@@ -262,8 +335,14 @@ class _CommunityScreenState extends State<CommunityScreen>
       case 'message:deleted':
         final id = data['messageId']?.toString();
         if (id != null) {
-          _messageKeys.remove(id);
-          setState(() => _messages.removeWhere((item) => item.id == id));
+          final before = _messages.length;
+          _messages.removeWhere((item) => item.id == id);
+          if (_messages.length != before) {
+            if (_messages.isEmpty) {
+              setState(() {});
+            }
+            _messagesVersion.value++;
+          }
         }
         break;
       case 'message:reaction':
@@ -274,49 +353,59 @@ class _CommunityScreenState extends State<CommunityScreen>
         final rawList = data['reactions'] as List<dynamic>? ?? const [];
         if (id == null) break;
         final isMyReaction = userId == widget.currentUserId;
-        setState(() {
-          for (var i = 0; i < _messages.length; i++) {
-            if (_messages[i].id != id) continue;
-            final current = _messages[i];
-            final updated = rawList
-                .whereType<Map<String, dynamic>>()
-                .map((entry) {
-                  final entryEmoji = entry['emoji']?.toString() ?? '';
-                  final existing = current.reactions
-                      .where((r) => r.emoji == entryEmoji)
-                      .toList();
-                  final reacted = isMyReaction && entryEmoji == emoji
-                      ? added
-                      : (existing.isNotEmpty && existing.first.reacted);
-                  return CommunityReaction(
-                    emoji: entryEmoji,
-                    count: (entry['count'] as num?)?.toInt() ?? 0,
-                    reacted: reacted,
-                  );
-                })
-                .toList();
-            _messages[i] = current.copyWith(reactions: updated);
-            break;
-          }
-        });
+        var changed = false;
+        for (var i = 0; i < _messages.length; i++) {
+          if (_messages[i].id != id) continue;
+          final current = _messages[i];
+          final updated = rawList
+              .whereType<Map<String, dynamic>>()
+              .map((entry) {
+                final entryEmoji = entry['emoji']?.toString() ?? '';
+                final existing = current.reactions
+                    .where((r) => r.emoji == entryEmoji)
+                    .toList();
+                final reacted = isMyReaction && entryEmoji == emoji
+                    ? added
+                    : (existing.isNotEmpty && existing.first.reacted);
+                return CommunityReaction(
+                  emoji: entryEmoji,
+                  count: (entry['count'] as num?)?.toInt() ?? 0,
+                  reacted: reacted,
+                );
+              })
+              .toList();
+          _messages[i] = current.copyWith(reactions: updated);
+          changed = true;
+          break;
+        }
+        if (changed) _messagesVersion.value++;
         break;
       case 'typing:start':
         final userId = data['userId']?.toString();
         final name = data['name']?.toString() ?? 'Foydalanuvchi';
         if (userId == null || userId == widget.currentUserId) break;
         _typingTimers[userId]?.cancel();
+        _typingUsers[userId] = name;
         _typingTimers[userId] = Timer(const Duration(seconds: 6), () {
           _typingTimers.remove(userId);
-          if (mounted) setState(() => _typingLabel = null);
+          _typingUsers.remove(userId);
+          if (mounted) _syncTypingLabel();
         });
-        setState(() => _typingLabel = '$name yozmoqda');
+        _syncTypingLabel();
         break;
       case 'typing:stop':
         final userId = data['userId']?.toString();
         if (userId != null) {
           _typingTimers.remove(userId)?.cancel();
+          _typingUsers.remove(userId);
+        } else {
+          for (final t in _typingTimers.values) {
+            t.cancel();
+          }
+          _typingTimers.clear();
+          _typingUsers.clear();
         }
-        setState(() => _typingLabel = null);
+        _syncTypingLabel();
         break;
       default:
         break;
@@ -325,21 +414,21 @@ class _CommunityScreenState extends State<CommunityScreen>
 
   void _mergeMessage(CommunityMessage message) {
     _messages.removeWhere((item) {
-      final matches = item.id == message.id ||
+      return item.id == message.id ||
           (message.clientMessageId != null &&
               item.clientMessageId == message.clientMessageId);
-      if (matches && item.id != message.id) {
-        _messageKeys.remove(item.id);
-      }
-      return matches;
     });
     if (_messages.isEmpty ||
         !message.createdAt.isBefore(_messages.last.createdAt)) {
       _messages.add(message);
-      return;
+    } else {
+      _messages.add(message);
+      _messages.sort((a, b) => a.createdAt.compareTo(b.createdAt));
     }
-    _messages.add(message);
-    _messages.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    if (_messages.length > _maxInMemoryMessages) {
+      _messages.removeRange(0, _messages.length - _maxInMemoryMessages);
+      _hasMore = false;
+    }
   }
 
   void _notifyTyping() {
@@ -356,9 +445,9 @@ class _CommunityScreenState extends State<CommunityScreen>
 
   Future<void> _send() async {
     final content = _textController.text.trim();
-    if (content.isEmpty || _isSending) return;
+    if (content.isEmpty || _isSendingNotifier.value) return;
 
-    final replyTarget = _replyTo;
+    final replyTarget = _replyToNotifier.value;
     final clientMessageId =
         'm_${DateTime.now().microsecondsSinceEpoch}_${Random().nextInt(9999)}';
     final optimistic = CommunityMessage(
@@ -377,11 +466,14 @@ class _CommunityScreenState extends State<CommunityScreen>
       pending: true,
     );
 
-    setState(() {
-      _messages.add(optimistic);
-      _isSending = true;
-      _replyTo = null;
-    });
+    final wasEmpty = _messages.isEmpty;
+    _messages.add(optimistic);
+    _isSendingNotifier.value = true;
+    _replyToNotifier.value = null;
+    if (wasEmpty) {
+      setState(() {});
+    }
+    _messagesVersion.value++;
     _textController.clear();
     _scrollToBottom();
 
@@ -392,32 +484,31 @@ class _CommunityScreenState extends State<CommunityScreen>
         clientMessageId: clientMessageId,
       );
       if (!mounted) return;
-      setState(() {
-        _messages.removeWhere((item) => item.id == optimistic.id);
-        _mergeMessage(saved);
-      });
+      _messages.removeWhere((item) => item.id == optimistic.id);
+      _mergeMessage(saved);
+      _messagesVersion.value++;
       _markRead();
     } catch (error) {
       if (!mounted) return;
-      setState(() {
-        final index = _messages.indexWhere((item) => item.id == optimistic.id);
-        if (index >= 0) {
-          _messages[index] = _messages[index].copyWith(
-            pending: false,
-            failed: true,
-          );
-        }
-      });
+      final index = _messages.indexWhere((item) => item.id == optimistic.id);
+      if (index >= 0) {
+        _messages[index] = _messages[index].copyWith(
+          pending: false,
+          failed: true,
+        );
+        _messagesVersion.value++;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(error.toString())),
       );
     } finally {
-      if (mounted) setState(() => _isSending = false);
+      if (mounted) _isSendingNotifier.value = false;
     }
   }
 
   Future<void> _pickAttachment({required bool video}) async {
-    if (_isUploading) return;
+    if (_isUploadingNotifier.value) return;
+    CommunityMessage? optimistic;
     try {
       final XFile? picked = video
           ? await _picker.pickVideo(
@@ -428,16 +519,16 @@ class _CommunityScreenState extends State<CommunityScreen>
               source: ImageSource.gallery,
               imageQuality: 85,
             );
-      if (picked == null) return;
+      if (picked == null || !mounted) return;
 
-      setState(() => _isUploading = true);
+      _isUploadingNotifier.value = true;
       final attachment =
           await widget.repository.uploadFile(File(picked.path));
       if (!mounted) return;
 
       final clientMessageId =
           'm_${DateTime.now().microsecondsSinceEpoch}_${Random().nextInt(9999)}';
-      final optimistic = CommunityMessage(
+      optimistic = CommunityMessage(
         id: 'pending_$clientMessageId',
         content: '',
         messageType: attachment.kind,
@@ -452,45 +543,60 @@ class _CommunityScreenState extends State<CommunityScreen>
         createdAt: DateTime.now(),
         pending: true,
       );
-      setState(() => _messages.add(optimistic));
+      final replyTarget = _replyToNotifier.value;
+      final wasEmpty = _messages.isEmpty;
+      _messages.add(optimistic);
+      if (wasEmpty) {
+        setState(() {});
+      }
+      _messagesVersion.value++;
       _scrollToBottom();
 
       final saved = await widget.repository.sendMessage(
         content: '',
         attachments: [attachment],
-        replyToId: _replyTo?.id,
+        replyToId: replyTarget?.id,
         clientMessageId: clientMessageId,
       );
       if (!mounted) return;
-      setState(() {
-        _messages.removeWhere((item) => item.id == optimistic.id);
-        _replyTo = null;
-        _mergeMessage(saved);
-      });
+      _messages.removeWhere((item) => item.id == optimistic!.id);
+      _replyToNotifier.value = null;
+      _mergeMessage(saved);
+      _messagesVersion.value++;
       _markRead();
     } catch (error) {
       if (!mounted) return;
+      if (optimistic != null) {
+        final index =
+            _messages.indexWhere((item) => item.id == optimistic!.id);
+        if (index >= 0) {
+          _messages[index] = _messages[index].copyWith(
+            pending: false,
+            failed: true,
+          );
+          _messagesVersion.value++;
+        }
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(error.toString())),
       );
     } finally {
-      if (mounted) setState(() => _isUploading = false);
+      if (mounted) _isUploadingNotifier.value = false;
     }
   }
 
   Future<void> _retryFailedMessage(CommunityMessage message) async {
-    if (!message.failed || _isSending) return;
+    if (!message.failed || _isSendingNotifier.value) return;
     final clientMessageId = message.clientMessageId ??
         'm_${DateTime.now().microsecondsSinceEpoch}_${Random().nextInt(9999)}';
-    setState(() {
-      final index = _messages.indexWhere((item) => item.id == message.id);
-      if (index >= 0) {
-        _messages[index] = _messages[index].copyWith(
-          pending: true,
-          failed: false,
-        );
-      }
-    });
+    final index = _messages.indexWhere((item) => item.id == message.id);
+    if (index >= 0) {
+      _messages[index] = _messages[index].copyWith(
+        pending: true,
+        failed: false,
+      );
+      _messagesVersion.value++;
+    }
     try {
       final saved = await widget.repository.sendMessage(
         content: message.content,
@@ -499,23 +605,20 @@ class _CommunityScreenState extends State<CommunityScreen>
         clientMessageId: clientMessageId,
       );
       if (!mounted) return;
-      setState(() {
-        _messageKeys.remove(message.id);
-        _messages.removeWhere((item) => item.id == message.id);
-        _mergeMessage(saved);
-      });
+      _messages.removeWhere((item) => item.id == message.id);
+      _mergeMessage(saved);
+      _messagesVersion.value++;
       _markRead();
     } catch (error) {
       if (!mounted) return;
-      setState(() {
-        final index = _messages.indexWhere((item) => item.id == message.id);
-        if (index >= 0) {
-          _messages[index] = _messages[index].copyWith(
-            pending: false,
-            failed: true,
-          );
-        }
-      });
+      final failIdx = _messages.indexWhere((item) => item.id == message.id);
+      if (failIdx >= 0) {
+        _messages[failIdx] = _messages[failIdx].copyWith(
+          pending: false,
+          failed: true,
+        );
+        _messagesVersion.value++;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(error.toString())),
       );
@@ -529,12 +632,11 @@ class _CommunityScreenState extends State<CommunityScreen>
       final reactions =
           await widget.repository.toggleReaction(message.id, emoji);
       if (!mounted) return;
-      setState(() {
-        final index = _messages.indexWhere((item) => item.id == message.id);
-        if (index >= 0) {
-          _messages[index] = _messages[index].copyWith(reactions: reactions);
-        }
-      });
+      final index = _messages.indexWhere((item) => item.id == message.id);
+      if (index >= 0) {
+        _messages[index] = _messages[index].copyWith(reactions: reactions);
+        _messagesVersion.value++;
+      }
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -559,8 +661,11 @@ class _CommunityScreenState extends State<CommunityScreen>
     try {
       await widget.repository.deleteMessage(message.id);
       if (!mounted) return;
-      _messageKeys.remove(message.id);
-      setState(() => _messages.removeWhere((item) => item.id == message.id));
+      _messages.removeWhere((item) => item.id == message.id);
+      if (_messages.isEmpty) {
+        setState(() {});
+      }
+      _messagesVersion.value++;
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -581,7 +686,8 @@ class _CommunityScreenState extends State<CommunityScreen>
       final updated =
           await widget.repository.editMessage(message.id, result);
       if (!mounted) return;
-      setState(() => _mergeMessage(updated));
+      _mergeMessage(updated);
+      _messagesVersion.value++;
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -591,40 +697,60 @@ class _CommunityScreenState extends State<CommunityScreen>
   }
 
   void _scrollToMessage(String messageId) {
-    final key = _messageKeys[messageId];
-    final context = key?.currentContext;
-    if (context == null) {
-      ScaffoldMessenger.of(this.context).showSnackBar(
+    final idx = _messages.indexWhere((m) => m.id == messageId);
+    if (idx < 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Xabar hozir yuklangan sahifada topilmadi')),
       );
       return;
     }
-    Scrollable.ensureVisible(
-      context,
-      duration: const Duration(milliseconds: 260),
-      alignment: 0.4,
-    );
-    setState(() => _highlightId = messageId);
+    if (_scrollController.hasClients && _messages.length > 1) {
+      final revIdx = _messages.length - 1 - idx;
+      final maxExtent = _scrollController.position.maxScrollExtent;
+      final target = (maxExtent * (revIdx / (_messages.length - 1)))
+          .clamp(0.0, maxExtent);
+      _scrollController.animateTo(
+        target,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOut,
+      );
+    }
+    _highlightIdNotifier.value = messageId;
     _highlightTimer?.cancel();
     _highlightTimer = Timer(const Duration(milliseconds: 2000), () {
-      if (mounted && _highlightId == messageId) {
-        setState(() => _highlightId = null);
+      if (mounted && _highlightIdNotifier.value == messageId) {
+        _highlightIdNotifier.value = null;
       }
     });
   }
 
   void _showMessageActions(CommunityMessage message) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final handleColor = isDark
+        ? AppColors.borderDarkElevated
+        : AppColors.surfaceLightSubtle;
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: isDark ? AppColors.surfaceDarkElevated : Colors.white,
+      backgroundColor:
+          isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLight,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (sheetContext) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            Center(
+              child: Container(
+                margin: const EdgeInsets.only(top: 10, bottom: 2),
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: handleColor,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               child: Wrap(
@@ -661,7 +787,7 @@ class _CommunityScreenState extends State<CommunityScreen>
               title: const Text('Javob berish'),
               onTap: () {
                 Navigator.of(sheetContext).pop();
-                setState(() => _replyTo = message);
+                _replyToNotifier.value = message;
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   if (mounted) _focusNode.requestFocus();
                 });
@@ -746,14 +872,18 @@ class _CommunityScreenState extends State<CommunityScreen>
     final overview = _overview;
     if (overview == null) return;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final handleColor = isDark
+        ? AppColors.borderDarkElevated
+        : AppColors.surfaceLightSubtle;
     final membersFuture = widget.repository.getMembers(limit: 20);
     showModalBottomSheet<void>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
-      backgroundColor: isDark ? AppColors.surfaceDarkElevated : Colors.white,
+      backgroundColor:
+          isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLight,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (sheetContext) => DraggableScrollableSheet(
         expand: false,
@@ -762,8 +892,19 @@ class _CommunityScreenState extends State<CommunityScreen>
         minChildSize: 0.4,
         builder: (context, scrollController) => ListView(
           controller: scrollController,
-          padding: const EdgeInsets.fromLTRB(18, 16, 18, 24),
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
           children: [
+            Center(
+              child: Container(
+                margin: const EdgeInsets.only(bottom: 14),
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: handleColor,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
             Text(
               overview.name,
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
@@ -919,8 +1060,7 @@ class _CommunityScreenState extends State<CommunityScreen>
               height: 34,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(10),
-                color: isDark ? AppColors.surfaceDarkElevated : Colors.black,
-                border: Border.all(color: AppColors.primary.withAlpha(60)),
+                color: AppColors.slateAccent,
               ),
               clipBehavior: Clip.antiAlias,
               child: Image.asset(
@@ -980,13 +1120,16 @@ class _CommunityScreenState extends State<CommunityScreen>
           ],
         ),
         actions: [
-          Container(
-            width: 7,
-            height: 7,
-            margin: const EdgeInsets.only(right: 8),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: _isConnected ? AppColors.success : AppColors.warning,
+          ValueListenableBuilder<bool>(
+            valueListenable: _isConnectedNotifier,
+            builder: (context, connected, _) => Container(
+              width: 7,
+              height: 7,
+              margin: const EdgeInsets.only(right: 8),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: connected ? AppColors.success : AppColors.warning,
+              ),
             ),
           ),
           IconButton(
@@ -1040,107 +1183,139 @@ class _CommunityScreenState extends State<CommunityScreen>
                               ),
                             ),
                           )
-                        : ListView.builder(
-                            controller: _scrollController,
-                            keyboardDismissBehavior:
-                                ScrollViewKeyboardDismissBehavior.onDrag,
-                            padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
-                            itemCount: _messages.length + (_hasMore ? 1 : 0),
-                            itemBuilder: (context, index) {
-                              if (_hasMore && index == 0) {
-                                return Padding(
-                                  padding: const EdgeInsets.only(bottom: 8),
-                                  child: Center(
-                                    child: _isLoadingMore
-                                        ? const SizedBox(
-                                            width: 16,
-                                            height: 16,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                            ),
-                                          )
-                                        : TextButton(
-                                            onPressed: _loadMore,
-                                            child: const Text(
-                                              'Oldingi xabarlar',
-                                              style: TextStyle(fontSize: 11.5),
-                                            ),
-                                          ),
+                        : ListenableBuilder(
+                            listenable: Listenable.merge(
+                              [_messagesVersion, _isLoadingMoreNotifier],
+                            ),
+                            builder: (context, _) {
+                              if (_messages.isEmpty) {
+                                return Center(
+                                  child: Text(
+                                    'Hozircha xabarlar yo\'q.\nBirinchi bo\'lib yozing!',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: isDark
+                                          ? AppColors.textMutedDark
+                                          : AppColors.textMutedLight,
+                                    ),
                                   ),
                                 );
                               }
-                              final messageIndex = _hasMore ? index - 1 : index;
-                              final message = _messages[messageIndex];
-                              final previous = messageIndex > 0
-                                  ? _messages[messageIndex - 1]
-                                  : null;
-                              final showDate = previous == null ||
-                                  _dateLabel(previous.createdAt) !=
-                                      _dateLabel(message.createdAt);
-
-                              _messageKeys.putIfAbsent(
-                                message.id,
-                                () => GlobalKey(),
-                              );
-
-                              return Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  if (showDate)
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 10,
-                                      ),
+                              return ListView.builder(
+                                controller: _scrollController,
+                                reverse: true,
+                                addAutomaticKeepAlives: false,
+                                keyboardDismissBehavior:
+                                    ScrollViewKeyboardDismissBehavior.onDrag,
+                                padding:
+                                    const EdgeInsets.fromLTRB(12, 12, 12, 16),
+                                itemCount:
+                                    _messages.length + (_hasMore ? 1 : 0),
+                                itemBuilder: (context, index) {
+                                  if (_hasMore && index == _messages.length) {
+                                    return Padding(
+                                      padding: const EdgeInsets.only(bottom: 8),
                                       child: Center(
-                                        child: Container(
+                                        child: _isLoadingMoreNotifier.value
+                                            ? const SizedBox(
+                                                width: 16,
+                                                height: 16,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                  strokeWidth: 2,
+                                                ),
+                                              )
+                                            : TextButton(
+                                                onPressed: _loadMore,
+                                                child: const Text(
+                                                  'Oldingi xabarlar',
+                                                  style:
+                                                      TextStyle(fontSize: 11.5),
+                                                ),
+                                              ),
+                                      ),
+                                    );
+                                  }
+                                  final messageIndex =
+                                      _messages.length - 1 - index;
+                                  final message = _messages[messageIndex];
+                                  final previous = messageIndex > 0
+                                      ? _messages[messageIndex - 1]
+                                      : null;
+                                  final showDate = previous == null ||
+                                      _dateLabel(previous.createdAt) !=
+                                          _dateLabel(message.createdAt);
+
+                                  return Column(
+                                    key: ValueKey('comm_msg_${message.id}'),
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      if (showDate)
+                                        Padding(
                                           padding: const EdgeInsets.symmetric(
-                                            horizontal: 10,
-                                            vertical: 3,
+                                            vertical: 10,
                                           ),
-                                          decoration: BoxDecoration(
-                                            color: isDark
-                                                ? AppColors.surfaceDarkSubtle
-                                                : AppColors.surfaceLightSubtle,
-                                            borderRadius:
-                                                BorderRadius.circular(999),
-                                          ),
-                                          child: Text(
-                                            _dateLabel(message.createdAt),
-                                            style: TextStyle(
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.w600,
-                                              color: isDark
-                                                  ? AppColors.textMutedDark
-                                                  : AppColors.textMutedLight,
+                                          child: Center(
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 10,
+                                                vertical: 3,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: isDark
+                                                    ? AppColors
+                                                        .surfaceDarkSubtle
+                                                    : AppColors
+                                                        .surfaceLightSubtle,
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                              ),
+                                              child: Text(
+                                                _dateLabel(message.createdAt),
+                                                style: TextStyle(
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: isDark
+                                                      ? AppColors.textMutedDark
+                                                      : AppColors
+                                                          .textMutedLight,
+                                                ),
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                    ),
-                                  RepaintBoundary(
-                                    child: _buildMessage(message, isDark),
-                                  ),
-                                ],
+                                      _buildMessage(message, isDark),
+                                    ],
+                                  );
+                                },
                               );
                             },
                           ),
           ),
-          if (_typingLabel != null)
-            Padding(
-              padding: const EdgeInsets.only(left: 16, bottom: 2),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  _typingLabel!,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    color: isDark
-                        ? AppColors.textMutedDark
-                        : AppColors.textMutedLight,
+          ValueListenableBuilder<String?>(
+            valueListenable: _typingLabelNotifier,
+            builder: (context, typingLabel, _) {
+              if (typingLabel == null) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(left: 16, bottom: 2),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    typingLabel,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: isDark
+                          ? AppColors.textMutedDark
+                          : AppColors.textMutedLight,
+                    ),
                   ),
                 ),
-              ),
-            ),
+              );
+            },
+          ),
           KeyboardInsetPadding(
             includeBottomSafeArea: true,
             child: RepaintBoundary(child: _buildComposer(isDark)),
@@ -1151,25 +1326,24 @@ class _CommunityScreenState extends State<CommunityScreen>
   }
 
   Widget _buildMessage(CommunityMessage message, bool isDark) {
-    final isHighlighted = _highlightId == message.id;
     final bubbleColor = message.isMine
-        ? AppColors.primary.withAlpha(isDark ? 26 : 22)
-        : (isDark ? AppColors.surfaceDarkElevated : Colors.white);
-    final borderColor = message.isMine
-        ? AppColors.primary.withAlpha(70)
-        : (isDark ? AppColors.borderDark : AppColors.borderLight);
+        ? AppColors.accentSurface(isDark)
+        : AppColors.cardSurface(isDark);
 
-    return Container(
-      key: _messageKeys[message.id],
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        color: isHighlighted ? AppColors.primary.withAlpha(28) : null,
-        border: isHighlighted
-            ? Border.all(color: AppColors.primary.withAlpha(90))
-            : null,
-      ),
+    return ValueListenableBuilder<String?>(
+      valueListenable: _highlightIdNotifier,
+      builder: (context, highlightId, child) {
+        final isHighlighted = highlightId == message.id;
+        return Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            color: isHighlighted ? AppColors.accentSurface(isDark) : null,
+          ),
+          child: child,
+        );
+      },
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1281,18 +1455,17 @@ class _CommunityScreenState extends State<CommunityScreen>
                   onLongPress: () => _showMessageActions(message),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
+                      horizontal: 12,
+                      vertical: 9,
                     ),
                     decoration: BoxDecoration(
                       color: bubbleColor,
                       borderRadius: const BorderRadius.only(
                         topLeft: Radius.circular(4),
-                        topRight: Radius.circular(14),
-                        bottomLeft: Radius.circular(14),
-                        bottomRight: Radius.circular(14),
+                        topRight: Radius.circular(16),
+                        bottomLeft: Radius.circular(16),
+                        bottomRight: Radius.circular(16),
                       ),
-                      border: Border.all(color: borderColor),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1311,23 +1484,23 @@ class _CommunityScreenState extends State<CommunityScreen>
                               decoration: BoxDecoration(
                                 border: Border(
                                   left: BorderSide(
-                                    color: AppColors.primary,
-                                    width: 2,
+                                    color: AppColors.accent(isDark),
+                                    width: 2.5,
                                   ),
                                 ),
                                 color: isDark
-                                    ? Colors.black.withAlpha(60)
-                                    : AppColors.surfaceLightSubtle,
+                                    ? AppColors.backgroundDark.withAlpha(110)
+                                    : AppColors.surfaceLight,
                               ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
                                     '${message.replyTo!.senderName ?? 'Foydalanuvchi'} ga javob',
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 10,
                                       fontWeight: FontWeight.w700,
-                                      color: AppColors.primary,
+                                      color: AppColors.accent(isDark),
                                     ),
                                   ),
                                   Text(
@@ -1380,17 +1553,9 @@ class _CommunityScreenState extends State<CommunityScreen>
                     ...message.reactions.map(
                       (reaction) => Material(
                         color: reaction.reacted
-                            ? AppColors.primary.withAlpha(35)
-                            : (isDark
-                                ? AppColors.surfaceDarkSubtle
-                                : AppColors.surfaceLightSubtle),
-                        shape: StadiumBorder(
-                          side: BorderSide(
-                            color: reaction.reacted
-                                ? AppColors.primary.withAlpha(90)
-                                : Colors.transparent,
-                          ),
-                        ),
+                            ? AppColors.accentSurface(isDark)
+                            : AppColors.inputSurface(isDark),
+                        shape: const StadiumBorder(),
                         clipBehavior: Clip.antiAlias,
                         child: InkWell(
                           onTap: () => _toggleReaction(message, reaction.emoji),
@@ -1401,21 +1566,23 @@ class _CommunityScreenState extends State<CommunityScreen>
                             ),
                             child: Text(
                               '${reaction.emoji} ${reaction.count}',
-                              style: const TextStyle(fontSize: 11),
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: reaction.reacted
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: reaction.reacted
+                                    ? AppColors.accent(isDark)
+                                    : null,
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
                     Material(
-                      color: Colors.transparent,
-                      shape: StadiumBorder(
-                        side: BorderSide(
-                          color: isDark
-                              ? AppColors.borderDark
-                              : AppColors.borderLight,
-                        ),
-                      ),
+                      color: AppColors.inputSurface(isDark),
+                      shape: const StadiumBorder(),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
                         onTap: () => _showMessageActions(message),
@@ -1436,7 +1603,7 @@ class _CommunityScreenState extends State<CommunityScreen>
                     ),
                     InkWell(
                       onTap: () {
-                        setState(() => _replyTo = message);
+                        _replyToNotifier.value = message;
                         _focusNode.requestFocus();
                       },
                       borderRadius: BorderRadius.circular(16),
@@ -1509,20 +1676,15 @@ class _CommunityScreenState extends State<CommunityScreen>
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: isDark ? AppColors.borderDark : AppColors.borderLight,
-            ),
-            color: isDark
-                ? Colors.black.withAlpha(80)
-                : AppColors.surfaceLightSubtle,
+            borderRadius: BorderRadius.circular(12),
+            color: AppColors.inputSurface(isDark),
           ),
           child: Row(
             children: [
               Icon(
                 isVideo ? Icons.play_circle_outline_rounded : Icons.description_outlined,
                 size: 22,
-                color: AppColors.primary,
+                color: AppColors.accent(isDark),
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -1568,91 +1730,107 @@ class _CommunityScreenState extends State<CommunityScreen>
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.sidebarDark : Colors.white,
+        color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
         border: Border(
           top: BorderSide(
-            color: isDark ? AppColors.borderDark : AppColors.borderLight,
+            color: AppColors.hairline(isDark),
+            width: AppSizes.borderHairline,
           ),
         ),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (_replyTo != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(10),
-                  color: AppColors.primary.withAlpha(20),
-                  border: Border.all(color: AppColors.primary.withAlpha(70)),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.reply_rounded,
-                      size: 14,
-                      color: AppColors.primary,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${_replyTo!.sender.name} ga javob',
-                            style: const TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.primary,
-                            ),
-                          ),
-                          Text(
-                            _replyTo!.content.isEmpty
-                                ? '📎 Ilova'
-                                : _replyTo!.content,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              color: isDark
-                                  ? AppColors.textMutedDark
-                                  : AppColors.textMutedLight,
-                            ),
-                          ),
-                        ],
+          ValueListenableBuilder<CommunityMessage?>(
+            valueListenable: _replyToNotifier,
+            builder: (context, replyTo, _) {
+              if (replyTo == null) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    color: AppColors.accentSurface(isDark),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.reply_rounded,
+                        size: 14,
+                        color: AppColors.accent(isDark),
                       ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${replyTo.sender.name} ga javob',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.accent(isDark),
+                              ),
+                            ),
+                            Text(
+                              replyTo.content.isEmpty
+                                  ? '📎 Ilova'
+                                  : replyTo.content,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: isDark
+                                    ? AppColors.textMutedDark
+                                    : AppColors.textMutedLight,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      InkWell(
+                        onTap: () => _replyToNotifier.value = null,
+                        child: const Icon(Icons.close_rounded, size: 14),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+          Row(
+            children: [
+              ValueListenableBuilder<bool>(
+                valueListenable: _isUploadingNotifier,
+                builder: (context, isUploading, _) => Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      onPressed: isUploading
+                          ? null
+                          : () => _pickAttachment(video: false),
+                      icon: isUploading
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.image_outlined, size: 21),
+                      tooltip: 'Rasm yuklash',
                     ),
-                    InkWell(
-                      onTap: () => setState(() => _replyTo = null),
-                      child: const Icon(Icons.close_rounded, size: 14),
+                    IconButton(
+                      onPressed: isUploading
+                          ? null
+                          : () => _pickAttachment(video: true),
+                      icon: const Icon(Icons.videocam_outlined, size: 21),
+                      tooltip: 'Video yuklash',
                     ),
                   ],
                 ),
-              ),
-            ),
-          Row(
-            children: [
-              IconButton(
-                onPressed: _isUploading
-                    ? null
-                    : () => _pickAttachment(video: false),
-                icon: _isUploading
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.image_outlined, size: 21),
-                tooltip: 'Rasm yuklash',
-              ),
-              IconButton(
-                onPressed: _isUploading
-                    ? null
-                    : () => _pickAttachment(video: true),
-                icon: const Icon(Icons.videocam_outlined, size: 21),
-                tooltip: 'Video yuklash',
               ),
               Expanded(
                 child: TextField(
@@ -1671,43 +1849,59 @@ class _CommunityScreenState extends State<CommunityScreen>
                           : AppColors.textMutedLight,
                     ),
                     filled: true,
-                    fillColor:
-                        isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLightSubtle,
+                    fillColor: AppColors.inputSurface(isDark),
                     contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 12,
+                      horizontal: 16,
                       vertical: 10,
                     ),
                     border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(20),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusFull),
                       borderSide: BorderSide.none,
                     ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+                      borderSide: BorderSide.none,
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+                      borderSide: BorderSide(
+                        color: AppColors.accent(isDark),
+                        width: 1.5,
+                      ),
+                    ),
                   ),
-                  style: const TextStyle(fontSize: 12.5),
+                  style: const TextStyle(fontSize: 13),
                 ),
               ),
               const SizedBox(width: 6),
-              ValueListenableBuilder<bool>(
-                valueListenable: _hasComposerText,
-                builder: (context, hasText, _) => IconButton.filled(
-                  onPressed: (_isSending || !hasText) ? null : _send,
-                  style: IconButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: AppColors.onPrimary,
-                    disabledBackgroundColor:
-                        isDark ? AppColors.surfaceDarkSubtle : AppColors.borderLight,
-                  ),
-                  icon: _isSending
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: AppColors.onPrimary,
-                          ),
-                        )
-                      : const Icon(Icons.send_rounded, size: 18),
-                  tooltip: 'Yuborish',
+              ListenableBuilder(
+                listenable: Listenable.merge(
+                  [_hasComposerText, _isSendingNotifier],
                 ),
+                builder: (context, _) {
+                  final hasText = _hasComposerText.value;
+                  final isSending = _isSendingNotifier.value;
+                  return IconButton.filled(
+                    onPressed: (isSending || !hasText) ? null : _send,
+                    style: IconButton.styleFrom(
+                      backgroundColor:
+                          isDark ? AppColors.primary : AppColors.slateAccent,
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: AppColors.inputSurface(isDark),
+                    ),
+                    icon: isSending
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.send_rounded, size: 18),
+                    tooltip: 'Yuborish',
+                  );
+                },
               ),
             ],
           ),

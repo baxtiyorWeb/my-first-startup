@@ -1,8 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import '../theme/app_colors.dart';
-import '../theme/app_typography.dart';
 import '../theme/app_theme.dart';
-import 'liquid_glass.dart';
+import '../theme/app_typography.dart';
 
 enum ButtonVariant { primary, secondary, outline, danger, ghost }
 
@@ -31,55 +30,63 @@ class AppButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final isDisabled = onPressed == null && !isLoading;
 
-    Color? tintColor;
-    Color fg;
-    Color? borderColor;
+    final Color bg;
+    final Color fg;
+    final Color highlight;
 
     switch (variant) {
       case ButtonVariant.primary:
-        tintColor = isDark ? AppColors.primary : AppColors.primaryActive;
-        fg = isDark ? AppColors.onPrimary : Colors.white;
+        bg = isDark ? AppColors.primary : AppColors.primaryActive;
+        fg = Colors.white;
+        highlight = AppColors.primaryHover;
         break;
       case ButtonVariant.secondary:
-        tintColor = null;
+        bg = isDark
+            ? AppColors.surfaceDarkSubtle
+            : AppColors.surfaceLightElevated;
         fg = isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight;
+        highlight = isDark
+            ? AppColors.surfaceDarkElevated
+            : AppColors.surfaceLightSubtle;
         break;
       case ButtonVariant.outline:
-        tintColor = isDark ? AppColors.surfaceDark : AppColors.surfaceLight;
-        fg = isDark ? AppColors.textPrimaryDark : AppColors.primaryActive;
-        borderColor = isDark ? AppColors.borderDarkElevated : AppColors.borderLight;
+        bg = AppColors.accentSurface(isDark);
+        fg = AppColors.accent(isDark);
+        highlight = AppColors.primary.withAlpha(32);
         break;
       case ButtonVariant.danger:
-        tintColor = AppColors.dangerSurface;
+        bg = AppColors.dangerSurface;
         fg = Colors.white;
+        highlight = AppColors.danger.withAlpha(48);
         break;
       case ButtonVariant.ghost:
-        tintColor = null;
-        fg = isDark ? AppColors.textSecondaryDark : AppColors.primaryActive;
-        borderColor = Colors.transparent;
+        bg = Colors.transparent;
+        fg = AppColors.accent(isDark);
+        highlight = AppColors.accentSurface(isDark);
         break;
     }
 
-    double height;
-    EdgeInsets padding;
-    double fontSize;
+    final double height;
+    final EdgeInsets padding;
+    final double fontSize;
 
     switch (size) {
       case ButtonSize.sm:
-        height = 34;
-        padding = const EdgeInsets.symmetric(horizontal: 12);
-        fontSize = 12;
+        height = AppSizes.buttonSm;
+        padding = const EdgeInsets.symmetric(horizontal: 14);
+        fontSize = 12.5;
         break;
       case ButtonSize.md:
-        height = 42;
-        padding = const EdgeInsets.symmetric(horizontal: 16);
+        height = AppSizes.buttonMd;
+        padding = const EdgeInsets.symmetric(horizontal: 18);
         fontSize = 14;
         break;
       case ButtonSize.lg:
-        height = 50;
-        padding = const EdgeInsets.symmetric(horizontal: 20);
+        height = AppSizes.buttonLg;
+        padding = const EdgeInsets.symmetric(horizontal: 22);
         fontSize = 15.5;
         break;
     }
@@ -117,38 +124,31 @@ class AppButton extends StatelessWidget {
       ],
     );
 
-    final Widget buttonBody = variant == ButtonVariant.ghost
-        ? Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: isLoading ? null : onPressed,
-              splashColor: AppColors.primary.withAlpha(48),
-              highlightColor:
-                  isDark ? AppColors.primarySurfaceDark : AppColors.primarySurface,
-              borderRadius: BorderRadius.circular(AppTheme.radiusFull),
-              child: Padding(
-                padding: padding,
-                child: Center(child: content),
-              ),
-            ),
-          )
-        : LiquidGlassContainer(
-            borderRadius: AppTheme.radiusFull,
-            blurSigma: 14,
-            tintColor: tintColor,
-            borderColor: borderColor,
-            padding: padding,
-            onTap: isLoading ? null : onPressed,
-            child: Center(child: content),
-          );
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+    );
 
     return SizedBox(
       height: height,
       width: isFullWidth ? double.infinity : null,
       child: AnimatedOpacity(
         opacity: isDisabled ? 0.48 : 1.0,
-        duration: const Duration(milliseconds: 140),
-        child: buttonBody,
+        duration: disableAnimations ? Duration.zero : AppDurations.fast,
+        child: Material(
+          color: bg,
+          shape: shape,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: isLoading ? null : onPressed,
+            customBorder: shape,
+            splashColor: AppColors.primary.withAlpha(42),
+            highlightColor: highlight,
+            child: Padding(
+              padding: padding,
+              child: Center(child: content),
+            ),
+          ),
+        ),
       ),
     );
   }

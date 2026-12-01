@@ -60,12 +60,20 @@ class ProfileSliverHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hasCustomCover = coverPhotoUrl != null && coverPhotoUrl!.isNotEmpty;
+    final useLightBarInk = isDark || (!innerBoxIsScrolled && hasCustomCover);
+    final barForeground = useLightBarInk
+        ? AppColors.textPrimaryDark
+        : AppColors.textPrimaryLight;
+    final barBg = isDark ? AppColors.backgroundDark : AppColors.backgroundLight;
+
     return SliverAppBar(
       expandedHeight: 214,
       pinned: true,
-      backgroundColor: isDark ? AppColors.backgroundDark : AppColors.surfaceDark,
-      foregroundColor: Colors.white,
-      systemOverlayStyle: SystemUiOverlayStyle.light,
+      backgroundColor: barBg,
+      foregroundColor: barForeground,
+      systemOverlayStyle:
+          useLightBarInk ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
       leading: Navigator.of(context).canPop()
           ? IconButton(
               onPressed: () => Navigator.of(context).pop(),
@@ -84,7 +92,9 @@ class ProfileSliverHeader extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: AppTypography.subtitle.copyWith(
                       fontWeight: FontWeight.w700,
-                      color: Colors.white,
+                      color: isDark
+                          ? AppColors.textPrimaryDark
+                          : AppColors.textPrimaryLight,
                     ),
                   ),
                 ),
@@ -123,9 +133,13 @@ class ProfileSliverHeader extends StatelessWidget {
                     color: AppColors.danger,
                   ),
               ],
-              child: const Padding(
-                padding: EdgeInsets.all(8),
-                child: Icon(Icons.more_horiz_rounded, size: 20, color: Colors.white),
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Icon(
+                  Icons.more_horiz_rounded,
+                  size: 20,
+                  color: barForeground,
+                ),
               ),
             ),
           ),
@@ -218,50 +232,64 @@ class ProfileSliverHeader extends StatelessWidget {
                   ? Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        LiquidGlassContainer(
-                          borderRadius: AppTheme.radiusFull,
-                          blurSigma: 16,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
+                        Material(
+                          color: AppColors.inputSurface(isDark),
+                          shape: RoundedRectangleBorder(
+                            borderRadius:
+                                BorderRadius.circular(AppTheme.radiusFull),
                           ),
-                          onTap: onEditProfile,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.edit_outlined,
-                                size: 15,
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: onEditProfile,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 9,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.edit_outlined,
+                                    size: 15,
+                                    color: isDark
+                                        ? AppColors.textPrimaryDark
+                                        : AppColors.textPrimaryLight,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'Profilni tahrirlash',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: isDark
+                                          ? AppColors.textPrimaryDark
+                                          : AppColors.textPrimaryLight,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Material(
+                          color: AppColors.inputSurface(isDark),
+                          shape: const CircleBorder(),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: onShowQr,
+                            customBorder: const CircleBorder(),
+                            child: Padding(
+                              padding: const EdgeInsets.all(9),
+                              child: Icon(
+                                Icons.qr_code_2_rounded,
+                                size: 18,
                                 color: isDark
                                     ? AppColors.textPrimaryDark
                                     : AppColors.textPrimaryLight,
                               ),
-                              const SizedBox(width: 6),
-                              Text(
-                                'Profilni tahrirlash',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: isDark
-                                      ? AppColors.textPrimaryDark
-                                      : AppColors.textPrimaryLight,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        LiquidGlassContainer(
-                          borderRadius: 12,
-                          blurSigma: 16,
-                          padding: const EdgeInsets.all(8),
-                          onTap: onShowQr,
-                          child: Icon(
-                            Icons.qr_code_2_rounded,
-                            size: 18,
-                            color: isDark
-                                ? AppColors.textPrimaryDark
-                                : AppColors.textPrimaryLight,
+                            ),
                           ),
                         ),
                       ],

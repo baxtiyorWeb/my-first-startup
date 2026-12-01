@@ -44,6 +44,8 @@ class LocalCacheStore {
   final Future<SharedPreferences> Function() _prefsProvider;
 
   String _userScope;
+  int _scopeEpoch = 0;
+  Future<void> _diskQueue = Future<void>.value();
 
   LocalCacheStore({
     String userScope = 'guest',
@@ -63,10 +65,42 @@ class LocalCacheStore {
 
   String _indexKey(String scope) => '$_indexPrefix$scope';
 
+  Future<T> _enqueueDiskOp<T>(Future<T> Function() op) {
+    final next = _diskQueue.then((_) => op(), onError: (_) => op());
+    _diskQueue = next.then<void>((_) {}, onError: (_) {});
+    return next;
+  }
+
+  static int _estimateJsonChars(Object? value, int limit) {
+    if (value == null) return 4;
+    if (value is bool) return 5;
+    if (value is num) return 8;
+    if (value is String) return value.length + 2;
+    var total = 2;
+    if (value is List) {
+      for (final item in value) {
+        total += _estimateJsonChars(item, limit - total) + 1;
+        if (total > limit) return total;
+      }
+      return total;
+    }
+    if (value is Map) {
+      for (final entry in value.entries) {
+        total += _estimateJsonChars(entry.key, limit - total) +
+            _estimateJsonChars(entry.value, limit - total) +
+            2;
+        if (total > limit) return total;
+      }
+      return total;
+    }
+    return 16;
+  }
+
   void setUserScope(String? scope) {
     final normalized = _normalizeScope(scope);
     if (_userScope == normalized) return;
     _userScope = normalized;
+    _scopeEpoch++;
     _memory.clear();
   }
 
@@ -146,29 +180,37 @@ class LocalCacheStore {
     );
 
     final scopeAtWrite = _userScope;
+    final epochAtWrite = _scopeEpoch;
     try {
-      final prefs = await _prefsProvider();
       final wrapped = <String, dynamic>{'u': nowMs, 't': ttlMs, 'd': data};
-      final String payload = (data is List && data.length >= 12)
+      final estimatedChars = _estimateJsonChars(wrapped, _isolateJsonThresholdChars);
+      final String payload = estimatedChars > _isolateJsonThresholdChars
           ? await Isolate.run(() => json.encode(wrapped))
           : json.encode(wrapped);
       if (payload.length > maxDiskPayloadChars) return;
+      if (epochAtWrite != _scopeEpoch || scopeAtWrite != _userScope) return;
 
-      final idxKey = _indexKey(scopeAtWrite);
-      final keys = List<String>.from(prefs.getStringList(idxKey) ?? const []);
-      keys.remove(key);
-      keys.add(key);
+      await _enqueueDiskOp(() async {
+        if (epochAtWrite != _scopeEpoch || scopeAtWrite != _userScope) return;
+        final prefs = await _prefsProvider();
+        if (epochAtWrite != _scopeEpoch || scopeAtWrite != _userScope) return;
 
-      final removals = <Future<bool>>[];
-      while (keys.length > maxDiskEntries) {
-        final evicted = keys.removeAt(0);
-        removals.add(prefs.remove(_diskKey(scopeAtWrite, evicted)));
-      }
-      await Future.wait([
-        ...removals,
-        prefs.setString(_diskKey(scopeAtWrite, key), payload),
-        prefs.setStringList(idxKey, keys),
-      ]);
+        final idxKey = _indexKey(scopeAtWrite);
+        final keys = List<String>.from(prefs.getStringList(idxKey) ?? const []);
+        keys.remove(key);
+        keys.add(key);
+
+        final removals = <Future<bool>>[];
+        while (keys.length > maxDiskEntries) {
+          final evicted = keys.removeAt(0);
+          removals.add(prefs.remove(_diskKey(scopeAtWrite, evicted)));
+        }
+        await Future.wait([
+          ...removals,
+          prefs.setString(_diskKey(scopeAtWrite, key), payload),
+          prefs.setStringList(idxKey, keys),
+        ]);
+      });
     } catch (_) {
       // Ignore storage failures in test harness
     }
@@ -177,15 +219,19 @@ class LocalCacheStore {
   Future<void> invalidate(String key) async {
     _memory.remove(key);
     final scopeAtCall = _userScope;
+    final epochAtCall = _scopeEpoch;
     try {
-      final prefs = await _prefsProvider();
-      final idxKey = _indexKey(scopeAtCall);
-      final keys = List<String>.from(prefs.getStringList(idxKey) ?? const []);
-      final removedFromIndex = keys.remove(key);
-      await Future.wait([
-        prefs.remove(_diskKey(scopeAtCall, key)),
-        if (removedFromIndex) prefs.setStringList(idxKey, keys),
-      ]);
+      await _enqueueDiskOp(() async {
+        if (epochAtCall != _scopeEpoch) return;
+        final prefs = await _prefsProvider();
+        final idxKey = _indexKey(scopeAtCall);
+        final keys = List<String>.from(prefs.getStringList(idxKey) ?? const []);
+        final removedFromIndex = keys.remove(key);
+        await Future.wait([
+          prefs.remove(_diskKey(scopeAtCall, key)),
+          if (removedFromIndex) prefs.setStringList(idxKey, keys),
+        ]);
+      });
     } catch (_) {}
   }
 
@@ -195,25 +241,29 @@ class LocalCacheStore {
       _memory.remove(k);
     }
     final scopeAtCall = _userScope;
+    final epochAtCall = _scopeEpoch;
     try {
-      final prefs = await _prefsProvider();
-      final idxKey = _indexKey(scopeAtCall);
-      final keys = List<String>.from(prefs.getStringList(idxKey) ?? const []);
-      final remaining = <String>[];
-      final removals = <Future<bool>>[];
-      for (final key in keys) {
-        if (key.startsWith(prefix)) {
-          removals.add(prefs.remove(_diskKey(scopeAtCall, key)));
-        } else {
-          remaining.add(key);
+      await _enqueueDiskOp(() async {
+        if (epochAtCall != _scopeEpoch) return;
+        final prefs = await _prefsProvider();
+        final idxKey = _indexKey(scopeAtCall);
+        final keys = List<String>.from(prefs.getStringList(idxKey) ?? const []);
+        final remaining = <String>[];
+        final removals = <Future<bool>>[];
+        for (final key in keys) {
+          if (key.startsWith(prefix)) {
+            removals.add(prefs.remove(_diskKey(scopeAtCall, key)));
+          } else {
+            remaining.add(key);
+          }
         }
-      }
-      if (removals.isNotEmpty) {
-        await Future.wait([
-          ...removals,
-          prefs.setStringList(idxKey, remaining),
-        ]);
-      }
+        if (removals.isNotEmpty) {
+          await Future.wait([
+            ...removals,
+            prefs.setStringList(idxKey, remaining),
+          ]);
+        }
+      });
     } catch (_) {}
   }
 
@@ -223,39 +273,45 @@ class LocalCacheStore {
 
   Future<void> clearUserScope(String scope) async {
     final normalized = _normalizeScope(scope);
+    _scopeEpoch++;
     if (normalized == _userScope) {
       _memory.clear();
     }
     try {
-      final prefs = await _prefsProvider();
-      final idxKey = _indexKey(normalized);
-      final diskPrefix = '$_prefix${normalized}_';
-      final keysToRemove = <String>{idxKey};
-      for (final key in prefs.getStringList(idxKey) ?? const []) {
-        keysToRemove.add(_diskKey(normalized, key));
-      }
-      for (final k in prefs.getKeys()) {
-        if (k.startsWith(diskPrefix)) {
-          keysToRemove.add(k);
+      await _enqueueDiskOp(() async {
+        final prefs = await _prefsProvider();
+        final idxKey = _indexKey(normalized);
+        final diskPrefix = '$_prefix${normalized}_';
+        final keysToRemove = <String>{idxKey};
+        for (final key in prefs.getStringList(idxKey) ?? const []) {
+          keysToRemove.add(_diskKey(normalized, key));
         }
-      }
-      if (keysToRemove.isNotEmpty) {
-        await Future.wait(keysToRemove.map(prefs.remove));
-      }
+        for (final k in prefs.getKeys()) {
+          if (k.startsWith(diskPrefix)) {
+            keysToRemove.add(k);
+          }
+        }
+        if (keysToRemove.isNotEmpty) {
+          await Future.wait(keysToRemove.map(prefs.remove));
+        }
+      });
     } catch (_) {}
   }
 
   Future<void> clearAll() async {
+    _scopeEpoch++;
     _memory.clear();
     try {
-      final prefs = await _prefsProvider();
-      final toRemove = prefs
-          .getKeys()
-          .where((k) => k.startsWith(_prefix) || k.startsWith(_indexPrefix))
-          .toList();
-      if (toRemove.isNotEmpty) {
-        await Future.wait(toRemove.map(prefs.remove));
-      }
+      await _enqueueDiskOp(() async {
+        final prefs = await _prefsProvider();
+        final toRemove = prefs
+            .getKeys()
+            .where((k) => k.startsWith(_prefix) || k.startsWith(_indexPrefix))
+            .toList();
+        if (toRemove.isNotEmpty) {
+          await Future.wait(toRemove.map(prefs.remove));
+        }
+      });
     } catch (_) {}
   }
 

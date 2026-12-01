@@ -7,13 +7,17 @@ import 'package:flutter/services.dart';
 class VideoThumbnailService {
   static const MethodChannel _channel =
       MethodChannel('com.geters.mobile/video_thumbnail');
-  static const int _maxCacheEntries = 50;
+  static const int _maxCacheEntries = 40;
+  static const int _maxCacheBytes = 4 * 1024 * 1024;
+  static const int _maxFailedEntries = 100;
   static const Duration _failureTtl = Duration(seconds: 60);
 
   static final LinkedHashMap<String, Uint8List> _cache =
       LinkedHashMap<String, Uint8List>();
   static final Map<String, Future<Uint8List?>> _inFlight = {};
-  static final Map<String, DateTime> _failedUrls = {};
+  static final LinkedHashMap<String, DateTime> _failedUrls =
+      LinkedHashMap<String, DateTime>();
+  static int _currentCacheBytes = 0;
   static bool _channelUnavailable = false;
 
   static String _cacheKey(String url, int maxWidth) =>
@@ -77,32 +81,56 @@ class VideoThumbnailService {
         _storeInCache(key, bytes);
         return bytes;
       }
-      _failedUrls[key] = DateTime.now();
+      _recordFailure(key);
       return null;
     } on MissingPluginException {
       _channelUnavailable = true;
       return null;
     } catch (_) {
-      _failedUrls[key] = DateTime.now();
+      _recordFailure(key);
       return null;
     } finally {
       _inFlight.remove(key);
     }
   }
 
-  static void _storeInCache(String key, Uint8List bytes) {
-    _cache.remove(key);
-    _cache[key] = bytes;
-    while (_cache.length > _maxCacheEntries) {
-      _cache.remove(_cache.keys.first);
+  static void _recordFailure(String key) {
+    _failedUrls.remove(key);
+    _failedUrls[key] = DateTime.now();
+    while (_failedUrls.length > _maxFailedEntries) {
+      _failedUrls.remove(_failedUrls.keys.first);
     }
+  }
+
+  static void _storeInCache(String key, Uint8List bytes) {
+    if (bytes.lengthInBytes > _maxCacheBytes) return;
+    final previous = _cache.remove(key);
+    if (previous != null) {
+      _currentCacheBytes -= previous.lengthInBytes;
+    }
+    _cache[key] = bytes;
+    _currentCacheBytes += bytes.lengthInBytes;
+    while (_cache.length > _maxCacheEntries ||
+        _currentCacheBytes > _maxCacheBytes) {
+      final oldestKey = _cache.keys.first;
+      final removed = _cache.remove(oldestKey);
+      if (removed != null) {
+        _currentCacheBytes -= removed.lengthInBytes;
+      }
+    }
+  }
+
+  /// Releases in-memory thumbnail bytes during OS memory pressure events.
+  static void clearMemoryCache() {
+    _cache.clear();
+    _currentCacheBytes = 0;
+    _failedUrls.clear();
   }
 
   @visibleForTesting
   static void clearCache() {
-    _cache.clear();
+    clearMemoryCache();
     _inFlight.clear();
-    _failedUrls.clear();
     _channelUnavailable = false;
   }
 }

@@ -83,7 +83,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
             child: TextField(
               controller: _searchController,
               onChanged: _onSearchChanged,
@@ -104,19 +104,28 @@ class _MessagesScreenState extends State<MessagesScreen> {
                 ),
                 isDense: true,
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+                  borderSide: BorderSide.none,
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+                  borderSide: BorderSide.none,
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+                  borderSide: BorderSide(
+                    color: AppColors.accent(isDark),
+                    width: 1.5,
+                  ),
                 ),
               ),
             ),
           ),
-          Divider(
-            color: isDark ? AppColors.borderDark : AppColors.borderLight,
-            height: 1,
-          ),
           Expanded(
             child: ListenableBuilder(
-              listenable:
-                  Listenable.merge([widget.controller, _queryNotifier]),
+              listenable: Listenable.merge(
+                [widget.controller.conversationsListenable, _queryNotifier],
+              ),
               builder: (context, _) {
                 final query = _queryNotifier.value;
                 final convs = widget.controller.conversations.where((c) {
@@ -127,7 +136,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                 }).toList();
 
                 return RefreshIndicator(
-                  color: AppColors.primary,
+                  color: AppColors.accent(isDark),
                   onRefresh: widget.controller.loadConversations,
                   child: convs.isEmpty
                       ? ListView(
@@ -152,6 +161,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                           physics: const BouncingScrollPhysics(
                             parent: AlwaysScrollableScrollPhysics(),
                           ),
+                          addAutomaticKeepAlives: false,
                           itemCount: convs.length + 1,
                           separatorBuilder: (_, index) {
                             if (index >= convs.length - 1) {
@@ -289,7 +299,7 @@ class _ConversationTile extends StatelessWidget {
                           fontWeight:
                               hasUnread ? FontWeight.w700 : FontWeight.w400,
                           color: hasUnread
-                              ? AppColors.primary
+                              ? AppColors.accent(isDark)
                               : (isDark
                                   ? AppColors.textMutedDark
                                   : AppColors.textMutedLight),
@@ -313,7 +323,7 @@ class _ConversationTile extends StatelessWidget {
                             fontWeight:
                                 hasUnread ? FontWeight.w600 : FontWeight.w400,
                             color: isTyping
-                                ? AppColors.primary
+                                ? AppColors.accent(isDark)
                                 : (hasUnread
                                     ? (isDark
                                         ? AppColors.textPrimaryDark
@@ -332,7 +342,9 @@ class _ConversationTile extends StatelessWidget {
                             vertical: 2,
                           ),
                           decoration: BoxDecoration(
-                            color: AppColors.primary,
+                            color: isDark
+                                ? AppColors.primary
+                                : AppColors.primaryActive,
                             borderRadius:
                                 BorderRadius.circular(AppTheme.radiusFull),
                           ),
@@ -343,7 +355,7 @@ class _ConversationTile extends StatelessWidget {
                             style: const TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
-                              color: AppColors.onPrimary,
+                              color: Colors.white,
                             ),
                           ),
                         ),

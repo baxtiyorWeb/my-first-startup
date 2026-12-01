@@ -209,75 +209,72 @@ class PostAuthorHeader extends StatelessWidget {
               ),
             ),
           ),
-          ValueListenableBuilder(
-            valueListenable: feedController.actionController.notifierFor(post.id),
-            builder: (context, _, _) {
+          LiquidGlassDropdown<String>(
+            onSelected: (val) => _onSelected(context, val),
+            optionsBuilder: () {
               final resolvedPost = feedController.resolvePost(post);
-              return LiquidGlassDropdown<String>(
-                onSelected: (val) => _onSelected(context, val),
-                options: [
-                  const LiquidGlassMenuOption(
-                    value: 'share',
-                    label: 'Ulashish',
-                    icon: Icons.share_outlined,
-                  ),
-                  if (!isOwnPost)
-                    LiquidGlassMenuOption(
-                      value: 'follow',
-                      label: resolvedPost.author.isFollowing
-                          ? 'Kuzatishni to\'xtatish'
-                          : 'Kuzatish',
-                      icon: resolvedPost.author.isFollowing
-                          ? Icons.person_remove_outlined
-                          : Icons.person_add_outlined,
-                    ),
-                  LiquidGlassMenuOption(
-                    value: 'save',
-                    label: resolvedPost.isSaved
-                        ? 'Saqlanganlardan o\'chirish'
-                        : 'Saqlab qo\'yish',
-                    icon: resolvedPost.isSaved
-                        ? Icons.bookmark
-                        : Icons.bookmark_border,
-                  ),
-                  if (isOwnPost) ...[
-                    const LiquidGlassMenuOption(
-                      value: 'edit',
-                      label: 'Tahrirlash',
-                      icon: Icons.edit_outlined,
-                    ),
-                    const LiquidGlassMenuOption(
-                      value: 'delete',
-                      label: 'O\'chirish',
-                      icon: Icons.delete_outline,
-                      color: AppColors.danger,
-                    ),
-                  ] else ...[
-                    const LiquidGlassMenuOption(
-                      value: 'report',
-                      label: 'Postga shikoyat qilish',
-                      icon: Icons.flag_outlined,
-                    ),
-                    const LiquidGlassMenuOption(
-                      value: 'report_user',
-                      label: 'Muallifni shikoyat qilish',
-                      icon: Icons.person_off_outlined,
-                      color: AppColors.danger,
-                    ),
-                  ],
-                ],
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Icon(
-                    Icons.more_horiz,
-                    size: 19,
-                    color: isDark
-                        ? AppColors.textMutedDark
-                        : AppColors.textMutedLight,
-                  ),
+              return [
+                const LiquidGlassMenuOption(
+                  value: 'share',
+                  label: 'Ulashish',
+                  icon: Icons.share_outlined,
                 ),
-              );
+                if (!isOwnPost)
+                  LiquidGlassMenuOption(
+                    value: 'follow',
+                    label: resolvedPost.author.isFollowing
+                        ? 'Kuzatishni to\'xtatish'
+                        : 'Kuzatish',
+                    icon: resolvedPost.author.isFollowing
+                        ? Icons.person_remove_outlined
+                        : Icons.person_add_outlined,
+                  ),
+                LiquidGlassMenuOption(
+                  value: 'save',
+                  label: resolvedPost.isSaved
+                      ? 'Saqlanganlardan o\'chirish'
+                      : 'Saqlab qo\'yish',
+                  icon: resolvedPost.isSaved
+                      ? Icons.bookmark
+                      : Icons.bookmark_border,
+                ),
+                if (isOwnPost) ...[
+                  const LiquidGlassMenuOption(
+                    value: 'edit',
+                    label: 'Tahrirlash',
+                    icon: Icons.edit_outlined,
+                  ),
+                  const LiquidGlassMenuOption(
+                    value: 'delete',
+                    label: 'O\'chirish',
+                    icon: Icons.delete_outline,
+                    color: AppColors.danger,
+                  ),
+                ] else ...[
+                  const LiquidGlassMenuOption(
+                    value: 'report',
+                    label: 'Postga shikoyat qilish',
+                    icon: Icons.flag_outlined,
+                  ),
+                  const LiquidGlassMenuOption(
+                    value: 'report_user',
+                    label: 'Muallifni shikoyat qilish',
+                    icon: Icons.person_off_outlined,
+                    color: AppColors.danger,
+                  ),
+                ],
+              ];
             },
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Icon(
+                Icons.more_horiz,
+                size: 19,
+                color: isDark
+                    ? AppColors.textMutedDark
+                    : AppColors.textMutedLight,
+              ),
+            ),
           ),
         ],
       ),

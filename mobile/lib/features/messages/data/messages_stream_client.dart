@@ -120,13 +120,15 @@ class MessagesStreamClient implements MessagesStream {
 
       final response = await client.send(request).timeout(_connectTimeout);
       if (connId != _connectionId || _stopped || _disposed) {
-        unawaited(response.stream.drain<void>().catchError((_) {}));
+        if (connId == _connectionId) _isConnecting = false;
         client.close();
+        if (_client == client) _client = null;
         return;
       }
 
       if (response.statusCode == 401 || response.statusCode == 403) {
-        unawaited(response.stream.drain<void>().catchError((_) {}));
+        client.close();
+        if (_client == client) _client = null;
         _stopped = true;
         _isConnecting = false;
         _closeConnection();
@@ -136,7 +138,8 @@ class MessagesStreamClient implements MessagesStream {
       }
 
       if (response.statusCode != 200) {
-        unawaited(response.stream.drain<void>().catchError((_) {}));
+        client.close();
+        if (_client == client) _client = null;
         throw http.ClientException(
           'SSE ulanishi rad etildi (HTTP ${response.statusCode})',
         );
@@ -149,7 +152,7 @@ class MessagesStreamClient implements MessagesStream {
       _setConnected(true);
 
       _subscription = response.stream
-          .transform(utf8.decoder)
+          .transform(const Utf8Decoder(allowMalformed: true))
           .listen(
             (chunk) => _handleChunk(connId, chunk),
             onError: (Object _) => _handleClosed(connId),

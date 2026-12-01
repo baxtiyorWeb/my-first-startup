@@ -19,6 +19,13 @@ import {
 } from "./personas";
 import { recordPostView } from "@/server/modules/posts/posts.service";
 import { triggerNotification, notifyFollowersNewPost } from "@/server/modules/notifications/notifications.service";
+import { sanitizeRichContent } from "@/server/common/sanitizer";
+import { TtlLruCache } from "@/server/common/server-cache";
+
+const botOverviewCache = new TtlLruCache<Record<string, unknown>>({
+  maxEntries: 10,
+  defaultTtlMs: 30_000,
+});
 
 export interface BotActionLog {
   id: string;
@@ -298,7 +305,7 @@ export class BotService {
       .values({
         authorId: bot.id,
         title: generated.title,
-        content: generated.content,
+        content: sanitizeRichContent(generated.content),
         postType: generated.postType || "thought",
         mediaUrls,
         viewsCount: 0,
@@ -434,22 +441,26 @@ export class BotService {
       commentText = `${commentText} — ${chosenBot.name} (${chosenBot.role})`;
     }
 
-    const [newComment] = await db
-      .insert(comments)
-      .values({
-        postId: targetPost.id,
-        authorId: chosenBot.id,
-        content: commentText,
-      })
-      .returning();
+    const cleanCommentText = sanitizeRichContent(commentText);
+    const [newComment] = await db.transaction(async (tx) => {
+      const inserted = await tx
+        .insert(comments)
+        .values({
+          postId: targetPost.id,
+          authorId: chosenBot.id,
+          content: cleanCommentText,
+        })
+        .returning();
 
-    // Increment post's comments_count
-    await db
-      .update(posts)
-      .set({
-        commentsCount: sql`${posts.commentsCount} + 1`,
-      })
-      .where(eq(posts.id, targetPost.id));
+      await tx
+        .update(posts)
+        .set({
+          commentsCount: sql`${posts.commentsCount} + 1`,
+        })
+        .where(eq(posts.id, targetPost.id));
+
+      return inserted;
+    });
 
     const extraTag = withSearch ? " [Internet tahlili bilan]" : isDeep ? " [Chuqur mulohaza]" : "";
     await db.insert(botActivities).values({
@@ -522,44 +533,51 @@ export class BotService {
       const randomBot = botList[Math.floor(Math.random() * botList.length)];
 
       try {
-        await db
-          .insert(postLikes)
-          .values({
-            postId: randomPost.id,
-            userId: randomBot.id,
-          })
-          .onConflictDoNothing();
+        const insertedLike = await db.transaction(async (tx) => {
+          const rows = await tx
+            .insert(postLikes)
+            .values({
+              postId: randomPost.id,
+              userId: randomBot.id,
+            })
+            .onConflictDoNothing()
+            .returning({ postId: postLikes.postId });
 
-        // Update likesCount in posts
-        await db
-          .update(posts)
-          .set({
-            likesCount: sql`${posts.likesCount} + 1`,
-          })
-          .where(eq(posts.id, randomPost.id));
-
-        likesCount++;
-
-        await db.insert(botActivities).values({
-          activityType: "like",
-          botId: randomBot.id,
-          targetId: randomPost.id,
-          details: `${randomBot.name} postga like bosdi`,
+          if (rows.length > 0) {
+            await tx
+              .update(posts)
+              .set({
+                likesCount: sql`${posts.likesCount} + 1`,
+              })
+              .where(eq(posts.id, randomPost.id));
+          }
+          return rows.length > 0;
         });
 
-        // Trigger notification for post author if not the same bot
-        if (randomPost.authorId && randomPost.authorId !== randomBot.id) {
-          const postSnippet = randomPost.title || randomPost.content.slice(0, 40);
-          triggerNotification({
-            recipientId: randomPost.authorId,
-            actorId: randomBot.id,
-            type: "like",
+        if (insertedLike) {
+          likesCount++;
+
+          await db.insert(botActivities).values({
+            activityType: "like",
+            botId: randomBot.id,
             targetId: randomPost.id,
-            targetType: "post",
-            title: "Yangi like",
-            message: `${randomBot.name} sizning "${postSnippet}" postingizga like bosdi`,
-            link: `/dashboard/posts/${randomPost.id}`,
-          }).catch(() => null);
+            details: `${randomBot.name} postga like bosdi`,
+          });
+
+          // Trigger notification for post author if not the same bot
+          if (randomPost.authorId && randomPost.authorId !== randomBot.id) {
+            const postSnippet = randomPost.title || randomPost.content.slice(0, 40);
+            triggerNotification({
+              recipientId: randomPost.authorId,
+              actorId: randomBot.id,
+              type: "like",
+              targetId: randomPost.id,
+              targetType: "post",
+              title: "Yangi like",
+              message: `${randomBot.name} sizning "${postSnippet}" postingizga like bosdi`,
+              link: `/dashboard/posts/${randomPost.id}`,
+            }).catch(() => null);
+          }
         }
       } catch {
         // already liked or conflict, safely ignore
@@ -778,20 +796,25 @@ export class BotService {
       replyText = `${replyText} (${chosenBot.name})`;
     }
 
-    const [newReply] = await db
-      .insert(comments)
-      .values({
-        postId: parentPost.id,
-        authorId: chosenBot.id,
-        parentId: targetComment.id,
-        content: replyText,
-      })
-      .returning();
+    const cleanReplyText = sanitizeRichContent(replyText);
+    const [newReply] = await db.transaction(async (tx) => {
+      const inserted = await tx
+        .insert(comments)
+        .values({
+          postId: parentPost.id,
+          authorId: chosenBot.id,
+          parentId: targetComment.id,
+          content: cleanReplyText,
+        })
+        .returning();
 
-    await db
-      .update(posts)
-      .set({ commentsCount: sql`${posts.commentsCount} + 1` })
-      .where(eq(posts.id, parentPost.id));
+      await tx
+        .update(posts)
+        .set({ commentsCount: sql`${posts.commentsCount} + 1` })
+        .where(eq(posts.id, parentPost.id));
+
+      return inserted;
+    });
 
     await db.insert(botActivities).values({
       activityType: "reply",
@@ -911,27 +934,41 @@ export class BotService {
               const botList = await this.getBotUsers();
               if (botList.length > 0) {
                 const liker = botList[Math.floor(Math.random() * botList.length)];
-                await db.insert(postLikes).values({ postId: comment.postId, userId: liker.id }).onConflictDoNothing();
-                await db.update(posts).set({ likesCount: sql`${posts.likesCount} + 1` }).where(eq(posts.id, comment.postId));
+                const insertedLike = await db.transaction(async (tx) => {
+                  const rows = await tx
+                    .insert(postLikes)
+                    .values({ postId: comment.postId, userId: liker.id })
+                    .onConflictDoNothing()
+                    .returning({ postId: postLikes.postId });
+                  if (rows.length > 0) {
+                    await tx
+                      .update(posts)
+                      .set({ likesCount: sql`${posts.likesCount} + 1` })
+                      .where(eq(posts.id, comment.postId));
+                  }
+                  return rows.length > 0;
+                });
 
-                const [p] = await db
-                  .select({ authorId: posts.authorId, title: posts.title, content: posts.content })
-                  .from(posts)
-                  .where(eq(posts.id, comment.postId))
-                  .limit(1);
+                if (insertedLike) {
+                  const [p] = await db
+                    .select({ authorId: posts.authorId, title: posts.title, content: posts.content })
+                    .from(posts)
+                    .where(eq(posts.id, comment.postId))
+                    .limit(1);
 
-                if (p && p.authorId && p.authorId !== liker.id) {
-                  const postSnippet = p.title || p.content.slice(0, 40);
-                  triggerNotification({
-                    recipientId: p.authorId,
-                    actorId: liker.id,
-                    type: "like",
-                    targetId: comment.postId,
-                    targetType: "post",
-                    title: "Yangi like",
-                    message: `${liker.name} sizning "${postSnippet}" postingizga like bosdi`,
-                    link: `/dashboard/posts/${comment.postId}`,
-                  }).catch(() => null);
+                  if (p && p.authorId && p.authorId !== liker.id) {
+                    const postSnippet = p.title || p.content.slice(0, 40);
+                    triggerNotification({
+                      recipientId: p.authorId,
+                      actorId: liker.id,
+                      type: "like",
+                      targetId: comment.postId,
+                      targetType: "post",
+                      title: "Yangi like",
+                      message: `${liker.name} sizning "${postSnippet}" postingizga like bosdi`,
+                      link: `/dashboard/posts/${comment.postId}`,
+                    }).catch(() => null);
+                  }
                 }
               }
             } catch { }
@@ -962,10 +999,22 @@ export class BotService {
             const viewRes = await this.simulateBotPostView(randomBot.id, randomPost.id);
             if (Math.random() < 0.6) {
               try {
-                await db.insert(postLikes).values({ postId: randomPost.id, userId: randomBot.id }).onConflictDoNothing();
-                await db.update(posts).set({ likesCount: sql`${posts.likesCount} + 1` }).where(eq(posts.id, randomPost.id));
+                const insertedLike = await db.transaction(async (tx) => {
+                  const rows = await tx
+                    .insert(postLikes)
+                    .values({ postId: randomPost.id, userId: randomBot.id })
+                    .onConflictDoNothing()
+                    .returning({ postId: postLikes.postId });
+                  if (rows.length > 0) {
+                    await tx
+                      .update(posts)
+                      .set({ likesCount: sql`${posts.likesCount} + 1` })
+                      .where(eq(posts.id, randomPost.id));
+                  }
+                  return rows.length > 0;
+                });
 
-                if (randomPost.authorId && randomPost.authorId !== randomBot.id) {
+                if (insertedLike && randomPost.authorId && randomPost.authorId !== randomBot.id) {
                   const postSnippet = randomPost.title || randomPost.content.slice(0, 40);
                   triggerNotification({
                     recipientId: randomPost.authorId,
@@ -1200,66 +1249,71 @@ export class BotService {
   }
 
   /**
-   * Get full overview statistics for Admin panel
+   * Get full overview statistics for Admin panel (parallelized + 30s cached)
    */
   async getOverviewStats() {
-    const [totalUsersRes] = await db.select({ count: sql<number>`count(*)::int` }).from(users);
-    const [botUsersRes] = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(users)
-      .where(eq(users.isBot, true));
+    const cached = botOverviewCache.get("overview");
+    if (cached) return cached;
 
-    const totalUsers = totalUsersRes?.count || 0;
-    const botUsers = botUsersRes?.count || 0;
-    const realUsers = Math.max(0, totalUsers - botUsers);
+    const [
+      [userStats],
+      [postStats],
+      [totalCommentsRes],
+      [reportsCountRes],
+      todayActivities,
+      settings,
+      recentLogs,
+    ] = await Promise.all([
+      db
+        .select({
+          total: sql<number>`count(*)::int`,
+          bots: sql<number>`count(*) filter (where ${users.isBot} = true)::int`,
+        })
+        .from(users),
+      db
+        .select({
+          total: sql<number>`count(*)::int`,
+          bots: sql<number>`count(*) filter (where ${users.isBot} = true)::int`,
+        })
+        .from(posts)
+        .innerJoin(users, eq(posts.authorId, users.id)),
+      db.select({ count: sql<number>`count(*)::int` }).from(comments),
+      db.select({ count: sql<number>`count(*)::int` }).from(reports),
+      this.getTodayActivityCount(),
+      this.getSettings(),
+      db
+        .select({
+          id: botActivities.id,
+          activityType: botActivities.activityType,
+          details: botActivities.details,
+          createdAt: botActivities.createdAt,
+        })
+        .from(botActivities)
+        .orderBy(desc(botActivities.createdAt))
+        .limit(15),
+    ]);
 
-    const [totalPostsRes] = await db.select({ count: sql<number>`count(*)::int` }).from(posts);
-    const [botPostsRes] = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(posts)
-      .innerJoin(users, eq(posts.authorId, users.id))
-      .where(eq(users.isBot, true));
+    const totalUsers = userStats?.total || 0;
+    const botUsers = userStats?.bots || 0;
+    const totalPosts = postStats?.total || 0;
+    const botPosts = postStats?.bots || 0;
 
-    const totalPosts = totalPostsRes?.count || 0;
-    const botPosts = botPostsRes?.count || 0;
-    const realPosts = Math.max(0, totalPosts - botPosts);
-
-    const [totalCommentsRes] = await db.select({ count: sql<number>`count(*)::int` }).from(comments);
-    const totalComments = totalCommentsRes?.count || 0;
-
-    const [reportsCountRes] = await db.select({ count: sql<number>`count(*)::int` }).from(reports);
-    const totalReports = reportsCountRes?.count || 0;
-
-    const todayActivities = await this.getTodayActivityCount();
-    const settings = await this.getSettings();
-
-    const recentLogs = await db
-      .select({
-        id: botActivities.id,
-        activityType: botActivities.activityType,
-        details: botActivities.details,
-        createdAt: botActivities.createdAt,
-      })
-      .from(botActivities)
-      .orderBy(desc(botActivities.createdAt))
-      .limit(15);
-
-    return {
+    const overview = {
       users: {
         total: totalUsers,
-        real: realUsers,
+        real: Math.max(0, totalUsers - botUsers),
         bots: botUsers,
       },
       posts: {
         total: totalPosts,
-        real: realPosts,
+        real: Math.max(0, totalPosts - botPosts),
         bots: botPosts,
       },
       comments: {
-        total: totalComments,
+        total: totalCommentsRes?.count || 0,
       },
       reports: {
-        total: totalReports,
+        total: reportsCountRes?.count || 0,
       },
       engine: {
         isActive: settings.isActive,
@@ -1269,6 +1323,9 @@ export class BotService {
       },
       recentLogs,
     };
+
+    botOverviewCache.set("overview", overview, 30_000);
+    return overview;
   }
 
   /**
@@ -1332,7 +1389,7 @@ export class BotService {
       .update(posts)
       .set({
         title: data.title !== undefined ? (data.title?.trim() || null) : undefined,
-        content: data.content.trim(),
+        content: sanitizeRichContent(data.content),
         updatedAt: new Date(),
       })
       .where(eq(posts.id, postId))

@@ -8,6 +8,7 @@ import {
   actionIdempotencyCache,
   invalidatePostCaches,
 } from "@/server/common/server-cache";
+import { assertCanAccessPost } from "./post-feed.service";
 import {
   UUID_REGEX,
   type PostBookmarkResult,
@@ -43,6 +44,8 @@ export async function applyPostLike(
   }
 
   try {
+    await assertCanAccessPost(postId, userId);
+
     const outcome = await db.transaction(async (tx) => {
       const [postRow] = await tx
         .select({
@@ -182,6 +185,8 @@ export async function applyPostBookmark(
   }
 
   try {
+    await assertCanAccessPost(postId, userId);
+
     const targetSaved = await db.transaction(async (tx) => {
       const [postRow] = await tx
         .select({ id: posts.id })
@@ -256,6 +261,8 @@ export async function recordPostShare(
   }
 
   try {
+    await assertCanAccessPost(postId, userId);
+
     const [updated] = await db
       .update(posts)
       .set({ sharesCount: sql`${posts.sharesCount} + 1` })

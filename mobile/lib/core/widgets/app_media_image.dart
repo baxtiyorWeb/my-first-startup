@@ -1,11 +1,12 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import '../theme/app_colors.dart';
 
 /// Memory-conscious media renderer computing bounded decode dimensions
-/// (`cacheWidth`/`cacheHeight`) from device pixel ratio to avoid OOM jank.
+/// (`ResizeImagePolicy.fit` clamped with device pixel ratio) to avoid OOM jank.
 class AppMediaImage extends StatelessWidget {
-  static const int _maxContainDecodeWidth = 2048;
+  static const int _defaultMaxDecodeDim = 1280;
 
   final String source;
   final BoxFit fit;
@@ -29,12 +30,37 @@ class AppMediaImage extends StatelessWidget {
   bool get _isNetwork =>
       source.startsWith('http://') || source.startsWith('https://');
 
+  int get _cap => (maxCacheWidth ?? _defaultMaxDecodeDim).clamp(128, 1600);
+
   int? _resolveCacheDim(double? logicalSize, double dpr) {
     if (logicalSize == null || !logicalSize.isFinite || logicalSize <= 0) {
       return null;
     }
-    final cap = maxCacheWidth ?? _maxContainDecodeWidth;
-    return (logicalSize * dpr).round().clamp(128, cap);
+    return (logicalSize * dpr).round().clamp(128, _cap);
+  }
+
+  static double? _finitePositive(double? value) =>
+      value != null && value.isFinite && value > 0 ? value : null;
+
+  (int, int) _resolveFitBounds(double? logicalW, double? logicalH, double dpr) {
+    final cap = _cap;
+    final targetW = _resolveCacheDim(logicalW, dpr);
+    final targetH = _resolveCacheDim(logicalH, dpr);
+
+    if (targetW == null && targetH == null) {
+      return (cap, cap);
+    }
+    if (fit == BoxFit.contain) {
+      return (targetW ?? cap, targetH ?? cap);
+    }
+    if (targetW != null && targetH != null) {
+      // For BoxFit.cover, allow enough room on the orthogonal axis (up to ~1.8x)
+      // so landscape/portrait mismatches stay sharp without blowing RAM on extreme ratios.
+      final fitW = math.max(targetW, (targetH * 1.8).round()).clamp(128, cap);
+      final fitH = math.max(targetH, (targetW * 1.8).round()).clamp(128, cap);
+      return (fitW, fitH);
+    }
+    return (targetW ?? cap, targetH ?? cap);
   }
 
   @override
@@ -56,78 +82,79 @@ class AppMediaImage extends StatelessWidget {
       ),
     );
 
-    if (_isNetwork) {
-      final knownW = _resolveCacheDim(width, dpr);
-      final knownH = knownW == null ? _resolveCacheDim(height, dpr) : null;
-      if (knownW != null || (fit == BoxFit.contain && knownH != null)) {
-        return _buildNetworkImage(
-          cacheW: fit == BoxFit.contain
-              ? (knownW ?? maxCacheWidth ?? _maxContainDecodeWidth)
-              : knownW,
-          cacheH: knownW == null ? knownH : null,
-          placeholderColor: placeholderColor,
-          fallback: fallback,
-        );
-      }
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          final targetW = width ??
-              (constraints.hasBoundedWidth ? constraints.maxWidth : null);
-          final targetH = height ??
-              (constraints.hasBoundedHeight ? constraints.maxHeight : null);
-          final resolvedW = _resolveCacheDim(targetW, dpr);
-          final resolvedH =
-              resolvedW == null ? _resolveCacheDim(targetH, dpr) : null;
-          return _buildNetworkImage(
-            cacheW: fit == BoxFit.contain
-                ? (resolvedW ?? maxCacheWidth ?? _maxContainDecodeWidth)
-                : (resolvedW ?? (resolvedH == null ? 960 : null)),
-            cacheH: resolvedW == null ? resolvedH : null,
-            placeholderColor: placeholderColor,
-            fallback: fallback,
-          );
-        },
+    if (source.trim().isEmpty) {
+      return SizedBox(
+        width: _finitePositive(width),
+        height: _finitePositive(height),
+        child: fallback,
       );
     }
 
-    final fileCacheW = _resolveCacheDim(width, dpr);
-    final fileCacheH =
-        fileCacheW == null ? _resolveCacheDim(height, dpr) : null;
-    return Image.file(
-      File(source),
-      width: width,
-      height: height,
-      fit: fit,
-      cacheWidth: fit == BoxFit.contain
-          ? (fileCacheW ?? maxCacheWidth ?? _maxContainDecodeWidth)
-          : (fileCacheW ?? (fileCacheH == null ? 1440 : null)),
-      cacheHeight: fit == BoxFit.contain || fileCacheW != null ? null : fileCacheH,
-      filterQuality: filterQuality,
-      gaplessPlayback: true,
-      errorBuilder: (_, _, _) => fallback,
+    final explicitW = _finitePositive(width);
+    final explicitH = _finitePositive(height);
+
+    if (explicitW != null && explicitH != null) {
+      return _buildImage(
+        logicalW: explicitW,
+        logicalH: explicitH,
+        dpr: dpr,
+        placeholderColor: placeholderColor,
+        fallback: fallback,
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final targetW = explicitW ??
+            (constraints.hasBoundedWidth && constraints.maxWidth > 0
+                ? constraints.maxWidth
+                : null);
+        final targetH = explicitH ??
+            (constraints.hasBoundedHeight && constraints.maxHeight > 0
+                ? constraints.maxHeight
+                : null);
+        return _buildImage(
+          logicalW: targetW,
+          logicalH: targetH,
+          dpr: dpr,
+          placeholderColor: placeholderColor,
+          fallback: fallback,
+        );
+      },
     );
   }
 
-  Widget _buildNetworkImage({
-    int? cacheW,
-    int? cacheH,
+  Widget _buildImage({
+    required double? logicalW,
+    required double? logicalH,
+    required double dpr,
     required Color placeholderColor,
     required Widget fallback,
   }) {
-    return Image.network(
-      source,
+    final (fitW, fitH) = _resolveFitBounds(logicalW, logicalH, dpr);
+    final ImageProvider baseProvider =
+        _isNetwork ? NetworkImage(source) : FileImage(File(source));
+    final resizedProvider = ResizeImage(
+      baseProvider,
+      width: fitW,
+      height: fitH,
+      policy: ResizeImagePolicy.fit,
+    );
+
+    return Image(
+      image: resizedProvider,
       width: width,
       height: height,
       fit: fit,
-      cacheWidth: cacheW,
-      cacheHeight: cacheH,
       filterQuality: filterQuality,
       gaplessPlayback: true,
       errorBuilder: (_, _, _) => fallback,
-      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-        if (wasSynchronouslyLoaded || frame != null) return child;
-        return ColoredBox(color: placeholderColor, child: child);
-      },
+      frameBuilder: _isNetwork
+          ? (context, child, frame, wasSynchronouslyLoaded) {
+              if (wasSynchronouslyLoaded || frame != null) return child;
+              return ColoredBox(color: placeholderColor, child: child);
+            }
+          : null,
     );
   }
 }

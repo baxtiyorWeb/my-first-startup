@@ -83,10 +83,12 @@ class CreatePostAuthorRow extends StatelessWidget {
                 ),
               )
               .toList(),
-          child: LiquidGlassContainer(
-            borderRadius: AppTheme.radiusFull,
-            blurSigma: 14,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          child: Container(
+            decoration: BoxDecoration(
+              color: AppColors.inputSurface(isDark),
+              borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -286,44 +288,55 @@ class _CreatePostSubmitButtonState extends State<CreatePostSubmitButton> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final active = _isReady || widget.isSubmitting;
-    final tint = active ? AppColors.primary : AppColors.primary.withAlpha(170);
-    final fg = active ? AppColors.onPrimary : AppColors.onPrimary.withAlpha(210);
+    final baseColor = isDark ? AppColors.primary : AppColors.primaryActive;
+    final tint = active ? baseColor : baseColor.withAlpha(155);
+    const fg = Colors.white;
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+    );
 
-    return LiquidGlassContainer(
-      borderRadius: AppTheme.radiusFull,
-      tintColor: tint,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      onTap: widget.isSubmitting ? null : widget.onSubmit,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (widget.isSubmitting)
-            const SizedBox(
-              width: 14,
-              height: 14,
-              child: CircularProgressIndicator(
-                color: AppColors.onPrimary,
-                strokeWidth: 2,
-              ),
-            )
-          else ...[
-            Icon(
-              widget.isEditing ? Icons.check_rounded : Icons.send_outlined,
-              size: 15,
-              color: fg,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              widget.isEditing ? 'Saqlash' : 'Chop etish',
-              style: TextStyle(
-                color: fg,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ],
-        ],
+    return Material(
+      color: tint,
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: widget.isSubmitting ? null : widget.onSubmit,
+        customBorder: shape,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.isSubmitting)
+                const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    color: Colors.white,
+                    strokeWidth: 2,
+                  ),
+                )
+              else ...[
+                Icon(
+                  widget.isEditing ? Icons.check_rounded : Icons.send_outlined,
+                  size: 15,
+                  color: fg,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  widget.isEditing ? 'Saqlash' : 'Chop etish',
+                  style: const TextStyle(
+                    color: fg,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

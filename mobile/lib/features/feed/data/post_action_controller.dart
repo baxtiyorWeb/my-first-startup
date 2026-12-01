@@ -73,6 +73,7 @@ class _ManagedPostNotifier extends ValueNotifier<PostInteractionState?> {
 class PostActionController extends ChangeNotifier {
   static const int _maxStateEntries = 400;
   static const int _maxNotifierEntries = 200;
+  static const int _maxBookmarkedSnapshots = 100;
 
   final PostActionRepository repository;
   final PostActionService service;
@@ -82,7 +83,8 @@ class PostActionController extends ChangeNotifier {
   final LinkedHashMap<String, PostInteractionState> _states =
       LinkedHashMap<String, PostInteractionState>();
   final Map<String, PostInteractionState> _rollbackSnapshots = {};
-  final Map<String, Post> _bookmarkedSnapshots = {};
+  final LinkedHashMap<String, Post> _bookmarkedSnapshots =
+      LinkedHashMap<String, Post>();
   final LinkedHashMap<String, _ManagedPostNotifier> _postNotifiers =
       LinkedHashMap<String, _ManagedPostNotifier>();
 
@@ -276,6 +278,14 @@ class PostActionController extends ChangeNotifier {
     return '${type.name}_${postId}_${now}_$_seqCounter';
   }
 
+  void _putBookmarkedSnapshot(Post post) {
+    _bookmarkedSnapshots.remove(post.id);
+    _bookmarkedSnapshots[post.id] = post;
+    while (_bookmarkedSnapshots.length > _maxBookmarkedSnapshots) {
+      _bookmarkedSnapshots.remove(_bookmarkedSnapshots.keys.first);
+    }
+  }
+
   /// Merges server/cached posts without overriding active un-synced user actions.
   void ingestPosts(List<Post> incoming, {bool notify = true}) {
     if (incoming.isEmpty) return;
@@ -315,13 +325,15 @@ class PostActionController extends ChangeNotifier {
 
       if (next.isSaved) {
         final hadBookmark = _bookmarkedSnapshots.containsKey(post.id);
-        _bookmarkedSnapshots[post.id] = post.copyWith(
-          isLiked: next.isLiked,
-          likesCount: next.likesCount,
-          isSaved: true,
-          sharesCount: next.sharesCount,
-          commentsCount: next.commentsCount,
-          viewsCount: next.viewsCount,
+        _putBookmarkedSnapshot(
+          post.copyWith(
+            isLiked: next.isLiked,
+            likesCount: next.likesCount,
+            isSaved: true,
+            sharesCount: next.sharesCount,
+            commentsCount: next.commentsCount,
+            viewsCount: next.viewsCount,
+          ),
         );
         if (!hadBookmark) bookmarkChanged = true;
       } else if (!hasSavePending) {
@@ -400,7 +412,7 @@ class PostActionController extends ChangeNotifier {
     final nextSaved = !current.isSaved;
     final updated = current.copyWith(isSaved: nextSaved);
     if (nextSaved) {
-      _bookmarkedSnapshots[post.id] = resolved.copyWith(isSaved: true);
+      _putBookmarkedSnapshot(resolved.copyWith(isSaved: true));
     } else {
       _bookmarkedSnapshots.remove(post.id);
     }

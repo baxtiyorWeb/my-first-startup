@@ -1,26 +1,28 @@
 import crypto from "crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/server/db";
 import { users, userSessions } from "@/server/db/schema";
 import { AppError } from "@/server/common/errors";
 import { signSessionToken, type AuthUserPayload } from "@/server/common/auth-guard";
 import { generateRandomAvatar } from "@/lib/avatar";
+import { getUserSecurityFlags } from "@/server/common/user-security-columns";
+import { invalidateAuthCache } from "@/server/common/server-cache";
 
 /**
- * Complete onboarding: save name, handle, role, bio
+ * Complete onboarding: save name, handle, role (display profession), bio
  */
 export async function completeOnboarding(
   userId: string,
   data: { name: string; handle: string; role: string; bio?: string }
 ): Promise<AuthUserPayload> {
-  const cleanHandle = data.handle.startsWith("@") ? data.handle : `@${data.handle.trim()}`;
+  const cleanHandle = data.handle.startsWith("@") ? data.handle.trim() : `@${data.handle.trim()}`;
 
   try {
-    // Check if handle is already taken by another user
+    // Check if handle is already taken by another user (case-insensitive)
     const existing = await db
-      .select()
+      .select({ id: users.id })
       .from(users)
-      .where(eq(users.handle, cleanHandle))
+      .where(eq(sql`LOWER(${users.handle})`, cleanHandle.toLowerCase()))
       .limit(1);
 
     if (existing.length > 0 && existing[0].id !== userId) {
@@ -50,6 +52,8 @@ export async function completeOnboarding(
       .where(eq(users.id, userId))
       .returning();
 
+    const secFlags = await getUserSecurityFlags(updated.id);
+
     return {
       userId: updated.id,
       phone: updated.phone || null,
@@ -57,6 +61,7 @@ export async function completeOnboarding(
       handle: updated.handle,
       name: updated.name,
       role: updated.role,
+      systemRole: secFlags.systemRole,
       avatarUrl: updated.avatarUrl || null,
       isOnboarded: true,
     };
@@ -69,9 +74,10 @@ export async function completeOnboarding(
 
 /**
  * Handle Google OAuth authentication / registration:
- * 1. Finds user by googleId or email
- * 2. If new user, creates user record with isOnboarded = false (so they proceed to onboarding)
- * 3. Signs JWT session token
+ * 1. Finds user by googleId or normalized email
+ * 2. Rejects admin-suspended accounts (never auto-reactivates them)
+ * 3. Only auto-reactivates self-deactivated accounts
+ * 4. Creates DB session and signs JWT session token
  */
 export async function handleGoogleAuth(googleUser: {
   googleId: string;
@@ -85,7 +91,8 @@ export async function handleGoogleAuth(googleUser: {
     platform?: string | null;
   };
 }): Promise<{ token: string; user: AuthUserPayload }> {
-  const { googleId, email, name, avatarUrl, meta } = googleUser;
+  const { googleId, name, avatarUrl, meta } = googleUser;
+  const normalizedEmail = googleUser.email.trim().toLowerCase();
   const userAgent = (meta?.userAgent || "").slice(0, 100);
   const deviceName =
     meta?.deviceName?.trim() ||
@@ -102,24 +109,33 @@ export async function handleGoogleAuth(googleUser: {
     .where(eq(users.googleId, googleId))
     .limit(1);
 
-  // 2. If not found by googleId, check by email
-  if (existingUsers.length === 0 && email) {
+  // 2. If not found by googleId, check by normalized email
+  if (existingUsers.length === 0 && normalizedEmail) {
     existingUsers = await db
       .select()
       .from(users)
-      .where(eq(users.email, email))
+      .where(eq(sql`LOWER(${users.email})`, normalizedEmail))
       .limit(1);
 
     if (existingUsers.length > 0) {
+      const targetUser = existingUsers[0];
+      const secFlags = await getUserSecurityFlags(targetUser.id);
+      if (secFlags.isSuspended) {
+        throw AppError.forbidden(
+          "Hisobingiz qoidabuzarlik sababli bloklangan. Tizimga kirish mumkin emas."
+        );
+      }
+
       // Link googleId to existing account
       await db
         .update(users)
         .set({
           googleId,
-          avatarUrl: existingUsers[0].avatarUrl || avatarUrl || null,
+          email: normalizedEmail,
+          avatarUrl: targetUser.avatarUrl || avatarUrl || null,
           updatedAt: new Date(),
         })
-        .where(eq(users.id, existingUsers[0].id));
+        .where(eq(users.id, targetUser.id));
     }
   }
 
@@ -127,19 +143,28 @@ export async function handleGoogleAuth(googleUser: {
 
   if (existingUsers.length > 0) {
     const u = existingUsers[0];
+    const secFlags = await getUserSecurityFlags(u.id);
 
-    // Automatically reactivate account upon fresh Google login
+    // CRITICAL: Never auto-reactivate accounts suspended by moderators/admins
+    if (secFlags.isSuspended) {
+      throw AppError.forbidden(
+        "Hisobingiz qoidabuzarlik sababli bloklangan. Tizimga kirish mumkin emas."
+      );
+    }
+
+    // Automatically reactivate self-deactivated account upon fresh Google login
     if (u.isDeactivated) {
       await db
         .update(users)
         .set({ isDeactivated: false, updatedAt: new Date() })
         .where(eq(users.id, u.id));
+      invalidateAuthCache(u.id);
     }
 
     const resolvedAvatar = u.avatarUrl || avatarUrl || generateRandomAvatar(u.handle);
     if (!u.avatarUrl && resolvedAvatar) {
       db.update(users)
-        .set({ avatarUrl: resolvedAvatar })
+        .set({ avatarUrl: resolvedAvatar, updatedAt: new Date() })
         .where(eq(users.id, u.id))
         .catch(() => {});
     }
@@ -147,18 +172,18 @@ export async function handleGoogleAuth(googleUser: {
     userRecord = {
       userId: u.id,
       phone: u.phone || null,
-      email: u.email || email,
+      email: (u.email || normalizedEmail).toLowerCase(),
       handle: u.handle,
       name: u.name,
       role: u.role,
+      systemRole: secFlags.systemRole,
       avatarUrl: resolvedAvatar,
       isOnboarded: u.isOnboarded,
     };
   } else {
     // 3. Create new provisional user for Google sign-in
-    // Generate clean temporary handle from email or random hex
-    const emailPrefix = email.split("@")[0].replace(/[^a-zA-Z0-9_]/g, "").slice(0, 15);
-    const randomSuffix = crypto.randomBytes(2).toString("hex");
+    const emailPrefix = normalizedEmail.split("@")[0].replace(/[^a-zA-Z0-9_]/g, "").slice(0, 15);
+    const randomSuffix = crypto.randomBytes(3).toString("hex");
     const tempHandle = `@${emailPrefix || "user"}_${randomSuffix}`;
     const initialAvatar = avatarUrl || generateRandomAvatar(tempHandle);
 
@@ -166,7 +191,7 @@ export async function handleGoogleAuth(googleUser: {
       .insert(users)
       .values({
         googleId,
-        email,
+        email: normalizedEmail,
         name: name.trim() || "Go-getter",
         handle: tempHandle,
         role: "Go-getter",
@@ -182,6 +207,7 @@ export async function handleGoogleAuth(googleUser: {
       handle: newUser.handle,
       name: newUser.name,
       role: newUser.role,
+      systemRole: "user",
       avatarUrl: newUser.avatarUrl,
       isOnboarded: false,
     };
@@ -196,7 +222,7 @@ export async function handleGoogleAuth(googleUser: {
       browser: userAgent || "Noma’lum qurilma",
       ipAddress: meta?.ipAddress?.slice(0, 50) || null,
       location: null,
-      isCurrent: true,
+      isCurrent: false,
       lastActiveAt: new Date(),
     })
     .returning();

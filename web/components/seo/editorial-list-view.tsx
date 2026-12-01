@@ -4,6 +4,7 @@ import type { PublicContentItem, PublicContentKind } from "@/server/modules/cont
 import type { Locale } from "@/lib/i18n/config";
 import { getCanonicalUrl } from "@/lib/seo/config";
 import { generateBreadcrumbSchema, generateItemListSchema } from "@/lib/seo/schema";
+import { serializeJsonLd } from "@/lib/security/safe-output";
 import { getCategoryMeta } from "@/lib/seo/slugify";
 import { PublicNavbar } from "./public-navbar";
 import { PublicFooter } from "./public-footer";
@@ -124,11 +125,11 @@ export function EditorialListView({
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#000000] text-slate-900 dark:text-slate-100">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbSchema) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbSchema) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(listSchema) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(listSchema) }}
       />
 
       <PublicNavbar />

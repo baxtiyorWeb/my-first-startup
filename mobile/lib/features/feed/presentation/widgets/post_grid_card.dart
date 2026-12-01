@@ -7,7 +7,7 @@ import '../../../../core/widgets/verified_badge.dart';
 import '../../data/feed_controller.dart';
 import '../../models/post.dart';
 
-class PostGridCard extends StatelessWidget {
+class PostGridCard extends StatefulWidget {
   final Post post;
   final FeedController feedController;
   final VoidCallback onTap;
@@ -20,21 +20,30 @@ class PostGridCard extends StatelessWidget {
   });
 
   @override
+  State<PostGridCard> createState() => _PostGridCardState();
+}
+
+class _PostGridCardState extends State<PostGridCard> {
+  String? _cachedRawContent;
+  late String _cleanContent;
+
+  @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final resolved = feedController.resolvePost(post);
+    final resolved = widget.feedController.resolvePost(widget.post);
+    if (_cachedRawContent != resolved.content) {
+      _cachedRawContent = resolved.content;
+      _cleanContent = ContentUtils.stripHtml(resolved.content);
+    }
     final muted = isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
 
     return GestureDetector(
-      onTap: onTap,
+      onTap: widget.onTap,
       child: Container(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+          color: AppColors.cardSurface(isDark),
           borderRadius: BorderRadius.circular(AppTheme.radiusCard),
-          border: Border.all(
-            color: isDark ? AppColors.borderDark : AppColors.borderLight,
-          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -82,7 +91,7 @@ class PostGridCard extends StatelessWidget {
             const SizedBox(height: 4),
             Expanded(
               child: Text(
-                ContentUtils.stripHtml(resolved.content),
+                _cleanContent,
                 maxLines: 4,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -96,14 +105,14 @@ class PostGridCard extends StatelessWidget {
             ),
             ValueListenableBuilder(
               valueListenable:
-                  feedController.actionController.notifierFor(post.id),
+                  widget.feedController.actionController.notifierFor(widget.post.id),
               builder: (context, _, _) {
-                final latest = feedController.resolvePost(post);
+                final latest = widget.feedController.resolvePost(widget.post);
                 return Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     GestureDetector(
-                      onTap: () => feedController.toggleLike(latest.id),
+                      onTap: () => widget.feedController.toggleLike(latest.id),
                       behavior: HitTestBehavior.opaque,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 4),

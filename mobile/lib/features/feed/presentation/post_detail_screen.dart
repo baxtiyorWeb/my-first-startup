@@ -37,43 +37,83 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
   final ValueNotifier<Comment?> _replyingToNotifier =
       ValueNotifier<Comment?>(null);
   final ValueNotifier<bool> _isSendingNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<List<Comment>> _commentsNotifier =
+      ValueNotifier<List<Comment>>(const []);
+  final ValueNotifier<bool> _isLoadingCommentsNotifier =
+      ValueNotifier<bool>(true);
+  late final ValueNotifier<Post?> _postNotifier = ValueNotifier<Post?>(
+    widget.feedController.findPostById(widget.postId),
+  );
   final Set<String> _likingCommentIds = <String>{};
-
-  List<Comment> _comments = [];
-  bool _isLoadingComments = true;
 
   @override
   void initState() {
     super.initState();
+    widget.feedController.addListener(_syncPostFromFeed);
     widget.feedController.recordView(widget.postId);
     _loadComments();
   }
 
   @override
+  void didUpdateWidget(covariant PostDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.feedController != widget.feedController) {
+      oldWidget.feedController.removeListener(_syncPostFromFeed);
+      widget.feedController.addListener(_syncPostFromFeed);
+    }
+    if (oldWidget.postId != widget.postId ||
+        oldWidget.feedController != widget.feedController) {
+      _postNotifier.value = widget.feedController.findPostById(widget.postId);
+    }
+  }
+
+  void _syncPostFromFeed() {
+    final prev = _postNotifier.value;
+    final next = widget.feedController.findPostById(widget.postId);
+    if (_postStructurallyChanged(prev, next)) {
+      _postNotifier.value = next;
+    }
+  }
+
+  static bool _postStructurallyChanged(Post? a, Post? b) {
+    if (identical(a, b)) return false;
+    if (a == null || b == null) return a != b;
+    return a.id != b.id ||
+        a.title != b.title ||
+        a.content != b.content ||
+        a.author.isFollowing != b.author.isFollowing ||
+        a.mediaUrls.length != b.mediaUrls.length ||
+        a.tags.length != b.tags.length ||
+        a.tagItems.length != b.tagItems.length;
+  }
+
+  @override
   void dispose() {
+    widget.feedController.removeListener(_syncPostFromFeed);
     _commentController.dispose();
     _focusNode.dispose();
     _replyingToNotifier.dispose();
     _isSendingNotifier.dispose();
+    _commentsNotifier.dispose();
+    _isLoadingCommentsNotifier.dispose();
+    _postNotifier.dispose();
     super.dispose();
   }
 
   Future<void> _loadComments({bool silent = false}) async {
     if (!silent) {
-      setState(() => _isLoadingComments = true);
+      _isLoadingCommentsNotifier.value = true;
     }
     try {
       final data =
           await widget.feedController.repository.getComments(widget.postId);
       if (mounted) {
-        setState(() {
-          _comments = data;
-          _isLoadingComments = false;
-        });
+        _commentsNotifier.value = data;
+        _isLoadingCommentsNotifier.value = false;
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _isLoadingComments = false);
+        _isLoadingCommentsNotifier.value = false;
         if (!silent) {
           ScaffoldMessenger.of(context)
             ..hideCurrentSnackBar()
@@ -161,18 +201,14 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
 
   Future<void> _handleCommentLike(Comment item) async {
     if (!_likingCommentIds.add(item.id)) return;
-    setState(() {
-      _comments = _toggleLikeInTree(_comments, item.id);
-    });
+    _commentsNotifier.value = _toggleLikeInTree(_commentsNotifier.value, item.id);
     try {
       await widget.feedController.repository
           .toggleCommentLike(widget.postId, item.id);
     } catch (e) {
       if (!mounted) return;
       // Revert optimistic toggle on failure
-      setState(() {
-        _comments = _toggleLikeInTree(_comments, item.id);
-      });
+      _commentsNotifier.value = _toggleLikeInTree(_commentsNotifier.value, item.id);
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -192,10 +228,9 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final currentUser = widget.authController.currentUser;
 
-    return ListenableBuilder(
-      listenable: widget.feedController,
-      builder: (context, _) {
-        final Post? post = widget.feedController.findPostById(widget.postId);
+    return ValueListenableBuilder<Post?>(
+      valueListenable: _postNotifier,
+      builder: (context, post, _) {
         if (post == null) {
           return Scaffold(
             appBar: AppBar(title: const Text('Post')),
@@ -243,110 +278,120 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
           body: Column(
             children: [
               Expanded(
-                child: RepaintBoundary(
-                  child: CustomScrollView(
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    physics: const BouncingScrollPhysics(),
-                    slivers: [
-                      SliverPadding(
-                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-                        sliver: SliverToBoxAdapter(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              PostDetailContentCard(
-                                post: post,
-                                feedController: widget.feedController,
-                                authController: widget.authController,
-                                onAuthorTap: widget.onAuthorTap,
-                                onCommentTap: () => _focusNode.requestFocus(),
-                              ),
-                              const SizedBox(height: 20),
-                              ValueListenableBuilder(
-                                valueListenable: widget
-                                    .feedController.actionController
-                                    .notifierFor(post.id),
-                                builder: (context, _, _) {
-                                  final commentsCount = widget.feedController
-                                      .resolvePost(post)
-                                      .commentsCount;
-                                  return Text(
-                                    'Munozaralar ($commentsCount)',
-                                    style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      color: isDark
-                                          ? AppColors.textPrimaryDark
-                                          : AppColors.textPrimaryLight,
+                child: CustomScrollView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  physics: const BouncingScrollPhysics(),
+                  slivers: [
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                      sliver: SliverToBoxAdapter(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            PostDetailContentCard(
+                              post: post,
+                              feedController: widget.feedController,
+                              authController: widget.authController,
+                              onAuthorTap: widget.onAuthorTap,
+                              onCommentTap: () => _focusNode.requestFocus(),
+                            ),
+                            const SizedBox(height: 20),
+                            ValueListenableBuilder(
+                              valueListenable: widget
+                                  .feedController.actionController
+                                  .notifierFor(post.id),
+                              builder: (context, _, _) {
+                                final commentsCount = widget.feedController
+                                    .resolvePost(post)
+                                    .commentsCount;
+                                return Text(
+                                  'Munozaralar ($commentsCount)',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: isDark
+                                        ? AppColors.textPrimaryDark
+                                        : AppColors.textPrimaryLight,
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: _isLoadingCommentsNotifier,
+                      builder: (context, isLoadingComments, _) {
+                        if (isLoadingComments) {
+                          return const SliverToBoxAdapter(
+                            child: Padding(
+                              padding: EdgeInsets.all(24),
+                              child: Center(child: CircularProgressIndicator()),
+                            ),
+                          );
+                        }
+                        return ValueListenableBuilder<List<Comment>>(
+                          valueListenable: _commentsNotifier,
+                          builder: (context, comments, _) {
+                            if (comments.isEmpty) {
+                              return SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(24),
+                                  child: Center(
+                                    child: Text(
+                                      'Hozircha izohlar yo\'q. Birinchi bo\'lib fikr bildiring!',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: isDark
+                                            ? AppColors.textMutedDark
+                                            : AppColors.textMutedLight,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }
+                            return SliverPadding(
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                              sliver: SliverList.builder(
+                                addAutomaticKeepAlives: false,
+                                itemCount: comments.length,
+                                itemBuilder: (context, index) {
+                                  final c = comments[index];
+                                  return Padding(
+                                    key: ValueKey('comment_${c.id}'),
+                                    padding: const EdgeInsets.only(bottom: 16),
+                                    child: CommentThreadItem(
+                                      comment: c,
+                                      onReplyTap: (item) {
+                                        _replyingToNotifier.value = item;
+                                        _focusNode.requestFocus();
+                                      },
+                                      onLikeTap: _handleCommentLike,
+                                      onReportTap: (item) => ReportBottomSheet.show(
+                                        context,
+                                        targetId: item.id,
+                                        targetType: 'comment',
+                                        authorName: item.author.name,
+                                        snippet: ContentUtils.excerpt(
+                                          item.content,
+                                          maxLength: 80,
+                                        ),
+                                        apiClient:
+                                            widget.authController.apiClient,
+                                      ),
                                     ),
                                   );
                                 },
                               ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (_isLoadingComments)
-                        const SliverToBoxAdapter(
-                          child: Padding(
-                            padding: EdgeInsets.all(24),
-                            child: Center(child: CircularProgressIndicator()),
-                          ),
-                        )
-                      else if (_comments.isEmpty)
-                        SliverToBoxAdapter(
-                          child: Padding(
-                            padding: const EdgeInsets.all(24),
-                            child: Center(
-                              child: Text(
-                                'Hozircha izohlar yo\'q. Birinchi bo\'lib fikr bildiring!',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: isDark
-                                      ? AppColors.textMutedDark
-                                      : AppColors.textMutedLight,
-                                ),
-                              ),
-                            ),
-                          ),
-                        )
-                      else
-                        SliverPadding(
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                          sliver: SliverList.builder(
-                            addAutomaticKeepAlives: false,
-                            itemCount: _comments.length,
-                            itemBuilder: (context, index) {
-                              final c = _comments[index];
-                              return Padding(
-                                key: ValueKey('comment_${c.id}'),
-                                padding: const EdgeInsets.only(bottom: 16),
-                                child: CommentThreadItem(
-                                  comment: c,
-                                  onReplyTap: (item) {
-                                    _replyingToNotifier.value = item;
-                                    _focusNode.requestFocus();
-                                  },
-                                  onLikeTap: _handleCommentLike,
-                                  onReportTap: (item) => ReportBottomSheet.show(
-                                    context,
-                                    targetId: item.id,
-                                    targetType: 'comment',
-                                    authorName: item.author.name,
-                                    snippet: ContentUtils.excerpt(
-                                      item.content,
-                                      maxLength: 80,
-                                    ),
-                                    apiClient: widget.authController.apiClient,
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                    ],
-                  ),
+                            );
+                          },
+                        );
+                      },
+                    ),
+                  ],
                 ),
               ),
               RepaintBoundary(

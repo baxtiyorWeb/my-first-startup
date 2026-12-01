@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { LOCALES, isValidLocale, type Locale } from "@/lib/i18n/config";
 import { SITE_CONFIG, getCanonicalUrl, getLanguageAlternates } from "@/lib/seo/config";
 import { generateBreadcrumbSchema } from "@/lib/seo/schema";
+import { serializeJsonLd } from "@/lib/security/safe-output";
 import { PublicNavbar } from "@/components/seo/public-navbar";
 import { PublicFooter } from "@/components/seo/public-footer";
 import { GLOSSARY_DATA } from "@/lib/seo/data/glossary";
@@ -102,7 +103,7 @@ export default async function GlossaryCatalogPage({
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbs) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbs) }}
       />
       <div className="min-h-screen flex flex-col bg-slate-50/60 dark:bg-black text-slate-900 dark:text-slate-100 transition-colors">
         <PublicNavbar />

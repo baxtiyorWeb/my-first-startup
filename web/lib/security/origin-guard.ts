@@ -93,6 +93,58 @@ function isWebhookPath(pathname: string): boolean {
   );
 }
 
+function buildAllowedOriginsSet(
+  env: Record<string, string | undefined>,
+  isProduction: boolean
+): Set<string> {
+  const allowedOrigins = new Set<string>();
+  if (!isProduction) {
+    allowedOrigins.add("http://localhost:3000");
+    allowedOrigins.add("http://127.0.0.1:3000");
+  }
+
+  addOriginWithWwwSibling(allowedOrigins, env.NEXT_PUBLIC_APP_URL);
+  addOriginWithWwwSibling(allowedOrigins, env.NEXT_PUBLIC_SITE_URL);
+  addOriginWithWwwSibling(allowedOrigins, env.APP_URL);
+  addOriginWithWwwSibling(allowedOrigins, env.VERCEL_PROJECT_PRODUCTION_URL);
+  addOriginWithWwwSibling(allowedOrigins, env.VERCEL_URL);
+  addOriginWithWwwSibling(allowedOrigins, env.VERCEL_BRANCH_URL);
+
+  if (env.CORS_ALLOWED_ORIGINS) {
+    for (const item of env.CORS_ALLOWED_ORIGINS.split(",")) {
+      addOriginWithWwwSibling(allowedOrigins, item);
+    }
+  }
+
+  return allowedOrigins;
+}
+
+let cachedDefaultAllowedOriginsKey: string | null = null;
+let cachedDefaultAllowedOrigins: Set<string> | null = null;
+
+function getDefaultAllowedOrigins(isProduction: boolean): Set<string> {
+  const env = process.env;
+  const cacheKey = [
+    isProduction ? "1" : "0",
+    env.NEXT_PUBLIC_APP_URL || "",
+    env.NEXT_PUBLIC_SITE_URL || "",
+    env.APP_URL || "",
+    env.VERCEL_PROJECT_PRODUCTION_URL || "",
+    env.VERCEL_URL || "",
+    env.VERCEL_BRANCH_URL || "",
+    env.CORS_ALLOWED_ORIGINS || "",
+  ].join("|");
+
+  if (cachedDefaultAllowedOrigins && cachedDefaultAllowedOriginsKey === cacheKey) {
+    return cachedDefaultAllowedOrigins;
+  }
+
+  const built = buildAllowedOriginsSet(env, isProduction);
+  cachedDefaultAllowedOriginsKey = cacheKey;
+  cachedDefaultAllowedOrigins = built;
+  return built;
+}
+
 /**
  * Evaluates CORS & CSRF Origin safety for `/api/*` requests.
  *
@@ -138,24 +190,10 @@ export function evaluateApiOrigin(input: OriginGuardInput): OriginGuardResult {
 
   const normalizedOrigin = parsedOrigin.origin.toLowerCase();
 
-  // 1. Build explicit allowlist from environment configuration
-  const allowedOrigins = new Set<string>([
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-  ]);
-
-  addOriginWithWwwSibling(allowedOrigins, env.NEXT_PUBLIC_APP_URL);
-  addOriginWithWwwSibling(allowedOrigins, env.NEXT_PUBLIC_SITE_URL);
-  addOriginWithWwwSibling(allowedOrigins, env.APP_URL);
-  addOriginWithWwwSibling(allowedOrigins, env.VERCEL_PROJECT_PRODUCTION_URL);
-  addOriginWithWwwSibling(allowedOrigins, env.VERCEL_URL);
-  addOriginWithWwwSibling(allowedOrigins, env.VERCEL_BRANCH_URL);
-
-  if (env.CORS_ALLOWED_ORIGINS) {
-    for (const item of env.CORS_ALLOWED_ORIGINS.split(",")) {
-      addOriginWithWwwSibling(allowedOrigins, item);
-    }
-  }
+  // 1. Build/reuse explicit allowlist from environment configuration
+  const allowedOrigins = input.env
+    ? buildAllowedOriginsSet(env, isProduction)
+    : getDefaultAllowedOrigins(isProduction);
 
   let isAllowed = allowedOrigins.has(normalizedOrigin);
 

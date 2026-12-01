@@ -4,7 +4,6 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/utils/date_formatter.dart';
 import '../../../../core/utils/formatters.dart';
-import '../../../../core/widgets/liquid_glass.dart';
 import '../../models/user_profile.dart';
 
 export 'profile_info_section.dart';
@@ -25,14 +24,15 @@ class ProfileActivityTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bottomClearance = MediaQuery.paddingOf(context).bottom + 96;
+    final bottomClearance = MediaQuery.viewPaddingOf(context).bottom + 24;
     return ListView(
       padding: EdgeInsets.fromLTRB(16, 12, 16, bottomClearance),
       children: [
-        LiquidGlassContainer(
-          borderRadius: AppTheme.radiusCard,
-          blurSigma: 14,
-          borderColor: isDark ? AppColors.borderDark : AppColors.borderLight,
+        Container(
+          decoration: BoxDecoration(
+            color: AppColors.cardSurface(isDark),
+            borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+          ),
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -61,7 +61,7 @@ class ProfileActivityTab extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               ProfileActivityRow(
-                label: 'Saqlangan qo\'llanmalar',
+                label: 'Saqlangan postlar',
                 value: '$savedCount',
                 isDark: isDark,
               ),
@@ -95,14 +95,15 @@ class ProfileAboutTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bottomClearance = MediaQuery.paddingOf(context).bottom + 96;
+    final bottomClearance = MediaQuery.viewPaddingOf(context).bottom + 24;
     return ListView(
       padding: EdgeInsets.fromLTRB(16, 12, 16, bottomClearance),
       children: [
-        LiquidGlassContainer(
-          borderRadius: AppTheme.radiusCard,
-          blurSigma: 14,
-          borderColor: isDark ? AppColors.borderDark : AppColors.borderLight,
+        Container(
+          decoration: BoxDecoration(
+            color: AppColors.cardSurface(isDark),
+            borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+          ),
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

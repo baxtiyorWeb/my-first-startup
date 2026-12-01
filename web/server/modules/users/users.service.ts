@@ -202,6 +202,7 @@ export async function getProfileByHandle(
         intent: users.intent,
         verified: users.verified,
         isOnboarded: users.isOnboarded,
+        isDeactivated: users.isDeactivated,
         createdAt: users.createdAt,
         postsCount: sql<number>`COALESCE((SELECT COUNT(*)::int FROM ${posts} WHERE ${posts.authorId} = "users"."id" AND ${posts.deletedAt} IS NULL), 0)`,
         commentsReceivedCount: sql<number>`COALESCE((SELECT SUM(${posts.commentsCount})::int FROM ${posts} WHERE ${posts.authorId} = "users"."id" AND ${posts.deletedAt} IS NULL), 0)`,
@@ -218,11 +219,10 @@ export async function getProfileByHandle(
       .where(or(eq(users.handle, cleanHandle), eq(users.handle, unadornedHandle)))
       .limit(1);
 
-    if (!row) {
+    const isSelf = currentUserId === row.id;
+    if (!row || (row.isDeactivated && !isSelf)) {
       throw AppError.notFound(`"${cleanHandle}" foydalanuvchisi topilmadi`);
     }
-
-    const isSelf = currentUserId === row.id;
     const isFollowing = isSelf ? false : Boolean(row.isFollowing);
 
     // Block List Check: If either party blocked the other, hide profile
@@ -267,7 +267,8 @@ export async function getProfileByHandle(
             isNull(posts.deletedAt)
           )
         )
-        .orderBy(desc(posts.createdAt));
+        .orderBy(desc(posts.createdAt))
+        .limit(50);
 
       formattedPosts = userPostsRows.map(mapProfilePostRow);
     }
@@ -276,24 +277,29 @@ export async function getProfileByHandle(
     let formattedDiscussions: PostResponse[] = [];
     if (!isRestrictedPrivate && includePosts) {
       const discussionRows = await db
-        .selectDistinctOn([posts.id], {
+        .select({
           ...buildProfilePostFields(currentUserId),
         })
         .from(posts)
         .innerJoin(users, eq(posts.authorId, users.id))
-        .leftJoin(comments, eq(comments.postId, posts.id))
         .where(
           and(
             or(
               eq(posts.authorId, row.id),
-              eq(comments.authorId, row.id)
+              sql`EXISTS(
+                SELECT 1 FROM ${comments}
+                WHERE ${comments.postId} = ${posts.id}
+                  AND ${comments.authorId} = ${row.id}::uuid
+                  AND ${comments.deletedAt} IS NULL
+              )`
             ),
             sql`${posts.commentsCount} >= 1`,
             eq(posts.status, "published"),
             isNull(posts.deletedAt)
           )
         )
-        .orderBy(posts.id, desc(posts.createdAt));
+        .orderBy(desc(posts.createdAt))
+        .limit(50);
 
       formattedDiscussions = discussionRows.map(mapProfilePostRow);
     }
@@ -444,25 +450,30 @@ export async function toggleFollow(
         .where(and(eq(follows.followerId, currentUserId), eq(follows.followingId, target.id)));
       isFollowing = false;
     } else {
-      await db.insert(follows).values({
-        followerId: currentUserId,
-        followingId: target.id,
-      });
+      const inserted = await db
+        .insert(follows)
+        .values({
+          followerId: currentUserId,
+          followingId: target.id,
+        })
+        .onConflictDoNothing()
+        .returning({ followerId: follows.followerId });
       isFollowing = true;
 
-      // Trigger follow notification asynchronously
-      db.select({ name: users.name, handle: users.handle })
-        .from(users)
-        .where(eq(users.id, currentUserId))
-        .limit(1)
-        .then(([follower]) => {
-          if (follower) {
-            triggerNotification({
-              recipientId: target.id,
-              actorId: currentUserId,
-              type: "follow",
-              targetId: currentUserId,
-              targetType: "user",
+      // Trigger follow notification asynchronously only on new follow insert
+      if (inserted.length > 0) {
+        db.select({ name: users.name, handle: users.handle })
+          .from(users)
+          .where(eq(users.id, currentUserId))
+          .limit(1)
+          .then(([follower]) => {
+            if (follower) {
+              triggerNotification({
+                recipientId: target.id,
+                actorId: currentUserId,
+                type: "follow",
+                targetId: currentUserId,
+                targetType: "user",
               title: "Yangi obunachi",
               message: `${follower.name} (${follower.handle}) sizga obuna bo‘ldi`,
               link: `/dashboard/profile?user=${encodeURIComponent(follower.handle)}`,
@@ -470,6 +481,7 @@ export async function toggleFollow(
           }
         })
         .catch(() => null);
+      }
     }
 
     // Get fresh follower count

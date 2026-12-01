@@ -77,6 +77,10 @@ class PostInlineActionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final muted = isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final animDuration = disableAnimations
+        ? Duration.zero
+        : const Duration(milliseconds: 140);
 
     return ValueListenableBuilder(
       valueListenable: feedController.actionController.notifierFor(post.id),
@@ -92,6 +96,7 @@ class PostInlineActionBar extends StatelessWidget {
               label: '${resolved.likesCount}',
               isActive: resolved.isLiked,
               activeColor: AppColors.like,
+              animDuration: animDuration,
               onTap: () {
                 HapticFeedback.selectionClick();
                 feedController.toggleLike(resolved.id);
@@ -101,6 +106,7 @@ class PostInlineActionBar extends StatelessWidget {
             _ActionButton(
               icon: Icons.chat_bubble_outline_rounded,
               label: '${resolved.commentsCount}',
+              animDuration: animDuration,
               onTap: onCommentTap,
             ),
             if (showViewCount) ...[
@@ -131,6 +137,7 @@ class PostInlineActionBar extends StatelessWidget {
                 label: resolved.sharesCount > 0
                     ? NumberFormatter.compact(resolved.sharesCount)
                     : '',
+                animDuration: animDuration,
                 onTap: () =>
                     SocialActionFeedback.share(context, feedController, resolved),
               )
@@ -150,7 +157,7 @@ class PostInlineActionBar extends StatelessWidget {
               ),
               icon: AnimatedScale(
                 scale: resolved.isSaved ? 1.12 : 1.0,
-                duration: const Duration(milliseconds: 140),
+                duration: animDuration,
                 child: Icon(
                   resolved.isSaved
                       ? Icons.bookmark
@@ -173,6 +180,7 @@ class _ActionButton extends StatelessWidget {
   final String label;
   final bool isActive;
   final Color? activeColor;
+  final Duration animDuration;
   final VoidCallback onTap;
 
   const _ActionButton({
@@ -180,6 +188,7 @@ class _ActionButton extends StatelessWidget {
     required this.label,
     this.isActive = false,
     this.activeColor,
+    required this.animDuration,
     required this.onTap,
   });
 
@@ -200,7 +209,7 @@ class _ActionButton extends StatelessWidget {
           children: [
             AnimatedScale(
               scale: isActive ? 1.12 : 1.0,
-              duration: const Duration(milliseconds: 140),
+              duration: animDuration,
               child: Icon(icon, size: 17, color: color),
             ),
             if (label.isNotEmpty) ...[

@@ -130,12 +130,8 @@ class CreatePostMediaSection extends StatelessWidget {
                         width: 76,
                         height: 76,
                         decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: isDark
-                                ? AppColors.borderDark
-                                : AppColors.borderLight,
-                          ),
+                          color: AppColors.cardSurface(isDark),
+                          borderRadius: BorderRadius.circular(12),
                         ),
                         clipBehavior: Clip.antiAlias,
                         child: mediaItems[index].isVideo
@@ -216,12 +212,9 @@ class _MediaOptionTile extends StatelessWidget {
     final secondary =
         isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight;
     return Material(
-      color: isDark ? AppColors.surfaceDark : Colors.white,
+      color: AppColors.cardSurface(isDark),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: BorderSide(
-          color: isDark ? AppColors.borderDark : AppColors.borderLight,
-        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(

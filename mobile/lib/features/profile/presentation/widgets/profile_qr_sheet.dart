@@ -1,10 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import '../../../../core/constants/api_constants.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/widgets/app_button.dart';
 import '../../../../core/widgets/app_qr_code.dart';
-import '../../../../core/widgets/liquid_glass.dart';
 
 class ProfileQrSheet {
   static void show(
@@ -20,75 +20,80 @@ class ProfileQrSheet {
       useSafeArea: true,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          0,
-          16,
-          MediaQuery.paddingOf(ctx).bottom + 24,
-        ),
-        child: LiquidGlassContainer(
-          borderRadius: 24,
-          blurSigma: 24,
-          padding: const EdgeInsets.all(20),
-          child: SingleChildScrollView(
-            child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? Colors.white.withAlpha(50)
-                      : Colors.black.withAlpha(35),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(22),
-                  border: Border.all(
-                    color: isDark ? AppColors.borderDark : AppColors.borderLight,
+      builder: (ctx) {
+        final sheetDark = Theme.of(ctx).brightness == Brightness.dark;
+        final handleColor = sheetDark
+            ? AppColors.borderDarkElevated
+            : AppColors.surfaceLightSubtle;
+
+        return Material(
+          color: sheetDark
+              ? AppColors.surfaceDarkElevated
+              : AppColors.surfaceLight,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(
+              top: Radius.circular(AppTheme.radiusXl),
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: handleColor,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
                   ),
-                ),
-                child: AppQrCode(data: profileUrl, size: 176),
+                  const SizedBox(height: 18),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(22),
+                    ),
+                    child: AppQrCode(data: profileUrl, size: 176),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    displayName,
+                    style: AppTypography.heading3.copyWith(
+                      color: sheetDark
+                          ? AppColors.textPrimaryDark
+                          : AppColors.textPrimaryLight,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    profileUrl,
+                    style: AppTypography.caption.copyWith(
+                      color: sheetDark
+                          ? AppColors.textMutedDark
+                          : AppColors.textMutedLight,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  AppButton(
+                    text: 'Havolani nusxalash',
+                    icon: Icons.copy_rounded,
+                    isFullWidth: true,
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      onCopyLink();
+                    },
+                  ),
+                ],
               ),
-              const SizedBox(height: 14),
-              Text(
-                displayName,
-                style: AppTypography.heading3.copyWith(
-                  color: isDark
-                      ? AppColors.textPrimaryDark
-                      : AppColors.textPrimaryLight,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                profileUrl,
-                style: AppTypography.caption.copyWith(
-                  color:
-                      isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
-                ),
-              ),
-              const SizedBox(height: 16),
-              AppButton(
-                text: 'Havolani nusxalash',
-                icon: Icons.copy_rounded,
-                isFullWidth: true,
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  onCopyLink();
-                },
-              ),
-            ],
+            ),
           ),
-          ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

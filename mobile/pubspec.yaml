@@ -49,7 +49,6 @@ dependencies:
   app_links: ^7.2.2
   firebase_core: ^5.2.0
   firebase_messaging: ^17.1.0
-  liquid_glass_renderer: ^1.0.0-dev.3
   package_info_plus: ^10.2.2
 
 dev_dependencies:

@@ -71,7 +71,8 @@ class _VideoTimelineBarState extends State<VideoTimelineBar> {
       _repaintListenable = Listenable.merge([widget.controller, _dragState]);
       _syncTimeLabel();
     } else if (oldWidget.fallbackDurationSeconds !=
-        widget.fallbackDurationSeconds) {
+            widget.fallbackDurationSeconds ||
+        oldWidget.showInlineTime != widget.showInlineTime) {
       _syncTimeLabel();
     }
   }
@@ -101,6 +102,14 @@ class _VideoTimelineBarState extends State<VideoTimelineBar> {
   }
 
   void _syncTimeLabel() {
+    if (_isDraggingNotifier.value != _dragState.isDragging) {
+      _isDraggingNotifier.value = _dragState.isDragging;
+    }
+    // Skip clock string formatting when neither inline clock nor drag pill is visible.
+    if (!widget.showInlineTime && !_dragState.isDragging) {
+      return;
+    }
+
     final duration = _resolvedDuration();
     final totalMs = duration.inMilliseconds;
     final value = widget.controller.value;
@@ -116,9 +125,6 @@ class _VideoTimelineBarState extends State<VideoTimelineBar> {
         '${_formatClock(displayPosition)} / ${_formatClock(duration)}';
     if (_timeLabel.value != nextLabel) {
       _timeLabel.value = nextLabel;
-    }
-    if (_isDraggingNotifier.value != _dragState.isDragging) {
-      _isDraggingNotifier.value = _dragState.isDragging;
     }
   }
 
@@ -159,7 +165,6 @@ class _VideoTimelineBarState extends State<VideoTimelineBar> {
                   decoration: BoxDecoration(
                     color: Colors.black.withAlpha(190),
                     borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: Colors.white.withAlpha(45)),
                   ),
                   child: ValueListenableBuilder<String>(
                     valueListenable: _timeLabel,
@@ -237,24 +242,26 @@ class _VideoTimelineBarState extends State<VideoTimelineBar> {
             ),
             if (widget.showInlineTime) ...[
               const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 6,
-                  vertical: 2,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.black.withAlpha(155),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: ValueListenableBuilder<String>(
-                  valueListenable: _timeLabel,
-                  builder: (_, label, _) => Text(
-                    label,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                      fontFeatures: [FontFeature.tabularFigures()],
+              RepaintBoundary(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withAlpha(155),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: ValueListenableBuilder<String>(
+                    valueListenable: _timeLabel,
+                    builder: (_, label, _) => Text(
+                      label,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
                     ),
                   ),
                 ),
@@ -268,18 +275,30 @@ class _VideoTimelineBarState extends State<VideoTimelineBar> {
 }
 
 class _TimelineTrackPainter extends CustomPainter {
+  static final Paint _bgPaint = Paint()..color = const Color(0x41FFFFFF);
+  static final Paint _bufferedPaint = Paint()..color = const Color(0x73FFFFFF);
+  static final Paint _thumbHaloPaint = Paint()..color = const Color(0x4D000000);
+  static final Paint _thumbFillPaint = Paint()..color = Colors.white;
+
   final VideoPlayerController controller;
   final _DragTimelineState dragState;
   final int? fallbackDurationSeconds;
   final Color activeColor;
+  final Paint _activePaint;
+  final Paint _thumbStrokePaint;
 
-  const _TimelineTrackPainter({
+  _TimelineTrackPainter({
     required this.controller,
     required this.dragState,
     required Listenable repaint,
     required this.fallbackDurationSeconds,
     required this.activeColor,
-  }) : super(repaint: repaint);
+  })  : _activePaint = Paint()..color = activeColor,
+        _thumbStrokePaint = Paint()
+          ..color = activeColor.withAlpha(200)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+        super(repaint: repaint);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -318,7 +337,7 @@ class _TimelineTrackPainter extends CustomPainter {
       Rect.fromLTWH(0, centerY - trackHeight / 2, width, trackHeight),
       radius,
     );
-    canvas.drawRRect(bgRect, Paint()..color = Colors.white.withAlpha(65));
+    canvas.drawRRect(bgRect, _bgPaint);
 
     // Buffered range
     final bufferedWidth = width * bufferedProgress;
@@ -333,7 +352,7 @@ class _TimelineTrackPainter extends CustomPainter {
           ),
           radius,
         ),
-        Paint()..color = Colors.white.withAlpha(115),
+        _bufferedPaint,
       );
     }
 
@@ -350,32 +369,19 @@ class _TimelineTrackPainter extends CustomPainter {
           ),
           radius,
         ),
-        Paint()..color = activeColor,
+        _activePaint,
       );
     }
 
-    // Scrubbing thumb
+    // Scrubbing thumb (translucent halo avoids per-frame MaskFilter.blur shader pass)
     final thumbCenterX = activeWidth.clamp(
       thumbRadius,
       (width - thumbRadius).clamp(thumbRadius, width),
     );
     final thumbCenter = Offset(thumbCenterX, centerY);
-    canvas.drawCircle(
-      thumbCenter,
-      thumbRadius + 1.0,
-      Paint()
-        ..color = Colors.black38
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5),
-    );
-    canvas.drawCircle(thumbCenter, thumbRadius, Paint()..color = Colors.white);
-    canvas.drawCircle(
-      thumbCenter,
-      thumbRadius - 0.75,
-      Paint()
-        ..color = activeColor.withAlpha(200)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5,
-    );
+    canvas.drawCircle(thumbCenter, thumbRadius + 1.5, _thumbHaloPaint);
+    canvas.drawCircle(thumbCenter, thumbRadius, _thumbFillPaint);
+    canvas.drawCircle(thumbCenter, thumbRadius - 0.75, _thumbStrokePaint);
   }
 
   @override

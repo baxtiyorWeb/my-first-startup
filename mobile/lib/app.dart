@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'core/cache/local_cache_store.dart';
 import 'core/constants/api_constants.dart';
+import 'core/media/video_thumbnail_service.dart';
 import 'core/navigation/deep_link_router.dart';
 import 'core/notifications/push_notification_service.dart';
 import 'core/theme/app_theme.dart';
@@ -33,7 +34,7 @@ class GoGettersApp extends StatefulWidget {
   State<GoGettersApp> createState() => _GoGettersAppState();
 }
 
-class _GoGettersAppState extends State<GoGettersApp> {
+class _GoGettersAppState extends State<GoGettersApp> with WidgetsBindingObserver {
   final GlobalKey<ScaffoldMessengerState> _scaffoldMessengerKey =
       GlobalKey<ScaffoldMessengerState>();
   final ValueNotifier<AppDeepLinkTarget?> _pendingDeepLink =
@@ -87,7 +88,7 @@ class _GoGettersAppState extends State<GoGettersApp> {
     );
     _notificationsController = NotificationsController(
       NotificationsRepositoryImpl(apiClient: _authController.apiClient),
-      autoLoad: widget.initialAuthenticated,
+      autoLoad: false,
     );
     _messagesController = MessagesController(
       repository: MessagesRepositoryImpl(apiClient: _authController.apiClient),
@@ -110,25 +111,50 @@ class _GoGettersAppState extends State<GoGettersApp> {
         _pushNotificationService.unregisterOnLogout;
     _deepLinkService.start();
 
+    WidgetsBinding.instance.addObserver(this);
     try {
       _lifecycleListener = AppLifecycleListener(
         onInactive: AppVideoPlayer.releaseActive,
-        onPause: AppVideoPlayer.releaseActive,
-        onHide: AppVideoPlayer.releaseActive,
+        onPause: _handleAppBackground,
+        onHide: _handleAppBackground,
       );
     } catch (_) {
       // Safe fallback in headless unit test bindings
     }
 
     if (widget.initialAuthenticated) {
-      _feedController.setActiveUser(_authController.currentUser.id);
-      _messagesController.setActiveUser(_authController.currentUser.id);
-      _tagsController.loadTrending();
-      _notificationsController.load();
-      _pushNotificationService.syncRegistration();
+      final userId = _authController.currentUser.id;
+      _feedController.setActiveUser(userId);
+      _schedulePostAuthWork(userId);
     } else {
       _authController.restoreSession();
     }
+  }
+
+  void _handleAppBackground() {
+    AppVideoPlayer.releaseActive();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+  }
+
+  void _schedulePostAuthWork(String userId) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !_authController.isAuthenticated ||
+          _authController.currentUser.id != userId) {
+        return;
+      }
+      _messagesController.setActiveUser(userId);
+      _notificationsController.load();
+      _pushNotificationService.syncRegistration();
+    });
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    PaintingBinding.instance.imageCache
+      ..clear()
+      ..clearLiveImages();
+    VideoThumbnailService.clearMemoryCache();
   }
 
   void _enqueueDeepLink(AppDeepLinkTarget target) {
@@ -173,7 +199,6 @@ class _GoGettersAppState extends State<GoGettersApp> {
     final currentUserId = nowAuth ? _authController.currentUser.id : null;
 
     if (nowAuth && (!_wasAuthenticated || _lastActiveUserId != currentUserId)) {
-      _pushNotificationService.syncRegistration();
       _feedController.setActiveUser(currentUserId).then((_) {
         if (!mounted ||
             !_authController.isAuthenticated ||
@@ -181,10 +206,10 @@ class _GoGettersAppState extends State<GoGettersApp> {
           return;
         }
         _feedController.loadPosts(forceRefresh: false);
-        _tagsController.loadTrending(forceRefresh: false);
-        _notificationsController.load();
       });
-      _messagesController.setActiveUser(currentUserId);
+      if (currentUserId != null) {
+        _schedulePostAuthWork(currentUserId);
+      }
     } else if (!nowAuth && _wasAuthenticated) {
       _feedController.clearUserData(_lastActiveUserId);
       _notificationsController.clear();
@@ -196,6 +221,7 @@ class _GoGettersAppState extends State<GoGettersApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _lifecycleListener?.dispose();
     _deepLinkService.dispose();
     _pushNotificationService.dispose();

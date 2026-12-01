@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, type AuthUserPayload } from "./auth-guard";
+import { isSystemAdminUser, isCommunityModeratorUser } from "../../lib/security/rbac";
+
+export { isSystemAdminUser, isCommunityModeratorUser };
 
 /**
  * Checks if admin access is allowed and verifies caller identity and role.
  * 1. In production, hides admin endpoints with 404 unless ENABLE_ADMIN_PANEL=true.
  * 2. Enforces authentication via requireAuth(req).
- * 3. Enforces RBAC: caller must be in ADMIN_EMAILS or have role === "ADMIN" / "SUPER_ADMIN".
+ * 3. Enforces RBAC via server-controlled `systemRole` or `ADMIN_EMAILS`.
  */
 export async function enforceAdminGuard(
   req: NextRequest
@@ -33,20 +36,11 @@ export async function enforceAdminGuard(
   }
 
   // 2. Enforce Role-Based Access Control (RBAC)
-  const adminEmails = (process.env.ADMIN_EMAILS || "")
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-
-  const userEmail = (authUser.email || "").toLowerCase();
-  const userRole = (authUser.role || "").toUpperCase();
-
-  const isRoleAdmin = userRole === "ADMIN" || userRole === "SUPER_ADMIN";
-  const isEmailAdmin = adminEmails.length > 0 && adminEmails.includes(userEmail);
+  const isAdmin = isSystemAdminUser(authUser);
   // Never grant admin implicitly: local/staging access requires an explicit opt-in.
   const isDevAllowed = !isProduction && process.env.ALLOW_DEV_ADMIN === "true";
 
-  if (!isRoleAdmin && !isEmailAdmin && !isDevAllowed) {
+  if (!isAdmin && !isDevAllowed) {
     return NextResponse.json(
       { success: false, error: "Taqiqlangan: Sizda admin huquqlari mavjud emas" },
       { status: 403 }

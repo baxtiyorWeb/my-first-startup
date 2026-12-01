@@ -55,23 +55,75 @@ class _ShortsScreenState extends State<ShortsScreen> with RouteAware {
 
   final PageController _pageController = PageController();
   final Set<String> _recordedViews = {};
+  final ValueNotifier<int> _activePageNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<bool> _isMutedNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<double> _playbackSpeedNotifier = ValueNotifier<double>(1.0);
+  final ValueNotifier<bool> _autoAdvanceNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _isRouteCoveredNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<String> _selectedFilterNotifier = ValueNotifier<String>('Siz uchun');
+  final ValueNotifier<bool> _hasCurrentPostNotifier = ValueNotifier<bool>(false);
   ModalRoute<void>? _subscribedRoute;
   String? _pendingViewRecordId;
-  bool _isRouteCovered = false;
-  String _selectedFilter = 'Siz uchun';
-  int _activePage = 0;
-  bool _isMuted = false;
-  double _playbackSpeed = 1.0;
-  bool _autoAdvance = false;
+  Post? _currentPost;
+  int _sheetDepth = 0;
 
   @override
   void initState() {
     super.initState();
+    widget.feedController.addListener(_onFeedUpdated);
+    widget.isTabActiveListenable?.addListener(_onTabActiveChanged);
+    _onFeedUpdated();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        widget.feedController.loadShorts(filter: _mapFilter(_selectedFilter));
+        widget.feedController.loadShorts(
+          filter: _mapFilter(_selectedFilterNotifier.value),
+        );
       }
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant ShortsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.feedController != widget.feedController) {
+      oldWidget.feedController.removeListener(_onFeedUpdated);
+      widget.feedController.addListener(_onFeedUpdated);
+      _onFeedUpdated();
+    }
+    if (oldWidget.isTabActiveListenable != widget.isTabActiveListenable) {
+      oldWidget.isTabActiveListenable?.removeListener(_onTabActiveChanged);
+      widget.isTabActiveListenable?.addListener(_onTabActiveChanged);
+    }
+  }
+
+  void _onFeedUpdated() {
+    final isLoading = widget.feedController.isShortsLoading &&
+        widget.feedController.shorts.isEmpty;
+    final shorts = _resolveShorts();
+    if (isLoading || shorts.isEmpty) {
+      _currentPost = null;
+      if (_hasCurrentPostNotifier.value) {
+        _hasCurrentPostNotifier.value = false;
+      }
+      return;
+    }
+    final currentIndex = _activePageNotifier.value.clamp(0, shorts.length - 1);
+    if (_activePageNotifier.value != currentIndex) {
+      _activePageNotifier.value = currentIndex;
+    }
+    _currentPost = shorts[currentIndex];
+    if (!_hasCurrentPostNotifier.value) {
+      _hasCurrentPostNotifier.value = true;
+    }
+  }
+
+  void _onTabActiveChanged() {
+    final isTabActive =
+        widget.isTabActiveListenable?.value ?? widget.isTabActive;
+    final post = _currentPost;
+    if (isTabActive && !_isRouteCoveredNotifier.value && post != null) {
+      _scheduleViewRecord(post.id);
+    }
   }
 
   @override
@@ -89,24 +141,37 @@ class _ShortsScreenState extends State<ShortsScreen> with RouteAware {
 
   @override
   void didPushNext() {
-    if (!_isRouteCovered && mounted) {
-      setState(() => _isRouteCovered = true);
+    // Keep the video decoder alive behind modal bottom sheets (options/comments)
+    // and only release on full-screen PageRoute pushes.
+    if (_sheetDepth > 0) return;
+    if (!_isRouteCoveredNotifier.value && mounted) {
+      _isRouteCoveredNotifier.value = true;
     }
   }
 
   @override
   void didPopNext() {
-    if (_isRouteCovered && mounted) {
-      setState(() => _isRouteCovered = false);
+    if (_isRouteCoveredNotifier.value && mounted) {
+      _isRouteCoveredNotifier.value = false;
+      _onTabActiveChanged();
     }
   }
 
   @override
   void dispose() {
+    widget.feedController.removeListener(_onFeedUpdated);
+    widget.isTabActiveListenable?.removeListener(_onTabActiveChanged);
     if (_subscribedRoute != null) {
       appRouteObserver.unsubscribe(this);
       _subscribedRoute = null;
     }
+    _activePageNotifier.dispose();
+    _isMutedNotifier.dispose();
+    _playbackSpeedNotifier.dispose();
+    _autoAdvanceNotifier.dispose();
+    _isRouteCoveredNotifier.dispose();
+    _selectedFilterNotifier.dispose();
+    _hasCurrentPostNotifier.dispose();
     _pageController.dispose();
     super.dispose();
   }
@@ -120,7 +185,7 @@ class _ShortsScreenState extends State<ShortsScreen> with RouteAware {
       if (_pendingViewRecordId == postId) {
         _pendingViewRecordId = null;
       }
-      if (!mounted || _isRouteCovered) return;
+      if (!mounted || _isRouteCoveredNotifier.value) return;
       if (_recordedViews.add(postId)) {
         widget.feedController.recordView(postId);
       }
@@ -141,9 +206,9 @@ class _ShortsScreenState extends State<ShortsScreen> with RouteAware {
   }
 
   void _cycleSpeed() {
-    final idx = _speedCycle.indexOf(_playbackSpeed);
+    final idx = _speedCycle.indexOf(_playbackSpeedNotifier.value);
     final next = _speedCycle[(idx + 1) % _speedCycle.length];
-    setState(() => _playbackSpeed = next);
+    _playbackSpeedNotifier.value = next;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -156,7 +221,10 @@ class _ShortsScreenState extends State<ShortsScreen> with RouteAware {
   }
 
   void _advanceToNextShort(int totalCount) {
-    if (_activePage + 1 >= totalCount || !_pageController.hasClients) return;
+    if (_activePageNotifier.value + 1 >= totalCount ||
+        !_pageController.hasClients) {
+      return;
+    }
     _pageController.nextPage(
       duration: const Duration(milliseconds: 340),
       curve: Curves.easeOutCubic,
@@ -171,15 +239,41 @@ class _ShortsScreenState extends State<ShortsScreen> with RouteAware {
   }
 
   void _selectFilter(String filter) {
-    if (_selectedFilter == filter) return;
-    setState(() {
-      _selectedFilter = filter;
-      _activePage = 0;
-    });
+    if (_selectedFilterNotifier.value == filter) return;
+    _selectedFilterNotifier.value = filter;
+    _activePageNotifier.value = 0;
     if (_pageController.hasClients) {
       _pageController.jumpToPage(0);
     }
     widget.feedController.loadShorts(filter: _mapFilter(filter));
+  }
+
+  Future<void> _runWithSheetGuard(Future<void> Function() action) async {
+    _sheetDepth++;
+    try {
+      await action();
+    } finally {
+      if (_sheetDepth > 0) _sheetDepth--;
+    }
+  }
+
+  Future<void> _openOptions() async {
+    final post = _currentPost;
+    if (post == null) return;
+    await _runWithSheetGuard(
+      () => ShortsOptionsSheet.show(
+        context,
+        post: post,
+        isOwnPost: _isOwnPost(post),
+        initialSpeed: _playbackSpeedNotifier.value,
+        initialAutoAdvance: _autoAdvanceNotifier.value,
+        onSpeedChanged: (s) => _playbackSpeedNotifier.value = s,
+        onAutoAdvanceChanged: (v) => _autoAdvanceNotifier.value = v,
+        feedController: widget.feedController,
+        authController: widget.authController,
+        onPostTap: widget.onPostTap,
+      ),
+    );
   }
 
   void _openSearch({String? initialQuery}) {
@@ -231,58 +325,49 @@ class _ShortsScreenState extends State<ShortsScreen> with RouteAware {
 
     return Scaffold(
       resizeToAvoidBottomInset: false,
-      backgroundColor: const Color(0xFF000000),
-      body: ListenableBuilder(
-        listenable: widget.isTabActiveListenable != null
-            ? Listenable.merge([widget.feedController, widget.isTabActiveListenable!])
-            : widget.feedController,
-        builder: (context, _) {
-          final isTabActive =
-              widget.isTabActiveListenable?.value ?? widget.isTabActive;
-          final isLoading = widget.feedController.isShortsLoading &&
-              widget.feedController.shorts.isEmpty;
-          final shorts = _resolveShorts();
+      backgroundColor: AppColors.backgroundDark,
+      body: Stack(
+        children: [
+          ListenableBuilder(
+            listenable: widget.feedController,
+            builder: (context, _) {
+              final isTabActive =
+                  widget.isTabActiveListenable?.value ?? widget.isTabActive;
+              final isLoading = widget.feedController.isShortsLoading &&
+                  widget.feedController.shorts.isEmpty;
+              final shorts = _resolveShorts();
 
-          if (isLoading) {
-            return Stack(
-              children: [
-                const Center(child: CircularProgressIndicator(color: Colors.white)),
-                _header(topPadding, canGoBack),
-              ],
-            );
-          }
+              if (isLoading) {
+                return const Center(
+                  child: CircularProgressIndicator(color: Colors.white),
+                );
+              }
 
-          if (shorts.isEmpty) {
-            return Stack(
-              children: [
-                Center(
+              if (shorts.isEmpty) {
+                return Center(
                   child: EmptyStateWidget(
                     icon: Icons.smart_display_outlined,
                     title: 'Hozircha Shorts yo\'q',
                     description: '60 soniyagacha bo\'lgan videolar shu yerda chiqadi.',
                     actionText: 'Qayta yuklash',
                     onAction: () => widget.feedController.loadShorts(
-                      filter: _mapFilter(_selectedFilter),
+                      filter: _mapFilter(_selectedFilterNotifier.value),
                       forceRefresh: true,
                     ),
                   ),
-                ),
-                _header(topPadding, canGoBack),
-              ],
-            );
-          }
+                );
+              }
 
-          final currentIndex = _activePage.clamp(0, shorts.length - 1);
-          final currentPost = shorts[currentIndex];
-          if (isTabActive && !_isRouteCovered) {
-            _scheduleViewRecord(currentPost.id);
-          }
+              final currentIndex =
+                  _activePageNotifier.value.clamp(0, shorts.length - 1);
+              final currentPost = shorts[currentIndex];
+              if (isTabActive && !_isRouteCoveredNotifier.value) {
+                _scheduleViewRecord(currentPost.id);
+              }
 
-          return Stack(
-            children: [
-              RefreshIndicator(
+              return RefreshIndicator(
                 onRefresh: () => widget.feedController.loadShorts(
-                  filter: _mapFilter(_selectedFilter),
+                  filter: _mapFilter(_selectedFilterNotifier.value),
                   forceRefresh: true,
                 ),
                 color: AppColors.primary,
@@ -295,12 +380,14 @@ class _ShortsScreenState extends State<ShortsScreen> with RouteAware {
                   ),
                   itemCount: shorts.length,
                   onPageChanged: (index) {
-                    setState(() => _activePage = index);
-                    if (isTabActive &&
-                        !_isRouteCovered &&
-                        index >= 0 &&
-                        index < shorts.length) {
-                      _scheduleViewRecord(shorts[index].id);
+                    _activePageNotifier.value = index;
+                    if (index >= 0 && index < shorts.length) {
+                      _currentPost = shorts[index];
+                      final tabActive = widget.isTabActiveListenable?.value ??
+                          widget.isTabActive;
+                      if (tabActive && !_isRouteCoveredNotifier.value) {
+                        _scheduleViewRecord(shorts[index].id);
+                      }
                     }
                     if (index >= shorts.length - 3 &&
                         widget.feedController.hasMoreShorts) {
@@ -312,56 +399,50 @@ class _ShortsScreenState extends State<ShortsScreen> with RouteAware {
                     return ShortPageCard(
                       key: ValueKey('short_${post.id}'),
                       post: post,
-                      isActive: isTabActive &&
-                          !_isRouteCovered &&
-                          index == currentIndex,
-                      isMuted: _isMuted,
-                      playbackSpeed: _playbackSpeed,
-                      autoAdvance: _autoAdvance,
-                      speedLabel: ShortsOptionsSheet.formatSpeed(_playbackSpeed),
-                      onToggleMute: () => setState(() => _isMuted = !_isMuted),
+                      pageIndex: index,
+                      activePageListenable: _activePageNotifier,
+                      tabActiveListenable: widget.isTabActiveListenable,
+                      fallbackTabActive: widget.isTabActive,
+                      routeCoveredListenable: _isRouteCoveredNotifier,
+                      isMutedListenable: _isMutedNotifier,
+                      playbackSpeedListenable: _playbackSpeedNotifier,
+                      autoAdvanceListenable: _autoAdvanceNotifier,
+                      formatSpeed: ShortsOptionsSheet.formatSpeed,
+                      onToggleMute: () =>
+                          _isMutedNotifier.value = !_isMutedNotifier.value,
                       onCycleSpeed: _cycleSpeed,
-                      onVideoCompleted: () => _advanceToNextShort(shorts.length),
+                      onVideoCompleted: () =>
+                          _advanceToNextShort(shorts.length),
                       onTagTap: (tag) => _openSearch(initialQuery: tag),
                       feedController: widget.feedController,
                       authController: widget.authController,
                       onPostTap: () => widget.onPostTap?.call(post.id),
                       onAuthorTap: () => widget.onAuthorTap?.call(post.author),
+                      runWithSheetGuard: _runWithSheetGuard,
                     );
                   },
                 ),
-              ),
-              _header(topPadding, canGoBack, currentPost: currentPost),
-            ],
-          );
-        },
+              );
+            },
+          ),
+          _header(topPadding, canGoBack),
+        ],
       ),
     );
   }
 
-  Widget _header(double topPadding, bool canGoBack, {Post? currentPost}) {
+  Widget _header(double topPadding, bool canGoBack) {
     return ShortsTopHeader(
       topPadding: topPadding,
       filters: _filters,
-      selectedFilter: _selectedFilter,
+      selectedFilterListenable: _selectedFilterNotifier,
       canGoBack: canGoBack,
-      currentPost: currentPost,
+      hasCurrentPostListenable: _hasCurrentPostNotifier,
       onBack: _handleBack,
       onCreateShort: _openCreateShort,
       onSearch: () => _openSearch(),
       onSelectFilter: _selectFilter,
-      onOpenOptions: (post) => ShortsOptionsSheet.show(
-        context,
-        post: post,
-        isOwnPost: _isOwnPost(post),
-        initialSpeed: _playbackSpeed,
-        initialAutoAdvance: _autoAdvance,
-        onSpeedChanged: (s) => setState(() => _playbackSpeed = s),
-        onAutoAdvanceChanged: (v) => setState(() => _autoAdvance = v),
-        feedController: widget.feedController,
-        authController: widget.authController,
-        onPostTap: widget.onPostTap,
-      ),
+      onOpenOptions: _openOptions,
     );
   }
 }

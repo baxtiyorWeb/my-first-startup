@@ -127,18 +127,19 @@ class _ProfileEditSheetState extends State<ProfileEditSheet> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final maxHeight = MediaQuery.sizeOf(context).height * 0.90;
-    final borderColor = isDark ? AppColors.borderDark : AppColors.borderLight;
+    final handleColor = isDark
+        ? AppColors.borderDarkElevated
+        : AppColors.surfaceLightSubtle;
 
     return RepaintBoundary(
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight),
         child: Material(
-          color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
-          shape: RoundedRectangleBorder(
-            borderRadius: const BorderRadius.vertical(
+          color: isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLight,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(
               top: Radius.circular(AppTheme.radiusXl),
             ),
-            side: BorderSide(color: borderColor),
           ),
           clipBehavior: Clip.antiAlias,
           child: Padding(
@@ -152,7 +153,7 @@ class _ProfileEditSheetState extends State<ProfileEditSheet> {
                     width: 36,
                     height: 4,
                     decoration: BoxDecoration(
-                      color: borderColor,
+                      color: handleColor,
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),

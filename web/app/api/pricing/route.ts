@@ -12,6 +12,7 @@ export async function GET(req: NextRequest) {
       "Cache-Control",
       authUser ? "private, no-store" : "public, s-maxage=60, stale-while-revalidate=120"
     );
+    response.headers.set("Vary", "Authorization, Cookie, Origin");
     return response;
   } catch (error) {
     return errorResponse(error);

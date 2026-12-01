@@ -61,17 +61,24 @@ export function sanitizeRichContent(rawHtml: string): string {
       div: "p",
       a: (_tagName, attribs) => {
         const href = (attribs.href || "").trim();
-        const isInternal =
-          href.startsWith("/") ||
-          href.startsWith("#") ||
-          href.includes("geters.uz");
+        let isInternal = href.startsWith("#") || (href.startsWith("/") && !href.startsWith("//"));
+
+        if (!isInternal && href) {
+          try {
+            const parsed = new URL(href);
+            const host = parsed.hostname.toLowerCase();
+            isInternal = host === "geters.uz" || host === "www.geters.uz";
+          } catch {
+            isInternal = false;
+          }
+        }
 
         if (isInternal) {
+          const safeAttribs: Record<string, string> = { ...attribs };
+          delete safeAttribs.target;
           return {
             tagName: "a",
-            attribs: {
-              ...attribs,
-            },
+            attribs: safeAttribs,
           };
         }
 

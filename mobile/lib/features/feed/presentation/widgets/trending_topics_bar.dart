@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_theme.dart';
-import '../../../../core/widgets/liquid_glass.dart';
 import '../../../tags/data/tags_controller.dart';
 import '../../../tags/models/tag_item.dart';
 
@@ -92,12 +91,12 @@ class _TrendingTopicsBarState extends State<TrendingTopicsBar> {
                 const SizedBox(width: 8),
                 GestureDetector(
                   onTap: () => _controller.loadTrending(forceRefresh: true),
-                  child: const Text(
+                  child: Text(
                     'Qayta urinish',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: AppColors.primary,
+                      color: AppColors.accent(isDark),
                     ),
                   ),
                 ),
@@ -154,45 +153,59 @@ class _TrendingTopicsBarState extends State<TrendingTopicsBar> {
                         (selectedLower == tag.slug.toLowerCase() ||
                             selectedLower == tag.name.toLowerCase());
                     final tagColor = _tagAccent(index - 1, isDark);
+                    final chipBg = isSelected
+                        ? AppColors.accentSurface(isDark)
+                        : AppColors.inputSurface(isDark);
+                    final chipShape = RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+                    );
 
                     return Padding(
                       padding: const EdgeInsets.only(right: 8),
-                      child: LiquidGlassContainer(
-                        borderRadius: AppTheme.radiusFull,
-                        blurSigma: 14,
-                        tintColor: isSelected ? AppColors.primary : null,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 11,
-                          vertical: 6,
-                        ),
-                        onTap: () => widget.onTagSelected?.call(tag.slug),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              '#${tag.name}',
-                              style: TextStyle(
-                                color: isSelected ? AppColors.onPrimary : tagColor,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12,
-                              ),
+                      child: Material(
+                        color: chipBg,
+                        shape: chipShape,
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () => widget.onTagSelected?.call(tag.slug),
+                          customBorder: chipShape,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
                             ),
-                            if (tag.usageCount > 0) ...[
-                              const SizedBox(width: 5),
-                              Text(
-                                _formatUsage(tag.usageCount),
-                                style: TextStyle(
-                                  color: isSelected
-                                      ? AppColors.onPrimary.withAlpha(190)
-                                      : (isDark
-                                          ? AppColors.textMutedDark
-                                          : AppColors.textMutedLight),
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w500,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '#${tag.name}',
+                                  style: TextStyle(
+                                    color: isSelected
+                                        ? AppColors.accent(isDark)
+                                        : tagColor,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12,
+                                  ),
                                 ),
-                              ),
-                            ],
-                          ],
+                                if (tag.usageCount > 0) ...[
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    _formatUsage(tag.usageCount),
+                                    style: TextStyle(
+                                      color: isSelected
+                                          ? AppColors.accent(isDark)
+                                              .withAlpha(200)
+                                          : (isDark
+                                              ? AppColors.textMutedDark
+                                              : AppColors.textMutedLight),
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
                         ),
                       ),
                     );

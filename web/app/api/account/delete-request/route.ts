@@ -4,6 +4,7 @@ import { getOptionalAuth } from "@/server/common/auth-guard";
 import { createAccountDeletionRequest } from "@/server/modules/account-deletion/account-deletion.service";
 import { successResponse, errorResponse } from "@/server/common/response";
 import { AppError } from "@/server/common/errors";
+import { getClientIp } from "@/server/common/security";
 
 const DeleteRequestSchema = z.object({
   identifier: z
@@ -29,10 +30,7 @@ export async function POST(req: NextRequest) {
     }
 
     const authUser = await getOptionalAuth(req).catch(() => null);
-    const ip =
-      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-      req.headers.get("x-real-ip") ||
-      "127.0.0.1";
+    const ip = getClientIp(req);
 
     const result = await createAccountDeletionRequest({
       identifier: parseResult.data.identifier,

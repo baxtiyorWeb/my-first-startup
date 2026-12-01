@@ -34,6 +34,12 @@ export function proxy(request: NextRequest) {
 
   // 0. Handle CORS and Preflight for all API routes safely
   if (pathname.startsWith("/api")) {
+    const incomingReqId = request.headers.get("x-request-id")?.trim();
+    const requestId =
+      incomingReqId && /^[a-zA-Z0-9._-]{8,64}$/.test(incomingReqId)
+        ? incomingReqId
+        : crypto.randomUUID();
+
     const originCheck = evaluateApiOrigin({
       method: request.method,
       pathname,
@@ -60,7 +66,7 @@ export function proxy(request: NextRequest) {
             message: "So‘rov manbasi ruxsat etilmagan",
           },
         },
-        { status: 403 }
+        { status: 403, headers: { "X-Request-Id": requestId } }
       );
     }
 
@@ -69,8 +75,9 @@ export function proxy(request: NextRequest) {
       const preflightHeaders: Record<string, string> = {
         "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
         "Access-Control-Allow-Headers":
-          "X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization, Idempotency-Key",
+          "X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization, Idempotency-Key, X-Request-Id",
         "Access-Control-Max-Age": "86400",
+        "X-Request-Id": requestId,
         Vary: "Origin",
       };
 
@@ -85,14 +92,18 @@ export function proxy(request: NextRequest) {
       });
     }
 
-    const response = NextResponse.next();
+    const requestHeaders = new Headers(request.headers);
+    requestHeaders.set("x-request-id", requestId);
+
+    const response = NextResponse.next({ request: { headers: requestHeaders } });
+    response.headers.set("X-Request-Id", requestId);
     if (isAllowed && origin) {
       response.headers.set("Access-Control-Allow-Origin", origin);
       response.headers.set("Access-Control-Allow-Credentials", "true");
       response.headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
       response.headers.set(
         "Access-Control-Allow-Headers",
-        "X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization, Idempotency-Key"
+        "X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization, Idempotency-Key, X-Request-Id"
       );
       response.headers.set("Vary", "Origin");
     }

@@ -70,29 +70,25 @@ class SuggestionTagChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final accent = AppColors.accent(isDark);
     final bg = isSelected
-        ? AppColors.primary.withValues(alpha: isDark ? 0.22 : 0.1)
-        : (isDark ? AppColors.surfaceDark : AppColors.surfaceLight);
-    final border = isSelected
-        ? AppColors.primary
-        : (isDark ? AppColors.borderDarkElevated : AppColors.borderLight);
+        ? AppColors.accentSurface(isDark)
+        : AppColors.inputSurface(isDark);
     final labelColor = isSelected
-        ? AppColors.primary
+        ? accent
         : (isDark ? AppColors.textSecondaryDark : AppColors.textPrimaryLight);
-    final countColor =
-        isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
+    final countColor = isSelected
+        ? accent.withValues(alpha: 0.85)
+        : (isDark ? AppColors.textMutedDark : AppColors.textMutedLight);
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: disabled ? null : onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         decoration: BoxDecoration(
           color: disabled ? bg.withValues(alpha: 0.5) : bg,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: disabled ? border.withValues(alpha: 0.5) : border,
-          ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,

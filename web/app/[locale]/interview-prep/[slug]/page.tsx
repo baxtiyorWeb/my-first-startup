@@ -9,6 +9,7 @@ import {
   generateTechArticleSchema,
 } from "@/lib/seo/schema";
 import { PublicNavbar } from "@/components/seo/public-navbar";
+import { serializeJsonLd } from "@/lib/security/safe-output";
 import { PublicFooter } from "@/components/seo/public-footer";
 import {
   INTERVIEW_PREP_DATA,
@@ -110,11 +111,11 @@ export default async function InterviewPrepDetailPage({
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbs) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbs) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(faqSchema) }}
       />
 
       <div className="min-h-screen flex flex-col bg-slate-50/60 dark:bg-black text-slate-900 dark:text-slate-100 transition-colors">

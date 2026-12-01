@@ -13,20 +13,19 @@ class AppConfirmDialog {
     bool isDanger = false,
   }) async {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = isDanger ? AppColors.danger : AppColors.primary;
+    final accent = isDanger ? AppColors.danger : AppColors.accent(isDark);
 
     final result = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         scrollable: true,
-        backgroundColor: isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLight,
+        backgroundColor:
+            isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLight,
         surfaceTintColor: Colors.transparent,
-        actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        elevation: 0,
+        actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppTheme.radiusCard),
-          side: BorderSide(
-            color: isDark ? AppColors.borderDarkElevated : AppColors.borderLight,
-          ),
+          borderRadius: BorderRadius.circular(AppTheme.radiusXl),
         ),
         title: Row(
           children: [

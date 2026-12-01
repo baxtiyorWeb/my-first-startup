@@ -4,6 +4,31 @@ import { requireAuth } from "@/server/common/auth-guard";
 import { updateProfile, getProfileByUserId } from "@/server/modules/users/users.service";
 import { successResponse, errorResponse } from "@/server/common/response";
 import { AppError } from "@/server/common/errors";
+import { isReservedRoleName, isSafeHttpUrl } from "@/server/common/security";
+import { invalidateAuthCache } from "@/server/common/server-cache";
+
+const safeOptionalExternalUrl = z
+  .string()
+  .trim()
+  .max(250, "Havola 250 belgidan oshmasligi kerak")
+  .refine((val) => val === "" || isSafeHttpUrl(val, { allowRelative: false }), {
+    message: "Faqat http:// yoki https:// havolalarga ruxsat beriladi",
+  })
+  .nullable()
+  .optional();
+
+const safeOptionalMediaUrl = z
+  .string()
+  .trim()
+  .max(350_000, "Rasm havolasi juda katta")
+  .refine(
+    (val) =>
+      val === "" ||
+      isSafeHttpUrl(val, { allowRelative: true, allowSafeDataImage: true }),
+    { message: "Noto‘g‘ri yoki xavfsiz bo‘lmagan rasm havolasi" }
+  )
+  .nullable()
+  .optional();
 
 const UpdateProfileSchema = z.object({
   name: z
@@ -16,33 +41,30 @@ const UpdateProfileSchema = z.object({
     .string()
     .trim()
     .max(100, "Rol 100 belgidan oshmasligi kerak")
+    .refine((val) => val === "" || !isReservedRoleName(val), {
+      message: "Ushbu rol nomidan foydalanish mumkin emas",
+    })
     .nullable()
     .optional(),
   bio: z.string().max(1000, "Bio 1000 belgidan oshmasligi kerak").nullable().optional(),
   location: z.string().max(100, "Manzil 100 belgidan oshmasligi kerak").nullable().optional(),
-  website: z.string().max(200, "Veb-sayt havolasi 200 belgidan oshmasligi kerak").nullable().optional(),
-  avatarUrl: z
+  website: z
     .string()
-    .url("Noto‘g‘ri rasm havolasi")
-    .or(z.string().startsWith("/"))
-    .or(z.string().startsWith("data:image/"))
-    .or(z.literal(""))
+    .trim()
+    .max(200, "Veb-sayt havolasi 200 belgidan oshmasligi kerak")
+    .refine((val) => val === "" || isSafeHttpUrl(val, { allowRelative: false }), {
+      message: "Veb-sayt havolasi http:// yoki https:// bilan boshlanishi kerak",
+    })
     .nullable()
     .optional(),
-  coverPhotoUrl: z
-    .string()
-    .url("Noto‘g‘ri muqova rasmi havolasi")
-    .or(z.string().startsWith("/"))
-    .or(z.string().startsWith("data:image/"))
-    .or(z.literal(""))
-    .nullable()
-    .optional(),
+  avatarUrl: safeOptionalMediaUrl,
+  coverPhotoUrl: safeOptionalMediaUrl,
   socialLinks: z
     .object({
-      github: z.string().max(250).nullable().optional(),
-      linkedin: z.string().max(250).nullable().optional(),
-      twitter: z.string().max(250).nullable().optional(),
-      website: z.string().max(250).nullable().optional(),
+      github: safeOptionalExternalUrl,
+      linkedin: safeOptionalExternalUrl,
+      twitter: safeOptionalExternalUrl,
+      website: safeOptionalExternalUrl,
     })
     .nullable()
     .optional(),
@@ -85,6 +107,7 @@ export async function PATCH(req: NextRequest) {
       ...rest,
       ...(role !== undefined ? { role: role ?? "" } : {}),
     });
+    invalidateAuthCache(authUser.userId);
     const updated = await getProfileByUserId(authUser.userId);
 
     return successResponse(updated);
