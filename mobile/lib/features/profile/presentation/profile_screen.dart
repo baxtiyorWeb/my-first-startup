@@ -30,6 +30,7 @@ class ProfileScreen extends StatefulWidget {
   final ProfileRepository? profileRepository;
   final ValueChanged<String>? onPostTap;
   final ValueChanged<Author>? onAuthorTap;
+  final bool isEmbeddedTab;
 
   const ProfileScreen({
     super.key,
@@ -42,6 +43,7 @@ class ProfileScreen extends StatefulWidget {
     this.profileRepository,
     this.onPostTap,
     this.onAuthorTap,
+    this.isEmbeddedTab = false,
   });
 
   @override
@@ -418,6 +420,7 @@ class _ProfileScreenState extends State<ProfileScreen>
               return [
                 ProfileSliverHeader(
                   innerBoxIsScrolled: innerBoxIsScrolled,
+                  showBackButton: !widget.isEmbeddedTab,
                   isSelf: _isSelf,
                   isDark: isDark,
                   isVerified: isVerified,
@@ -550,31 +553,27 @@ class _ProfileScreenState extends State<ProfileScreen>
                       controller: _tabController,
                       indicatorColor: activeAccent,
                       indicatorWeight: 2.5,
-                      dividerColor:
-                          isDark ? AppColors.borderDark : AppColors.borderLight,
+                      indicatorSize: TabBarIndicatorSize.label,
+                      dividerColor: AppColors.hairline(isDark),
+                      dividerHeight: 1,
                       labelColor: activeAccent,
                       unselectedLabelColor: isDark
                           ? AppColors.textMutedDark
                           : AppColors.textMutedLight,
                       labelPadding: const EdgeInsets.symmetric(horizontal: 4),
                       labelStyle: const TextStyle(
-                        fontSize: 12,
+                        fontSize: 13.5,
                         fontWeight: FontWeight.w700,
                       ),
                       unselectedLabelStyle: const TextStyle(
-                        fontSize: 12,
+                        fontSize: 13.5,
                         fontWeight: FontWeight.w500,
                       ),
                       tabs: [
-                        _buildProfileTab(Icons.layers_outlined, 'Postlar'),
-                        _buildProfileTab(
-                          _isSelf
-                              ? Icons.bookmark_border_rounded
-                              : Icons.rocket_launch_outlined,
-                          _isSelf ? 'Saqlanganlar' : 'Loyihalar',
-                        ),
-                        _buildProfileTab(Icons.bar_chart_rounded, 'Faollik'),
-                        _buildProfileTab(Icons.info_outline_rounded, 'Haqida'),
+                        _buildProfileTab('Postlar'),
+                        _buildProfileTab(_isSelf ? 'Saqlanganlar' : 'Loyihalar'),
+                        _buildProfileTab('Faollik'),
+                        _buildProfileTab('Haqida'),
                       ],
                     ),
                     backgroundColor: surfaceBg,
@@ -662,19 +661,13 @@ class _ProfileScreenState extends State<ProfileScreen>
     );
   }
 
-  Widget _buildProfileTab(IconData icon, String label) {
+  Widget _buildProfileTab(String label) {
     return Tab(
-      height: 44,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(icon, size: 15),
-          const SizedBox(width: 4),
-          Flexible(
-            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-          ),
-        ],
+      height: 46,
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
       ),
     );
   }

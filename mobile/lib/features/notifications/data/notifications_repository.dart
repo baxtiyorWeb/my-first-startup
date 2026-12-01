@@ -50,11 +50,14 @@ class NotificationsRepositoryImpl implements NotificationsRepository {
 
   @override
   Future<void> markAllAsRead() async {
-    await _apiClient.post('${ApiConstants.notificationsEndpoint}/read', body: {'all': true});
+    await _apiClient.patch('${ApiConstants.notificationsEndpoint}/read', body: {});
   }
 
   @override
   Future<void> markAsRead(String id) async {
-    await _apiClient.post('${ApiConstants.notificationsEndpoint}/read', body: {'notificationId': id});
+    await _apiClient.patch(
+      '${ApiConstants.notificationsEndpoint}/read',
+      body: {'notificationId': id},
+    );
   }
 }

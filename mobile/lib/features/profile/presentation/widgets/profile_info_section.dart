@@ -52,8 +52,9 @@ class ProfileInfoSection extends StatelessWidget {
                   child: Text(
                     displayName,
                     style: AppTypography.heading2.copyWith(
-                      fontSize: 21,
+                      fontSize: 22,
                       fontWeight: FontWeight.w800,
+                      letterSpacing: -0.4,
                       color: isDark
                           ? AppColors.textPrimaryDark
                           : AppColors.textPrimaryLight,
@@ -66,39 +67,58 @@ class ProfileInfoSection extends StatelessWidget {
                 ],
               ],
             ),
-            const SizedBox(height: 2),
-            Text(
-              displayHandle,
-              style: AppTypography.body.copyWith(
-                fontSize: 13,
-                color:
-                    isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              displayRole,
-              style: AppTypography.subtitle.copyWith(
-                fontSize: 13.5,
-                color: activeAccent,
-                fontWeight: FontWeight.w700,
-              ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  displayHandle,
+                  style: AppTypography.body.copyWith(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w500,
+                    color: isDark
+                        ? AppColors.textMutedDark
+                        : AppColors.textMutedLight,
+                  ),
+                ),
+                if (displayRole.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.accentSurface(isDark),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+                    ),
+                    child: Text(
+                      displayRole,
+                      style: AppTypography.caption.copyWith(
+                        fontSize: 12,
+                        color: activeAccent,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+              ],
             ),
             if (displayBio.isNotEmpty) ...[
-              const SizedBox(height: 6),
+              const SizedBox(height: 10),
               Text(
                 displayBio,
                 style: AppTypography.body.copyWith(
-                  fontSize: 13.5,
-                  height: 1.45,
+                  fontSize: 14,
+                  height: 1.5,
                   color: isDark
                       ? AppColors.textSecondaryDark
                       : AppColors.textPrimaryLight,
                 ),
               ),
             ],
-            const SizedBox(height: 12),
-            if (profile != null)
+            if (profile != null) ...[
+              const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -136,42 +156,43 @@ class ProfileInfoSection extends StatelessWidget {
                   ),
                 ],
               ),
+            ],
             const SizedBox(height: 16),
             Container(
               decoration: BoxDecoration(
                 color: AppColors.cardSurface(isDark),
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(AppTheme.radiusCard),
               ),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
                 children: [
-                  _StatColumn(
-                    icon: Icons.description_outlined,
-                    label: 'Postlar',
-                    value: '$postsCount',
-                    isDark: isDark,
+                  Expanded(
+                    child: _StatColumn(
+                      label: 'Postlar',
+                      value: '$postsCount',
+                      isDark: isDark,
+                    ),
                   ),
-                  _StatDivider(isDark: isDark),
-                  _StatColumn(
-                    icon: Icons.chat_bubble_outline_rounded,
-                    label: 'Munozaralar',
-                    value: '${profile?.discussionsCount ?? 0}',
-                    isDark: isDark,
+                  Expanded(
+                    child: _StatColumn(
+                      label: 'Munozaralar',
+                      value: '${profile?.discussionsCount ?? 0}',
+                      isDark: isDark,
+                    ),
                   ),
-                  _StatDivider(isDark: isDark),
-                  _StatColumn(
-                    icon: Icons.groups_outlined,
-                    label: 'Obunachilar',
-                    value: '${profile?.followersCount ?? 0}',
-                    isDark: isDark,
+                  Expanded(
+                    child: _StatColumn(
+                      label: 'Obunachilar',
+                      value: '${profile?.followersCount ?? 0}',
+                      isDark: isDark,
+                    ),
                   ),
-                  _StatDivider(isDark: isDark),
-                  _StatColumn(
-                    icon: Icons.person_add_alt_1_outlined,
-                    label: 'Obunalar',
-                    value: '${profile?.followingCount ?? 0}',
-                    isDark: isDark,
+                  Expanded(
+                    child: _StatColumn(
+                      label: 'Obunalar',
+                      value: '${profile?.followingCount ?? 0}',
+                      isDark: isDark,
+                    ),
                   ),
                 ],
               ),
@@ -184,13 +205,11 @@ class ProfileInfoSection extends StatelessWidget {
 }
 
 class _StatColumn extends StatelessWidget {
-  final IconData icon;
   final String label;
   final String value;
   final bool isDark;
 
   const _StatColumn({
-    required this.icon,
     required this.label,
     required this.value,
     required this.isDark,
@@ -201,45 +220,30 @@ class _StatColumn extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(
-          icon,
-          size: 16,
-          color: isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
-        ),
-        const SizedBox(height: 6),
         Text(
           value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: AppTypography.heading3.copyWith(
-            fontSize: 17,
+            fontSize: 18,
             fontWeight: FontWeight.w800,
+            fontFeatures: const [FontFeature.tabularFigures()],
             color:
                 isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
           ),
         ),
-        const SizedBox(height: 2),
+        const SizedBox(height: 3),
         Text(
           label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: AppTypography.caption.copyWith(
-            fontSize: 11,
+            fontSize: 11.5,
+            fontWeight: FontWeight.w500,
             color: isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
           ),
         ),
       ],
-    );
-  }
-}
-
-class _StatDivider extends StatelessWidget {
-  final bool isDark;
-
-  const _StatDivider({required this.isDark});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 1,
-      height: 36,
-      color: isDark ? AppColors.borderDark : AppColors.borderLight,
     );
   }
 }

@@ -21,15 +21,6 @@ class ProfileCoverBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final hasCustomCover = coverPhotoUrl != null && coverPhotoUrl!.isNotEmpty;
-    final useLightInk = hasCustomCover || isDark;
-    final primaryTextColor =
-        useLightInk ? Colors.white : AppColors.textPrimaryLight;
-    final secondaryTextColor = useLightInk
-        ? Colors.white.withAlpha(165)
-        : AppColors.textSecondaryLight;
-    final eyebrowColor =
-        useLightInk ? Colors.white.withAlpha(140) : AppColors.accent(false);
-    final accentColor = AppColors.accent(isDark);
 
     return Stack(
       fit: StackFit.expand,
@@ -47,19 +38,18 @@ class ProfileCoverBanner extends StatelessWidget {
                 end: Alignment.bottomRight,
                 colors: isDark
                     ? const [
-                        Color(0xFF0E2524),
-                        Color(0xFF0A1618),
+                        Color(0xFF0E2927),
+                        Color(0xFF0B1A1C),
                         AppColors.backgroundDark,
                       ]
                     : const [
-                        Color(0xFFE2F5F0),
-                        Color(0xFFF3FAF8),
+                        Color(0xFFDFF4EE),
+                        Color(0xFFF0FAF7),
                         AppColors.backgroundLight,
                       ],
               ),
             ),
           ),
-
         if (hasCustomCover)
           Container(
             decoration: BoxDecoration(
@@ -67,8 +57,9 @@ class ProfileCoverBanner extends StatelessWidget {
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  Colors.black.withAlpha(110),
-                  Colors.black.withAlpha(185),
+                  Colors.black.withAlpha(115),
+                  Colors.black.withAlpha(45),
+                  Colors.black.withAlpha(155),
                 ],
               ),
             ),
@@ -79,89 +70,6 @@ class ProfileCoverBanner extends StatelessWidget {
               painter: _TechWavePainter(isDark: isDark),
             ),
           ),
-
-        if (!hasCustomCover)
-          Positioned(
-            right: 26,
-            bottom: 30,
-            child: Transform.rotate(
-              angle: -0.18,
-              child: Container(
-                width: 68,
-                height: 68,
-                decoration: BoxDecoration(
-                  color: AppColors.accentSurface(isDark)
-                      .withValues(alpha: isDark ? 0.85 : 0.92),
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: Center(
-                  child: Text(
-                    '</>',
-                    style: TextStyle(
-                      color: accentColor,
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1,
-                      fontFamily: 'monospace',
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-
-        Positioned(
-          left: 22,
-          right: 112,
-          bottom: 56,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'GETERS',
-                style: TextStyle(
-                  color: eyebrowColor,
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 2.6,
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                displayName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: primaryTextColor,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.4,
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: secondaryTextColor,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Container(
-                width: 24,
-                height: 2.5,
-                decoration: BoxDecoration(
-                  color: accentColor,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ],
-          ),
-        ),
       ],
     );
   }
@@ -176,11 +84,11 @@ class _TechWavePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final glowPaint = Paint()
       ..shader = RadialGradient(
-        center: const Alignment(0.55, -0.15),
-        radius: 0.95,
+        center: const Alignment(0.55, -0.2),
+        radius: 0.9,
         colors: [
-          AppColors.primary.withAlpha(isDark ? 80 : 42),
-          AppColors.primaryLight.withAlpha(isDark ? 36 : 20),
+          AppColors.primary.withAlpha(isDark ? 72 : 38),
+          AppColors.primaryLight.withAlpha(isDark ? 30 : 18),
           Colors.transparent,
         ],
       ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
@@ -189,33 +97,30 @@ class _TechWavePainter extends CustomPainter {
     _drawWave(
       canvas,
       size,
-      yStart: size.height * 0.92,
-      yMid: size.height * 0.62,
-      yEnd: size.height * 0.45,
+      yStart: size.height * 0.90,
+      yMid: size.height * 0.60,
+      yEnd: size.height * 0.36,
       color: (isDark ? AppColors.primaryLight : AppColors.primaryActive)
-          .withAlpha(isDark ? 120 : 65),
-      strokeWidth: 2.0,
-      blur: 5,
+          .withAlpha(isDark ? 105 : 54),
+      strokeWidth: 1.8,
     );
     _drawWave(
       canvas,
       size,
       yStart: size.height * 0.96,
       yMid: size.height * 0.78,
-      yEnd: size.height * 0.25,
-      color: (isDark ? AppColors.primary : AppColors.primary)
-          .withAlpha(isDark ? 95 : 48),
-      strokeWidth: 1.4,
-      blur: 3,
+      yEnd: size.height * 0.20,
+      color: AppColors.primary.withAlpha(isDark ? 78 : 40),
+      strokeWidth: 1.2,
     );
 
     final dotPaint = Paint()
       ..color = (isDark ? AppColors.primaryLight : AppColors.primaryActive)
-          .withAlpha(isDark ? 110 : 60);
-    for (var i = 0; i < 12; i++) {
-      final dx = size.width * (0.28 + ((i * 37) % 70) / 100);
-      final dy = size.height * (0.2 + ((i * 53) % 72) / 100);
-      final r = 0.8 + (math.sin(i.toDouble()).abs() * 1.4);
+          .withAlpha(isDark ? 95 : 50);
+    for (var i = 0; i < 10; i++) {
+      final dx = size.width * (0.24 + ((i * 37) % 72) / 100);
+      final dy = size.height * (0.22 + ((i * 53) % 68) / 100);
+      final r = 0.8 + (math.sin(i.toDouble()).abs() * 1.2);
       canvas.drawCircle(Offset(dx, dy), r, dotPaint);
     }
   }
@@ -228,29 +133,31 @@ class _TechWavePainter extends CustomPainter {
     required double yEnd,
     required Color color,
     required double strokeWidth,
-    required double blur,
   }) {
     final path = Path()
       ..moveTo(0, yStart)
       ..cubicTo(
-        size.width * 0.35,
-        yMid + 26,
+        size.width * 0.34,
+        yMid + 24,
         size.width * 0.68,
-        yMid - 34,
+        yMid - 32,
         size.width,
         yEnd,
       );
 
-    final glow = Paint()
-      ..color = color.withAlpha(75)
+    // Layered soft halo stroke instead of MaskFilter.blur to avoid first-frame
+    // shader compilation stalls on low-end mobile GPUs.
+    final halo = Paint()
+      ..color = color.withAlpha(42)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth * 2.8
-      ..maskFilter = MaskFilter.blur(BlurStyle.normal, blur);
-    canvas.drawPath(path, glow);
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = strokeWidth * 3.2;
+    canvas.drawPath(path, halo);
 
     final line = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
       ..strokeWidth = strokeWidth;
     canvas.drawPath(path, line);
   }

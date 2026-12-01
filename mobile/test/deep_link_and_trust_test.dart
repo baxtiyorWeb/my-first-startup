@@ -149,6 +149,30 @@ void main() {
     expect(items.first.actor?.handle, 'aziza');
   });
 
+  test('NotificationsRepositoryImpl uses PATCH for markAllAsRead and markAsRead', () async {
+    final recorded = <({String method, Uri url, String body})>[];
+    final mockHttp = MockClient((request) async {
+      recorded.add((method: request.method, url: request.url, body: request.body));
+      return http.Response(json.encode({'success': true}), 200);
+    });
+
+    final repo = NotificationsRepositoryImpl(
+      apiClient: ApiClient(client: mockHttp, baseUrl: 'http://localhost:3000/api'),
+    );
+
+    await repo.markAllAsRead();
+    await repo.markAsRead('notif_1');
+
+    expect(recorded, hasLength(2));
+    expect(recorded[0].method, 'PATCH');
+    expect(recorded[0].url.path, '/api/notifications/read');
+    expect(json.decode(recorded[0].body), <String, dynamic>{});
+
+    expect(recorded[1].method, 'PATCH');
+    expect(recorded[1].url.path, '/api/notifications/read');
+    expect(json.decode(recorded[1].body), {'notificationId': 'notif_1'});
+  });
+
   testWidgets('AppQrCode renders custom QR painter without throwing', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(

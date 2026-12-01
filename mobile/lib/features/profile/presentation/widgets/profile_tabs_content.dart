@@ -40,27 +40,30 @@ class ProfileActivityTab extends StatelessWidget {
               Text(
                 'Oxirgi 30 kunlik faollik',
                 style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w800,
                   color: isDark
                       ? AppColors.textPrimaryDark
                       : AppColors.textPrimaryLight,
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
               ProfileActivityRow(
+                icon: Icons.visibility_outlined,
                 label: 'Jami ko\'rishlar',
                 value: NumberFormatter.compact(totalViews),
                 isDark: isDark,
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               ProfileActivityRow(
+                icon: Icons.chat_bubble_outline_rounded,
                 label: 'Bildirilgan munozaralar',
                 value: '$discussionsCount',
                 isDark: isDark,
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               ProfileActivityRow(
+                icon: Icons.bookmark_border_rounded,
                 label: 'Saqlangan postlar',
                 value: '$savedCount',
                 isDark: isDark,
@@ -111,31 +114,39 @@ class ProfileAboutTab extends StatelessWidget {
               Text(
                 'Profil haqida',
                 style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w800,
                   color: isDark
                       ? AppColors.textPrimaryDark
                       : AppColors.textPrimaryLight,
                 ),
               ),
-              const SizedBox(height: 12),
-              ProfileActivityRow(label: 'Ism', value: displayName, isDark: isDark),
-              const SizedBox(height: 8),
+              const SizedBox(height: 14),
               ProfileActivityRow(
+                icon: Icons.person_outline_rounded,
+                label: 'Ism',
+                value: displayName,
+                isDark: isDark,
+              ),
+              const SizedBox(height: 10),
+              ProfileActivityRow(
+                icon: Icons.alternate_email_rounded,
                 label: 'Username',
                 value: displayHandle,
                 isDark: isDark,
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               ProfileActivityRow(
+                icon: Icons.work_outline_rounded,
                 label: 'Yo\'nalish',
                 value: displayRole,
                 isDark: isDark,
               ),
               if (selfUser?.location != null &&
                   selfUser!.location!.isNotEmpty) ...[
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 ProfileActivityRow(
+                  icon: Icons.location_on_outlined,
                   label: 'Manzil',
                   value: selfUser!.location!,
                   isDark: isDark,
@@ -143,8 +154,9 @@ class ProfileAboutTab extends StatelessWidget {
               ],
               if (selfUser?.website != null &&
                   selfUser!.website!.isNotEmpty) ...[
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 ProfileActivityRow(
+                  icon: Icons.link_rounded,
                   label: 'Veb-sayt',
                   value:
                       selfUser!.website!.replaceAll(_websitePrefixRegex, ''),
@@ -152,20 +164,21 @@ class ProfileAboutTab extends StatelessWidget {
                 ),
               ],
               if (selfUser != null) ...[
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 ProfileActivityRow(
+                  icon: Icons.calendar_today_outlined,
                   label: 'Qo\'shilgan sana',
                   value: DateFormatter.formatShortDate(selfUser!.joinedDate),
                   isDark: isDark,
                 ),
               ],
-              const SizedBox(height: 12),
               if (displayBio.isNotEmpty) ...[
+                const SizedBox(height: 14),
                 Text(
                   displayBio,
                   style: AppTypography.body.copyWith(
-                    fontSize: 13,
-                    height: 1.45,
+                    fontSize: 13.5,
+                    height: 1.5,
                     color: isDark
                         ? AppColors.textSecondaryDark
                         : AppColors.textSecondaryLight,
@@ -181,12 +194,14 @@ class ProfileAboutTab extends StatelessWidget {
 }
 
 class ProfileActivityRow extends StatelessWidget {
+  final IconData? icon;
   final String label;
   final String value;
   final bool isDark;
 
   const ProfileActivityRow({
     super.key,
+    this.icon,
     required this.label,
     required this.value,
     required this.isDark,
@@ -197,15 +212,37 @@ class ProfileActivityRow extends StatelessWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            color: isDark
-                ? AppColors.textSecondaryDark
-                : AppColors.textSecondaryLight,
-          ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: AppColors.accentSurface(isDark),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                ),
+                child: Icon(
+                  icon,
+                  size: 15,
+                  color: AppColors.accent(isDark),
+                ),
+              ),
+              const SizedBox(width: 10),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                color: isDark
+                    ? AppColors.textSecondaryDark
+                    : AppColors.textSecondaryLight,
+              ),
+            ),
+          ],
         ),
+        const SizedBox(width: 12),
         Flexible(
           child: Text(
             value,
@@ -214,6 +251,7 @@ class ProfileActivityRow extends StatelessWidget {
             style: TextStyle(
               fontSize: 13.5,
               fontWeight: FontWeight.w700,
+              fontFeatures: const [FontFeature.tabularFigures()],
               color:
                   isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
             ),

@@ -95,4 +95,60 @@ void main() {
     expect(find.text('Tizimdan chiqish'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('Profile tab never shows rogue Back button when opened via menu popover and system Back returns to previous tab', (WidgetTester tester) async {
+    await tester.pumpWidget(const GoGettersApp(initialAuthenticated: true));
+    await tester.pump();
+
+    // Open menu popover from Home, then tap Profile header inside popover.
+    await tester.tap(find.byIcon(Icons.menu_rounded));
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(MainShellMenuPopover),
+        matching: find.byType(AppAvatar),
+      ).first,
+    );
+    await tester.pumpAndSettle();
+
+    // Embedded Profile tab must never render a Navigator back button.
+    expect(find.text('Profilni tahrirlash'), findsOneWidget);
+    expect(find.byIcon(Icons.arrow_back_ios_new_rounded), findsNothing);
+    expect(find.byIcon(Icons.arrow_back_rounded), findsNothing);
+
+    // System back from Profile must return to Home Feed instead of popping root route.
+    final didHandlePop = await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(didHandlePop, isTrue);
+    expect(find.text('Geters'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('System Back unwinds tab visit history from Profile -> Explore -> Home', (WidgetTester tester) async {
+    await tester.pumpWidget(const GoGettersApp(initialAuthenticated: true));
+    await tester.pump();
+
+    // Home (0) -> Explore (1) -> Profile (3)
+    await tester.tap(find.text('Kashf et'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.arrow_back_ios_new_rounded), findsNothing);
+
+    await tester.tap(find.text('Profil'));
+    await tester.pumpAndSettle();
+    expect(find.text('Profilni tahrirlash'), findsOneWidget);
+    expect(find.byIcon(Icons.arrow_back_ios_new_rounded), findsNothing);
+
+    // 1st back: Profile -> Explore
+    expect(await tester.binding.handlePopRoute(), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.text('Postlar, mavzular va mualliflar qidirish...'), findsOneWidget);
+
+    // 2nd back: Explore -> Home
+    expect(await tester.binding.handlePopRoute(), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.text('Geters'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

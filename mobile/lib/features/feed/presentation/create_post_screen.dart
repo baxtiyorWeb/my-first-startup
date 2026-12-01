@@ -315,7 +315,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           onPressed: () {
             _contentFocusNode.unfocus();
             _tagFocusNode.unfocus();
-            Navigator.of(context).pop();
+            Navigator.of(context).maybePop();
           },
           icon: const Icon(Icons.arrow_back_rounded, size: 22),
         ),

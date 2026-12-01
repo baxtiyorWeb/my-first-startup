@@ -148,11 +148,9 @@ abstract class AppTheme {
 
   static const PageTransitionsTheme _transitionsTheme = PageTransitionsTheme(
     builders: <TargetPlatform, PageTransitionsBuilder>{
-      TargetPlatform.android: _FastAndroidPageTransitionsBuilder(),
-      // material_ui does not ship CupertinoPageTransitionsBuilder;
-      // FadeForwards keeps the horizontal, platform-native feel.
-      TargetPlatform.iOS: FadeForwardsPageTransitionsBuilder(),
-      TargetPlatform.macOS: FadeForwardsPageTransitionsBuilder(),
+      TargetPlatform.android: _ScaleFadePageTransitionsBuilder(),
+      TargetPlatform.iOS: _ScaleFadePageTransitionsBuilder(),
+      TargetPlatform.macOS: _ScaleFadePageTransitionsBuilder(),
     },
   );
 
@@ -535,11 +533,20 @@ abstract class AppTheme {
   }
 }
 
-class _FastAndroidPageTransitionsBuilder extends PageTransitionsBuilder {
-  const _FastAndroidPageTransitionsBuilder();
+class _ScaleFadePageTransitionsBuilder extends PageTransitionsBuilder {
+  const _ScaleFadePageTransitionsBuilder();
+
+  static final Tween<double> _enterScaleTween = Tween<double>(
+    begin: 0.93,
+    end: 1.0,
+  );
+  static final Tween<double> _exitScaleTween = Tween<double>(
+    begin: 1.0,
+    end: 0.96,
+  );
 
   @override
-  Duration get transitionDuration => AppDurations.normal;
+  Duration get transitionDuration => const Duration(milliseconds: 240);
 
   @override
   Widget buildTransitions<T>(
@@ -552,14 +559,25 @@ class _FastAndroidPageTransitionsBuilder extends PageTransitionsBuilder {
     if (MediaQuery.disableAnimationsOf(context)) {
       return child;
     }
-    final curved = CurvedAnimation(
+    final enterCurved = CurvedAnimation(
       parent: animation,
       curve: Curves.easeOutCubic,
       reverseCurve: Curves.easeInCubic,
     );
-    return FadeTransition(
-      opacity: curved,
-      child: child,
+    final exitCurved = CurvedAnimation(
+      parent: secondaryAnimation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    return ScaleTransition(
+      scale: _exitScaleTween.animate(exitCurved),
+      child: FadeTransition(
+        opacity: enterCurved,
+        child: ScaleTransition(
+          scale: _enterScaleTween.animate(enterCurved),
+          child: child,
+        ),
+      ),
     );
   }
 }

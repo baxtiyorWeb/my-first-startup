@@ -32,10 +32,21 @@ class MediaLightbox extends StatefulWidget {
           urls: urls,
           initialIndex: safeIndex,
         ),
-        transitionsBuilder: (_, animation, _, child) => FadeTransition(
-          opacity: animation,
-          child: child,
-        ),
+        transitionsBuilder: (_, animation, _, child) {
+          if (reduceMotion) return child;
+          final curved = CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutCubic,
+            reverseCurve: Curves.easeInCubic,
+          );
+          return FadeTransition(
+            opacity: curved,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.92, end: 1.0).animate(curved),
+              child: child,
+            ),
+          );
+        },
       ),
     );
   }
@@ -84,7 +95,7 @@ class _MediaLightboxState extends State<MediaLightbox> {
         elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.close_rounded, size: 24),
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: () => Navigator.of(context).maybePop(),
         ),
         title: widget.urls.length > 1
             ? Text(

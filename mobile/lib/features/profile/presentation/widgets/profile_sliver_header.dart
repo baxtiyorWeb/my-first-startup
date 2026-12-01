@@ -14,6 +14,7 @@ import 'profile_cover_banner.dart';
 
 class ProfileSliverHeader extends StatelessWidget {
   final bool innerBoxIsScrolled;
+  final bool showBackButton;
   final bool isSelf;
   final bool isDark;
   final bool isVerified;
@@ -37,6 +38,7 @@ class ProfileSliverHeader extends StatelessWidget {
   const ProfileSliverHeader({
     super.key,
     required this.innerBoxIsScrolled,
+    this.showBackButton = true,
     required this.isSelf,
     required this.isDark,
     required this.isVerified,
@@ -66,18 +68,35 @@ class ProfileSliverHeader extends StatelessWidget {
         ? AppColors.textPrimaryDark
         : AppColors.textPrimaryLight;
     final barBg = isDark ? AppColors.backgroundDark : AppColors.backgroundLight;
+    final pillBg = hasCustomCover && !innerBoxIsScrolled
+        ? Colors.black.withValues(alpha: 0.36)
+        : (isDark
+            ? Colors.white.withValues(alpha: 0.08)
+            : Colors.white.withValues(alpha: 0.78));
+    final canPopRoute = showBackButton && Navigator.of(context).canPop();
 
     return SliverAppBar(
-      expandedHeight: 214,
+      expandedHeight: 196,
       pinned: true,
+      automaticallyImplyLeading: false,
       backgroundColor: barBg,
       foregroundColor: barForeground,
       systemOverlayStyle:
           useLightBarInk ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
-      leading: Navigator.of(context).canPop()
-          ? IconButton(
-              onPressed: () => Navigator.of(context).pop(),
-              icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 19),
+      leadingWidth: canPopRoute ? 58 : null,
+      leading: canPopRoute
+          ? Padding(
+              padding: const EdgeInsets.only(left: 12),
+              child: Center(
+                child: _HeaderCircleAction(
+                  icon: Icons.arrow_back_ios_new_rounded,
+                  iconSize: 18,
+                  tooltip: 'Orqaga',
+                  backgroundColor: pillBg,
+                  iconColor: barForeground,
+                  onTap: () => Navigator.of(context).maybePop(),
+                ),
+              ),
             )
           : null,
       title: innerBoxIsScrolled
@@ -102,50 +121,63 @@ class ProfileSliverHeader extends StatelessWidget {
             )
           : null,
       actions: [
-        IconButton(
-          onPressed: onCopyLink,
-          icon: const Icon(Icons.share_outlined, size: 20),
+        _HeaderCircleAction(
+          icon: Icons.share_outlined,
+          iconSize: 19,
           tooltip: 'Ulashish',
+          backgroundColor: pillBg,
+          iconColor: barForeground,
+          onTap: onCopyLink,
         ),
-        if (!isSelf && (onReportPeer != null || onBlockPeer != null))
-          Padding(
-            padding: const EdgeInsets.only(right: 6),
-            child: LiquidGlassDropdown<String>(
-              onSelected: (value) {
-                if (value == 'report') {
-                  onReportPeer?.call();
-                } else if (value == 'block') {
-                  onBlockPeer?.call();
-                }
-              },
-              options: [
-                if (onReportPeer != null)
-                  const LiquidGlassMenuOption(
-                    value: 'report',
-                    label: 'Shikoyat qilish',
-                    icon: Icons.flag_outlined,
-                  ),
-                if (onBlockPeer != null)
-                  const LiquidGlassMenuOption(
-                    value: 'block',
-                    label: 'Bloklash',
-                    icon: Icons.block_rounded,
-                    color: AppColors.danger,
-                  ),
-              ],
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: Icon(
-                  Icons.more_horiz_rounded,
-                  size: 20,
-                  color: barForeground,
+        if (!isSelf && (onReportPeer != null || onBlockPeer != null)) ...[
+          const SizedBox(width: 8),
+          LiquidGlassDropdown<String>(
+            onSelected: (value) {
+              if (value == 'report') {
+                onReportPeer?.call();
+              } else if (value == 'block') {
+                onBlockPeer?.call();
+              }
+            },
+            options: [
+              if (onReportPeer != null)
+                const LiquidGlassMenuOption(
+                  value: 'report',
+                  label: 'Shikoyat qilish',
+                  icon: Icons.flag_outlined,
                 ),
+              if (onBlockPeer != null)
+                const LiquidGlassMenuOption(
+                  value: 'block',
+                  label: 'Bloklash',
+                  icon: Icons.block_rounded,
+                  color: AppColors.danger,
+                ),
+            ],
+            child: Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: pillBg,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.more_horiz_rounded,
+                size: 20,
+                color: barForeground,
               ),
             ),
           ),
-        if (isSelf)
-          IconButton(
-            onPressed: () {
+        ],
+        if (isSelf) ...[
+          const SizedBox(width: 8),
+          _HeaderCircleAction(
+            icon: Icons.settings_outlined,
+            iconSize: 20,
+            tooltip: 'Sozlamalar',
+            backgroundColor: pillBg,
+            iconColor: barForeground,
+            onTap: () {
               Navigator.of(context).push(
                 MaterialPageRoute(
                   builder: (_) => SettingsScreen(
@@ -155,9 +187,9 @@ class ProfileSliverHeader extends StatelessWidget {
                 ),
               );
             },
-            icon: const Icon(Icons.settings_outlined, size: 21),
-            tooltip: 'Sozlamalar',
           ),
+        ],
+        const SizedBox(width: 14),
       ],
       flexibleSpace: FlexibleSpaceBar(
         collapseMode: CollapseMode.pin,
@@ -169,7 +201,7 @@ class ProfileSliverHeader extends StatelessWidget {
               top: 0,
               left: 0,
               right: 0,
-              bottom: 46,
+              bottom: 44,
               child: ProfileCoverBanner(
                 displayName: isSelf ? cleanHandle : displayName,
                 coverPhotoUrl: coverPhotoUrl,
@@ -190,14 +222,12 @@ class ProfileSliverHeader extends StatelessWidget {
                         end: Alignment.bottomRight,
                         colors: [
                           activeAccent,
-                          isDark
-                              ? AppColors.info
-                              : AppColors.slateAccent.withAlpha(180),
+                          activeAccent.withValues(alpha: 0.35),
                         ],
                       ),
                     ),
                     child: Container(
-                      padding: const EdgeInsets.all(3),
+                      padding: const EdgeInsets.all(3.5),
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color: surfaceBg,
@@ -205,7 +235,7 @@ class ProfileSliverHeader extends StatelessWidget {
                       child: AppAvatar(
                         imageUrl: displayAvatar,
                         name: displayName,
-                        size: 80,
+                        size: 82,
                       ),
                     ),
                   ),
@@ -227,13 +257,13 @@ class ProfileSliverHeader extends StatelessWidget {
             ),
             Positioned(
               right: 16,
-              bottom: 4,
+              bottom: 6,
               child: isSelf
                   ? Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Material(
-                          color: AppColors.inputSurface(isDark),
+                          color: AppColors.cardSurface(isDark),
                           shape: RoundedRectangleBorder(
                             borderRadius:
                                 BorderRadius.circular(AppTheme.radiusFull),
@@ -243,15 +273,15 @@ class ProfileSliverHeader extends StatelessWidget {
                             onTap: onEditProfile,
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 9,
+                                horizontal: 15,
+                                vertical: 9.5,
                               ),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Icon(
                                     Icons.edit_outlined,
-                                    size: 15,
+                                    size: 15.5,
                                     color: isDark
                                         ? AppColors.textPrimaryDark
                                         : AppColors.textPrimaryLight,
@@ -260,7 +290,7 @@ class ProfileSliverHeader extends StatelessWidget {
                                   Text(
                                     'Profilni tahrirlash',
                                     style: TextStyle(
-                                      fontSize: 12.5,
+                                      fontSize: 13,
                                       fontWeight: FontWeight.w600,
                                       color: isDark
                                           ? AppColors.textPrimaryDark
@@ -274,17 +304,17 @@ class ProfileSliverHeader extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                         Material(
-                          color: AppColors.inputSurface(isDark),
+                          color: AppColors.cardSurface(isDark),
                           shape: const CircleBorder(),
                           clipBehavior: Clip.antiAlias,
                           child: InkWell(
                             onTap: onShowQr,
                             customBorder: const CircleBorder(),
                             child: Padding(
-                              padding: const EdgeInsets.all(9),
+                              padding: const EdgeInsets.all(9.5),
                               child: Icon(
                                 Icons.qr_code_2_rounded,
-                                size: 18,
+                                size: 19,
                                 color: isDark
                                     ? AppColors.textPrimaryDark
                                     : AppColors.textPrimaryLight,
@@ -316,6 +346,45 @@ class ProfileSliverHeader extends StatelessWidget {
                     ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HeaderCircleAction extends StatelessWidget {
+  final IconData icon;
+  final double iconSize;
+  final String tooltip;
+  final Color backgroundColor;
+  final Color iconColor;
+  final VoidCallback onTap;
+
+  const _HeaderCircleAction({
+    required this.icon,
+    required this.iconSize,
+    required this.tooltip,
+    required this.backgroundColor,
+    required this.iconColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: backgroundColor,
+        shape: const CircleBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          customBorder: const CircleBorder(),
+          child: SizedBox(
+            width: 38,
+            height: 38,
+            child: Icon(icon, size: iconSize, color: iconColor),
+          ),
         ),
       ),
     );

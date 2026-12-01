@@ -225,7 +225,10 @@ class _ExploreScreenState extends State<ExploreScreen> {
 
     return Scaffold(
       resizeToAvoidBottomInset: false,
-      appBar: AppBar(title: const Text('Kashf et')),
+      appBar: AppBar(
+        automaticallyImplyLeading: false,
+        title: const Text('Kashf et'),
+      ),
       body: Column(
         children: [
           Padding(

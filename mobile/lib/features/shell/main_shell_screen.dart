@@ -52,8 +52,11 @@ class MainShellScreen extends StatefulWidget {
 }
 
 class _MainShellScreenState extends State<MainShellScreen>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+  static const int _maxTabHistory = 8;
+
   final List<Widget?> _tabWidgets = List<Widget?>.filled(4, null);
+  final List<int> _tabHistory = <int>[];
   final ValueNotifier<bool> _shortsActiveNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<int> _feedScrollToTopSignal = ValueNotifier<int>(0);
   late final TagsController _tagsController = widget.tagsController ??
@@ -62,8 +65,24 @@ class _MainShellScreenState extends State<MainShellScreen>
         cacheStore: widget.feedController.cacheStore,
       );
   late final bool _ownsTagsController = widget.tagsController == null;
+  late final AnimationController _tabTransitionController = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+    value: 1.0,
+  );
+  late final CurvedAnimation _tabTransitionCurve = CurvedAnimation(
+    parent: _tabTransitionController,
+    curve: Curves.easeOutCubic,
+  );
+  late final Animation<double> _tabScaleAnimation = Tween<double>(
+    begin: 0.955,
+    end: 1.0,
+  ).animate(_tabTransitionCurve);
+  late final Animation<double> _tabFadeAnimation = Tween<double>(
+    begin: 0.72,
+    end: 1.0,
+  ).animate(_tabTransitionCurve);
   int _currentIndex = 0;
-  int _previousIndex = 0;
   bool _isPushingRoute = false;
 
   @override
@@ -123,6 +142,8 @@ class _MainShellScreenState extends State<MainShellScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     widget.pendingDeepLink?.removeListener(_consumePendingDeepLink);
+    _tabTransitionCurve.dispose();
+    _tabTransitionController.dispose();
     _shortsActiveNotifier.dispose();
     _feedScrollToTopSignal.dispose();
     if (_ownsTagsController) _tagsController.dispose();
@@ -192,31 +213,51 @@ class _MainShellScreenState extends State<MainShellScreen>
     _handleDeepLinkTarget(target);
   }
 
-  void _onTabSelected(int index) {
+  void _onTabSelected(int index) => _selectTab(index, recordHistory: true);
+
+  void _selectTab(int index, {required bool recordHistory}) {
     if (index == _currentIndex) {
       if (index == 0) {
         _feedScrollToTopSignal.value++;
       }
       return;
     }
-    if (index == 2 && _currentIndex != 2) {
-      _previousIndex = _currentIndex;
+    if (recordHistory) {
+      if (index == 0) {
+        _tabHistory.clear();
+      } else {
+        _tabHistory.remove(_currentIndex);
+        _tabHistory.remove(index);
+        _tabHistory.add(_currentIndex);
+        if (_tabHistory.length > _maxTabHistory) {
+          _tabHistory.removeAt(0);
+        }
+      }
     }
     AppVideoPlayer.releaseActive();
     _shortsActiveNotifier.value = index == 2;
     setState(() {
       _currentIndex = index;
     });
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _tabTransitionController.value = 1.0;
+    } else {
+      _tabTransitionController.forward(from: 0.0);
+    }
   }
 
-  void _exitShorts() {
-    AppVideoPlayer.releaseActive();
-    final target = _previousIndex == 2 ? 0 : _previousIndex;
-    _shortsActiveNotifier.value = false;
-    setState(() {
-      _currentIndex = target;
-    });
+  void _handleTabBackNavigation() {
+    if (_tabHistory.isNotEmpty) {
+      final previous = _tabHistory.removeLast();
+      _selectTab(previous, recordHistory: false);
+      return;
+    }
+    if (_currentIndex != 0) {
+      _selectTab(0, recordHistory: false);
+    }
   }
+
+  void _exitShorts() => _handleTabBackNavigation();
 
   void _guardRoutePush(Future<void> Function() action) {
     if (_isPushingRoute) return;
@@ -450,6 +491,7 @@ class _MainShellScreenState extends State<MainShellScreen>
           messagesController: widget.messagesController,
           onPostTap: _openPostDetail,
           onAuthorTap: _openAuthorProfile,
+          isEmbeddedTab: true,
         );
     }
   }
@@ -462,9 +504,9 @@ class _MainShellScreenState extends State<MainShellScreen>
     _tabWidgets[_currentIndex] ??= _buildTabScreen(_currentIndex);
 
     return PopScope(
-      canPop: !isShortsTab,
+      canPop: _currentIndex == 0 && _tabHistory.isEmpty,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _currentIndex == 2) _exitShorts();
+        if (!didPop) _handleTabBackNavigation();
       },
       child: Scaffold(
         resizeToAvoidBottomInset: false,
@@ -476,10 +518,18 @@ class _MainShellScreenState extends State<MainShellScreen>
             if (child == null) {
               return const SizedBox.shrink();
             }
-            return RepaintBoundary(
+            final boundary = RepaintBoundary(
               child: TickerMode(
                 enabled: i == _currentIndex,
                 child: child,
+              ),
+            );
+            if (i != _currentIndex) return boundary;
+            return FadeTransition(
+              opacity: _tabFadeAnimation,
+              child: ScaleTransition(
+                scale: _tabScaleAnimation,
+                child: boundary,
               ),
             );
           }),
