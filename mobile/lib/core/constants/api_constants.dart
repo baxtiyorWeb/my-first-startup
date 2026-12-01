@@ -55,7 +55,7 @@ abstract class ApiConstants {
   static String postUrl(String postId) => '$webBaseUrl/dashboard/posts/$postId';
   static String profileUrl(String cleanHandle) =>
       '$webBaseUrl/profile/${cleanHandle.replaceFirst('@', '')}';
-  static const String supportEmail = 'support@geters.uz';
+  static const String supportEmail = 'getersuz@gmail.com';
   static const String settingsBlocksEndpoint = '/settings/blocks';
   static const String settingsExportEndpoint = '/settings/export';
   static const String settingsNotificationsEndpoint = '/settings/notifications';

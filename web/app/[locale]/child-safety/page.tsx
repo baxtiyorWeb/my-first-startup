@@ -4,7 +4,7 @@ import React from "react";
 import { useI18n } from "@/lib/i18n/context";
 import { LegalDocument, type LegalSection } from "@/components/legal/legal-document";
 
-const CONTACT_EMAIL = "support@thegogetters.uz";
+const CONTACT_EMAIL = "getersuz@gmail.com";
 
 export default function ChildSafetyPage() {
   const { locale, localePath } = useI18n();
@@ -56,7 +56,7 @@ export default function ChildSafetyPage() {
           title: "4. Qanday xabar berish mumkin",
           bullets: [
             "Ilova ichida: post, izoh yoki foydalanuvchi menyusidagi «Shikoyat qilish» tugmasi orqali «Nomaqbul kontent» sababini tanlang.",
-            "Ilovadan tashqarida: support@thegogetters.uz manziliga «Child Safety» mavzusi bilan yozing.",
+            "Ilovadan tashqarida: getersuz@gmail.com manziliga «Child Safety» mavzusi bilan yozing.",
             "Xabarda kontent havolasi yoki foydalanuvchi @handle ni ko‘rsating — bu tekshiruvni tezlashtiradi.",
           ],
         },
@@ -75,7 +75,7 @@ export default function ChildSafetyPage() {
         {
           title: "7. Mas’ul aloqa",
           paragraphs: [
-            "Bolalar xavfsizligi bo‘yicha mas’ul shaxs: Geters Trust & Safety jamoasi. Murojaatlar support@thegogetters.uz manziliga «Child Safety» mavzusi bilan yuboriladi va 24 soat ichida ko‘rib chiqiladi.",
+            "Bolalar xavfsizligi bo‘yicha mas’ul shaxs: Geters Trust & Safety jamoasi. Murojaatlar getersuz@gmail.com manziliga «Child Safety» mavzusi bilan yuboriladi va 24 soat ichida ko‘rib chiqiladi.",
           ],
         },
       ],
@@ -121,7 +121,7 @@ export default function ChildSafetyPage() {
           title: "4. Как сообщить",
           bullets: [
             "В приложении: «Пожаловаться» в меню поста, комментария или пользователя, причина «Неприемлемый контент».",
-            "Вне приложения: письмо на support@thegogetters.uz с темой «Child Safety».",
+            "Вне приложения: письмо на getersuz@gmail.com с темой «Child Safety».",
             "Укажите ссылку на контент или @handle пользователя — это ускорит проверку.",
           ],
         },
@@ -140,7 +140,7 @@ export default function ChildSafetyPage() {
         {
           title: "7. Ответственный контакт",
           paragraphs: [
-            "Ответственная команда: Geters Trust & Safety. Обращения направляются на support@thegogetters.uz с темой «Child Safety» и рассматриваются в течение 24 часов.",
+            "Ответственная команда: Geters Trust & Safety. Обращения направляются на getersuz@gmail.com с темой «Child Safety» и рассматриваются в течение 24 часов.",
           ],
         },
       ],
@@ -186,7 +186,7 @@ export default function ChildSafetyPage() {
           title: "4. How to report",
           bullets: [
             "In the app: tap “Report” in the menu of a post, comment or user and choose “Inappropriate content”.",
-            "Outside the app: email support@thegogetters.uz with the subject “Child Safety”.",
+            "Outside the app: email getersuz@gmail.com with the subject “Child Safety”.",
             "Include the content link or the user’s @handle to speed up the review.",
           ],
         },
@@ -205,7 +205,7 @@ export default function ChildSafetyPage() {
         {
           title: "7. Responsible contact",
           paragraphs: [
-            "Responsible team: Geters Trust & Safety. Requests go to support@thegogetters.uz with the subject “Child Safety” and are reviewed within 24 hours.",
+            "Responsible team: Geters Trust & Safety. Requests go to getersuz@gmail.com with the subject “Child Safety” and are reviewed within 24 hours.",
           ],
         },
       ],

@@ -16,7 +16,7 @@ export function generateOrganizationSchema() {
     contactPoint: {
       "@type": "ContactPoint",
       contactType: "customer support",
-      email: "support@geters.uz",
+      email: "getersuz@gmail.com",
       availableLanguage: ["Uzbek", "Russian", "English"],
     },
   };

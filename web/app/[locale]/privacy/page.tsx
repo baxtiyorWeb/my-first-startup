@@ -4,7 +4,7 @@ import React from "react";
 import { useI18n } from "@/lib/i18n/context";
 import { LegalDocument, type LegalSection } from "@/components/legal/legal-document";
 
-const CONTACT_EMAIL = "support@thegogetters.uz";
+const CONTACT_EMAIL = "getersuz@gmail.com";
 
 export default function PrivacyPage() {
   const { locale, localePath } = useI18n();

@@ -90,7 +90,7 @@ export default function HelpPage() {
         </div>
 
         <div className="pt-4 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500">
-          support@thegogetters.uz
+          getersuz@gmail.com
         </div>
       </div>
     </div>

@@ -346,6 +346,17 @@ void main() {
     );
   });
 
+  test('ThemeRevealScope.buildRevealClipPath cuts a circular hole inside full screen', () {
+    final path = ThemeRevealScope.buildRevealClipPath(
+      const Size(400, 800),
+      const Offset(200, 100),
+      80,
+    );
+    expect(path.fillType, PathFillType.evenOdd);
+    expect(path.contains(const Offset(200, 100)), isFalse);
+    expect(path.contains(const Offset(390, 790)), isTrue);
+  });
+
   testWidgets('ThemeRevealScope switches and toggles ThemeController smoothly', (WidgetTester tester) async {
     final themeController = ThemeController();
     await themeController.setThemeMode(ThemeMode.light);

@@ -6,7 +6,7 @@ import { Trash2, ShieldCheck, Loader2, CheckCircle2 } from "lucide-react";
 import { useI18n } from "@/lib/i18n/context";
 import { LanguageSwitcher } from "@/components/layout/language-switcher";
 
-const CONTACT_EMAIL = "support@thegogetters.uz";
+const CONTACT_EMAIL = "getersuz@gmail.com";
 
 /**
  * Google Play "Account deletion" talabi: foydalanuvchi ilovani o'rnatmasdan

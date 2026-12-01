@@ -4,7 +4,7 @@ import React from "react";
 import { useI18n } from "@/lib/i18n/context";
 import { LegalDocument, type LegalSection } from "@/components/legal/legal-document";
 
-const CONTACT_EMAIL = "support@thegogetters.uz";
+const CONTACT_EMAIL = "getersuz@gmail.com";
 
 export default function TermsPage() {
   const { locale, localePath } = useI18n();
@@ -59,7 +59,7 @@ export default function TermsPage() {
             "Shikoyatlar moderatsiya jamoasi tomonidan 24 soat ichida ko‘rib chiqiladi.",
             "Qoidabuzar kontent olib tashlanadi, takroriy buzilishlarda hisob vaqtincha yoki butunlay bloklanadi.",
             "Istalgan foydalanuvchini bloklashingiz mumkin: Sozlamalar → Maxfiylik → Bloklangan foydalanuvchilar. Bloklangandan so‘ng uning kontenti va xabarlari sizga ko‘rinmaydi.",
-            "Moderatsiya qarorlaridan norozi bo‘lsangiz, support@thegogetters.uz manziliga murojaat qilishingiz mumkin.",
+            "Moderatsiya qarorlaridan norozi bo‘lsangiz, getersuz@gmail.com manziliga murojaat qilishingiz mumkin.",
           ],
         },
         {
@@ -77,7 +77,7 @@ export default function TermsPage() {
         {
           title: "6. Mualliflik huquqini buzish (DMCA)",
           paragraphs: [
-            "Agar sizning mualliflik huquqingiz buzilgan deb hisoblasangiz, kontent havolasi, huquq egaligini tasdiqlovchi ma’lumot va aloqa ma’lumotlari bilan support@thegogetters.uz manziliga yozing. Asoslangan shikoyat bo‘yicha kontent olib tashlanadi.",
+            "Agar sizning mualliflik huquqingiz buzilgan deb hisoblasangiz, kontent havolasi, huquq egaligini tasdiqlovchi ma’lumot va aloqa ma’lumotlari bilan getersuz@gmail.com manziliga yozing. Asoslangan shikoyat bo‘yicha kontent olib tashlanadi.",
           ],
         },
         {
@@ -160,7 +160,7 @@ export default function TermsPage() {
             "Жалобы рассматриваются командой модерации в течение 24 часов.",
             "Нарушающий контент удаляется, при повторных нарушениях аккаунт блокируется временно или навсегда.",
             "Вы можете заблокировать любого пользователя: Настройки → Приватность → Заблокированные. После блокировки его контент и сообщения вам не видны.",
-            "Если вы не согласны с решением модерации, напишите на support@thegogetters.uz.",
+            "Если вы не согласны с решением модерации, напишите на getersuz@gmail.com.",
           ],
         },
         {
@@ -178,7 +178,7 @@ export default function TermsPage() {
         {
           title: "6. Нарушение авторских прав (DMCA)",
           paragraphs: [
-            "Если вы считаете, что нарушены ваши авторские права, напишите на support@thegogetters.uz, указав ссылку на контент, подтверждение прав и контактные данные. Обоснованная жалоба приводит к удалению контента.",
+            "Если вы считаете, что нарушены ваши авторские права, напишите на getersuz@gmail.com, указав ссылку на контент, подтверждение прав и контактные данные. Обоснованная жалоба приводит к удалению контента.",
           ],
         },
         {
@@ -261,7 +261,7 @@ export default function TermsPage() {
             "Reports are reviewed by our moderation team within 24 hours.",
             "Violating content is removed; repeat violations lead to temporary or permanent suspension.",
             "You can block any user: Settings → Privacy → Blocked users. Blocked users’ content and messages are hidden from you.",
-            "If you disagree with a moderation decision, contact support@thegogetters.uz.",
+            "If you disagree with a moderation decision, contact getersuz@gmail.com.",
           ],
         },
         {
@@ -279,7 +279,7 @@ export default function TermsPage() {
         {
           title: "6. Copyright infringement (DMCA)",
           paragraphs: [
-            "If you believe your copyright is infringed, email support@thegogetters.uz with the content link, proof of ownership and your contact details. Verified complaints lead to removal of the content.",
+            "If you believe your copyright is infringed, email getersuz@gmail.com with the content link, proof of ownership and your contact details. Verified complaints lead to removal of the content.",
           ],
         },
         {

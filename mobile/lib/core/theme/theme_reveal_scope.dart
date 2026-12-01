@@ -75,13 +75,38 @@ class ThemeRevealScope extends StatefulWidget {
     return math.sqrt(dx * dx + dy * dy);
   }
 
+  /// Populates [path] with a full-screen rectangle excluding a circular cutout
+  /// of [holeRadius] centered at [origin]. Setting [PathFillType.evenOdd] after
+  /// [Path.reset] is mandatory because `reset()` reverts fillType to `nonZero`.
+  static void populateRevealClipPath(
+    Path path,
+    Size size,
+    Offset origin,
+    double holeRadius,
+  ) {
+    path
+      ..reset()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(Offset.zero & size);
+    if (holeRadius > 0) {
+      path.addOval(Rect.fromCircle(center: origin, radius: holeRadius));
+    }
+  }
+
+  @visibleForTesting
+  static Path buildRevealClipPath(Size size, Offset origin, double holeRadius) {
+    final path = Path();
+    populateRevealClipPath(path, size, origin, holeRadius);
+    return path;
+  }
+
   @override
   State<ThemeRevealScope> createState() => ThemeRevealScopeState();
 }
 
 class ThemeRevealScopeState extends State<ThemeRevealScope>
     with SingleTickerProviderStateMixin {
-  static const Duration _revealDuration = Duration(milliseconds: 440);
+  static const Duration _revealDuration = Duration(milliseconds: 420);
 
   final GlobalKey _boundaryKey = GlobalKey();
   late final AnimationController _controller = AnimationController(
@@ -90,7 +115,7 @@ class ThemeRevealScopeState extends State<ThemeRevealScope>
   )..addStatusListener(_onAnimationStatus);
   late final CurvedAnimation _curvedAnimation = CurvedAnimation(
     parent: _controller,
-    curve: Curves.easeInOutCubic,
+    curve: Curves.easeOutCubic,
   );
 
   ui.Image? _snapshot;
@@ -175,7 +200,7 @@ class ThemeRevealScopeState extends State<ThemeRevealScope>
     _isCapturing = true;
     try {
       final dpr = callerContext.mounted
-          ? View.of(callerContext).devicePixelRatio.clamp(1.0, 2.0)
+          ? View.of(callerContext).devicePixelRatio.clamp(1.0, 1.5)
           : 1.5;
       final size = boundaryObject.size;
       final resolvedOrigin = origin ??
@@ -187,7 +212,12 @@ class ThemeRevealScopeState extends State<ThemeRevealScope>
       );
       final maxRadius = ThemeRevealScope.computeMaxRadius(size, clampedOrigin);
 
-      final image = await boundaryObject.toImage(pixelRatio: dpr);
+      final ui.Image image;
+      if (!boundaryObject.debugNeedsPaint) {
+        image = boundaryObject.toImageSync(pixelRatio: dpr);
+      } else {
+        image = await boundaryObject.toImage(pixelRatio: dpr);
+      }
       if (!mounted) {
         image.dispose();
         return;
@@ -280,7 +310,7 @@ class _CircularThemeRevealPainter extends CustomPainter {
   final Animation<double> animation;
 
   final Paint _imagePaint = Paint()..filterQuality = FilterQuality.low;
-  final Path _clipPath = Path()..fillType = PathFillType.evenOdd;
+  final Path _clipPath = Path();
 
   _CircularThemeRevealPainter({
     required this.snapshot,
@@ -299,10 +329,12 @@ class _CircularThemeRevealPainter extends CustomPainter {
 
     canvas.save();
     if (holeRadius > 0) {
-      _clipPath
-        ..reset()
-        ..addRect(fullRect)
-        ..addOval(Rect.fromCircle(center: origin, radius: holeRadius));
+      ThemeRevealScope.populateRevealClipPath(
+        _clipPath,
+        size,
+        origin,
+        holeRadius,
+      );
       canvas.clipPath(_clipPath);
     }
 
