@@ -1,9 +1,12 @@
 import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
+
 import '../../core/navigation/deep_link_router.dart';
 import '../../core/theme/theme_controller.dart';
 import '../../core/widgets/app_video_player.dart';
 import '../auth/data/auth_controller.dart';
+import '../calls/data/calls_controller.dart';
 import '../community/data/community_repository.dart';
 import '../community/presentation/community_screen.dart';
 import '../explore/presentation/explore_screen.dart';
@@ -34,6 +37,7 @@ class MainShellScreen extends StatefulWidget {
   final TagsController? tagsController;
   final NotificationsController notificationsController;
   final MessagesController messagesController;
+  final CallsController callsController;
   final ValueNotifier<AppDeepLinkTarget?>? pendingDeepLink;
 
   const MainShellScreen({
@@ -44,6 +48,7 @@ class MainShellScreen extends StatefulWidget {
     this.tagsController,
     required this.notificationsController,
     required this.messagesController,
+    required this.callsController,
     this.pendingDeepLink,
   });
 
@@ -59,9 +64,12 @@ class _MainShellScreenState extends State<MainShellScreen>
   final List<int> _tabHistory = <int>[];
   final ValueNotifier<bool> _shortsActiveNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<int> _feedScrollToTopSignal = ValueNotifier<int>(0);
-  late final TagsController _tagsController = widget.tagsController ??
+  late final TagsController _tagsController =
+      widget.tagsController ??
       TagsController(
-        repository: TagsRepositoryImpl(apiClient: widget.authController.apiClient),
+        repository: TagsRepositoryImpl(
+          apiClient: widget.authController.apiClient,
+        ),
         cacheStore: widget.feedController.cacheStore,
       );
   late final bool _ownsTagsController = widget.tagsController == null;
@@ -368,6 +376,7 @@ class _MainShellScreenState extends State<MainShellScreen>
             builder: (_) => ChatDetailScreen(
               conversation: resolved,
               controller: widget.messagesController,
+              callsController: widget.callsController,
             ),
           ),
         ),
@@ -381,7 +390,10 @@ class _MainShellScreenState extends State<MainShellScreen>
     _guardRoutePush(
       () => Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => MessagesScreen(controller: widget.messagesController),
+          builder: (_) => MessagesScreen(
+            controller: widget.messagesController,
+            callsController: widget.callsController,
+          ),
         ),
       ),
     );
@@ -421,8 +433,9 @@ class _MainShellScreenState extends State<MainShellScreen>
       () => Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => PricingScreen(
-            repository:
-                PricingRepository(apiClient: widget.authController.apiClient),
+            repository: PricingRepository(
+              apiClient: widget.authController.apiClient,
+            ),
             userId: widget.authController.isAuthenticated
                 ? widget.authController.currentUser.id
                 : null,
@@ -519,10 +532,7 @@ class _MainShellScreenState extends State<MainShellScreen>
               return const SizedBox.shrink();
             }
             final boundary = RepaintBoundary(
-              child: TickerMode(
-                enabled: i == _currentIndex,
-                child: child,
-              ),
+              child: TickerMode(enabled: i == _currentIndex, child: child),
             );
             if (i != _currentIndex) return boundary;
             return FadeTransition(

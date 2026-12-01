@@ -15,6 +15,8 @@ export interface FcmPushPayload {
   link: string;
   type?: string;
   targetId?: string;
+  /** Extra opaque, non-sensitive data keys (FCM data values must be strings). */
+  data?: Record<string, string>;
 }
 
 export interface FcmDispatchResult {
@@ -254,6 +256,7 @@ export async function sendFcmPush(
                   link: payload.link,
                   type: payload.type || "system",
                   targetId: payload.targetId || "",
+                  ...(payload.data || {}),
                   click_action: "FLUTTER_NOTIFICATION_CLICK",
                 },
                 android: {

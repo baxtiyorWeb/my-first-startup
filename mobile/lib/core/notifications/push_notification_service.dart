@@ -1,7 +1,9 @@
 import 'dart:async';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+
 import '../constants/api_constants.dart';
 import '../navigation/deep_link_router.dart';
 import '../network/api_client.dart';
@@ -21,7 +23,8 @@ class PushNotificationService {
   final bool Function() _isAuthenticated;
   final ValueChanged<AppDeepLinkTarget> _onNotificationTarget;
   final void Function(String title, String body, AppDeepLinkTarget? target)?
-      _onForegroundMessage;
+  _onForegroundMessage;
+  final void Function(Map<String, dynamic> data)? _onCallData;
 
   bool _firebaseInitAttempted = false;
   bool _firebaseReady = false;
@@ -40,6 +43,7 @@ class PushNotificationService {
     required this._isAuthenticated,
     required this._onNotificationTarget,
     this._onForegroundMessage,
+    this._onCallData,
   }) {
     PushStatusStore.retry = syncRegistration;
   }
@@ -69,14 +73,18 @@ class PushNotificationService {
   String get _platformName =>
       defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android';
 
+  /// Call invitations carry only opaque IDs; the app fetches authoritative
+  /// state from the backend before showing anything.
+  bool _isCallData(Map<String, dynamic> data) =>
+      data['type']?.toString() == 'call' ||
+      data['event']?.toString() == 'incoming_call';
+
   Future<void> syncRegistration() async {
     if (!_isAuthenticated()) return;
     PushStatusStore.set(const PushStatus(PushStatusKind.checking));
 
     if (!await _ensureFirebaseReady()) {
-      PushStatusStore.set(
-        const PushStatus(PushStatusKind.notConfigured),
-      );
+      PushStatusStore.set(const PushStatus(PushStatusKind.notConfigured));
       return;
     }
 
@@ -99,8 +107,8 @@ class PushNotificationService {
       // Foydalanuvchi ruxsatni tizim sozlamalaridan keyin yoqqan bo'lishi mumkin:
       // "Qayta" bosilganda eski holatni takrorlamay, qaytadan o'qiymiz.
       try {
-        final settings =
-            await FirebaseMessaging.instance.getNotificationSettings();
+        final settings = await FirebaseMessaging.instance
+            .getNotificationSettings();
         _permissionDenied =
             settings.authorizationStatus == AuthorizationStatus.denied;
       } catch (error) {
@@ -116,12 +124,16 @@ class PushNotificationService {
     if (!_initialMessageChecked) {
       _initialMessageChecked = true;
       try {
-        final initialMessage =
-            await FirebaseMessaging.instance.getInitialMessage();
+        final initialMessage = await FirebaseMessaging.instance
+            .getInitialMessage();
         if (initialMessage != null) {
-          final target = AppDeepLinkParser.fromPushData(initialMessage.data);
-          if (target != null) {
-            _onNotificationTarget(target);
+          if (_isCallData(initialMessage.data)) {
+            _onCallData?.call(initialMessage.data);
+          } else {
+            final target = AppDeepLinkParser.fromPushData(initialMessage.data);
+            if (target != null) {
+              _onNotificationTarget(target);
+            }
           }
         }
       } catch (error) {
@@ -151,44 +163,45 @@ class PushNotificationService {
     _listenersAttached = true;
 
     try {
-      _tokenRefreshSub = FirebaseMessaging.instance.onRegistered.listen(
-        (newToken) {
-          if (_isAuthenticated() && newToken.isNotEmpty) {
-            if (newToken == _registeredToken) {
-              PushStatusStore.set(const PushStatus(PushStatusKind.ready));
-            } else {
-              unawaited(_registerToken(newToken));
-            }
+      _tokenRefreshSub = FirebaseMessaging.instance.onRegistered.listen((
+        newToken,
+      ) {
+        if (_isAuthenticated() && newToken.isNotEmpty) {
+          if (newToken == _registeredToken) {
+            PushStatusStore.set(const PushStatus(PushStatusKind.ready));
+          } else {
+            unawaited(_registerToken(newToken));
           }
-        },
-        onError: (Object error) => _log('onRegistered error: $error'),
-      );
+        }
+      }, onError: (Object error) => _log('onRegistered error: $error'));
 
-      _foregroundSub = FirebaseMessaging.onMessage.listen(
-        (message) {
-          final title =
-              message.notification?.title ??
-              message.data['title']?.toString() ??
-              'Geters';
-          final body =
-              message.notification?.body ??
-              message.data['body']?.toString() ??
-              '';
-          final target = AppDeepLinkParser.fromPushData(message.data);
-          _onForegroundMessage?.call(title, body, target);
-        },
-        onError: (Object error) => _log('onMessage error: $error'),
-      );
+      _foregroundSub = FirebaseMessaging.onMessage.listen((message) {
+        if (_isCallData(message.data)) {
+          _onCallData?.call(message.data);
+          return;
+        }
+        final title =
+            message.notification?.title ??
+            message.data['title']?.toString() ??
+            'Geters';
+        final body =
+            message.notification?.body ??
+            message.data['body']?.toString() ??
+            '';
+        final target = AppDeepLinkParser.fromPushData(message.data);
+        _onForegroundMessage?.call(title, body, target);
+      }, onError: (Object error) => _log('onMessage error: $error'));
 
-      _openedAppSub = FirebaseMessaging.onMessageOpenedApp.listen(
-        (message) {
-          final target = AppDeepLinkParser.fromPushData(message.data);
-          if (target != null) {
-            _onNotificationTarget(target);
-          }
-        },
-        onError: (Object error) => _log('onMessageOpenedApp error: $error'),
-      );
+      _openedAppSub = FirebaseMessaging.onMessageOpenedApp.listen((message) {
+        if (_isCallData(message.data)) {
+          _onCallData?.call(message.data);
+          return;
+        }
+        final target = AppDeepLinkParser.fromPushData(message.data);
+        if (target != null) {
+          _onNotificationTarget(target);
+        }
+      }, onError: (Object error) => _log('onMessageOpenedApp error: $error'));
     } catch (error) {
       _log('listener attach failed: $error');
     }
@@ -199,10 +212,7 @@ class PushNotificationService {
     try {
       await _apiClient.post(
         ApiConstants.notificationDevicesEndpoint,
-        body: {
-          'token': token,
-          'platform': _platformName,
-        },
+        body: {'token': token, 'platform': _platformName},
       );
       _registeredToken = token;
       PushStatusStore.set(const PushStatus(PushStatusKind.ready));

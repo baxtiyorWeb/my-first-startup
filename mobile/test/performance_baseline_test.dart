@@ -8,6 +8,7 @@ import 'package:mobile/core/network/api_client.dart';
 import 'package:mobile/core/theme/app_theme.dart';
 import 'package:mobile/core/theme/theme_controller.dart';
 import 'package:mobile/features/auth/data/auth_controller.dart';
+import 'package:mobile/features/calls/data/calls_controller.dart';
 import 'package:mobile/features/feed/data/feed_controller.dart';
 import 'package:mobile/features/feed/data/feed_repository.dart';
 import 'package:mobile/features/feed/data/post_action_controller.dart';
@@ -1074,6 +1075,7 @@ void main() {
               tagsController: tags,
               notificationsController: notifications,
               messagesController: messages,
+              callsController: CallsController(),
             ),
           ),
         ),

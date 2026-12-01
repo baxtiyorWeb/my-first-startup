@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
+
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/date_formatter.dart';
@@ -7,14 +9,20 @@ import '../../../core/widgets/app_avatar.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/keyboard_inset_padding.dart';
 import '../../../core/widgets/verified_badge.dart';
+import '../../calls/data/calls_controller.dart';
 import '../data/messages_controller.dart';
 import '../models/conversation.dart';
 import 'chat_detail_screen.dart';
 
 class MessagesScreen extends StatefulWidget {
   final MessagesController controller;
+  final CallsController? callsController;
 
-  const MessagesScreen({super.key, required this.controller});
+  const MessagesScreen({
+    super.key,
+    required this.controller,
+    this.callsController,
+  });
 
   @override
   State<MessagesScreen> createState() => _MessagesScreenState();
@@ -65,6 +73,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
           builder: (_) => ChatDetailScreen(
             conversation: conversation,
             controller: widget.controller,
+            callsController: widget.callsController,
           ),
         ),
       );
@@ -123,9 +132,10 @@ class _MessagesScreenState extends State<MessagesScreen> {
           ),
           Expanded(
             child: ListenableBuilder(
-              listenable: Listenable.merge(
-                [widget.controller.conversationsListenable, _queryNotifier],
-              ),
+              listenable: Listenable.merge([
+                widget.controller.conversationsListenable,
+                _queryNotifier,
+              ]),
               builder: (context, _) {
                 final query = _queryNotifier.value;
                 final convs = widget.controller.conversations.where((c) {
@@ -202,7 +212,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   Widget _buildEmptyState(String query) {
-    final failed = widget.controller.errorMessage != null &&
+    final failed =
+        widget.controller.errorMessage != null &&
         widget.controller.conversations.isEmpty;
     if (query.isNotEmpty && !failed) {
       return const EmptyStateWidget(
@@ -223,8 +234,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
     return const EmptyStateWidget(
       icon: Icons.chat_bubble_outline_rounded,
       title: 'Suhbatlar topilmadi',
-      description:
-          'Boshqa mualliflar profilidan "Xabar" tugmasini bosib suhbat boshlashingiz mumkin.',
+      description: 'Boshqa mualliflar profilidan "Xabar" tugmasini bosib suhbat boshlashingiz mumkin.',
     );
   }
 }
@@ -250,8 +260,8 @@ class _ConversationTile extends StatelessWidget {
     final preview = isTyping
         ? 'yozmoqda...'
         : (conversation.lastMessageText.isNotEmpty
-            ? '${conversation.isLastMessageFromMe ? 'Siz: ' : ''}${conversation.lastMessageText}'
-            : peer.formattedHandle);
+              ? '${conversation.isLastMessageFromMe ? 'Siz: ' : ''}${conversation.lastMessageText}'
+              : peer.formattedHandle);
 
     return InkWell(
       onTap: onTap,
@@ -279,8 +289,9 @@ class _ConversationTile extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 14.5,
-                            fontWeight:
-                                hasUnread ? FontWeight.w800 : FontWeight.w600,
+                            fontWeight: hasUnread
+                                ? FontWeight.w800
+                                : FontWeight.w600,
                             color: isDark
                                 ? AppColors.textPrimaryDark
                                 : AppColors.textPrimaryLight,
@@ -293,16 +304,19 @@ class _ConversationTile extends StatelessWidget {
                       ],
                       const Spacer(),
                       Text(
-                        DateFormatter.formatRelative(conversation.lastMessageAt),
+                        DateFormatter.formatRelative(
+                          conversation.lastMessageAt,
+                        ),
                         style: TextStyle(
                           fontSize: 11.5,
-                          fontWeight:
-                              hasUnread ? FontWeight.w700 : FontWeight.w400,
+                          fontWeight: hasUnread
+                              ? FontWeight.w700
+                              : FontWeight.w400,
                           color: hasUnread
                               ? AppColors.accent(isDark)
                               : (isDark
-                                  ? AppColors.textMutedDark
-                                  : AppColors.textMutedLight),
+                                    ? AppColors.textMutedDark
+                                    : AppColors.textMutedLight),
                         ),
                       ),
                     ],
@@ -320,17 +334,18 @@ class _ConversationTile extends StatelessWidget {
                             fontStyle: isTyping
                                 ? FontStyle.italic
                                 : FontStyle.normal,
-                            fontWeight:
-                                hasUnread ? FontWeight.w600 : FontWeight.w400,
+                            fontWeight: hasUnread
+                                ? FontWeight.w600
+                                : FontWeight.w400,
                             color: isTyping
                                 ? AppColors.accent(isDark)
                                 : (hasUnread
-                                    ? (isDark
-                                        ? AppColors.textPrimaryDark
-                                        : AppColors.textPrimaryLight)
-                                    : (isDark
-                                        ? AppColors.textSecondaryDark
-                                        : AppColors.textSecondaryLight)),
+                                      ? (isDark
+                                            ? AppColors.textPrimaryDark
+                                            : AppColors.textPrimaryLight)
+                                      : (isDark
+                                            ? AppColors.textSecondaryDark
+                                            : AppColors.textSecondaryLight)),
                           ),
                         ),
                       ),
@@ -345,8 +360,9 @@ class _ConversationTile extends StatelessWidget {
                             color: isDark
                                 ? AppColors.primary
                                 : AppColors.primaryActive,
-                            borderRadius:
-                                BorderRadius.circular(AppTheme.radiusFull),
+                            borderRadius: BorderRadius.circular(
+                              AppTheme.radiusFull,
+                            ),
                           ),
                           child: Text(
                             conversation.unreadCount > 99
