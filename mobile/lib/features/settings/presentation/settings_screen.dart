@@ -8,6 +8,7 @@ import '../../../core/notifications/push_status.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/theme_controller.dart';
+import '../../../core/theme/theme_reveal_scope.dart';
 import '../../../core/widgets/confirm_dialog.dart';
 import '../../auth/data/auth_controller.dart';
 import '../data/settings_repository.dart';
@@ -426,7 +427,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       icon: Icons.light_mode_outlined,
                       label: 'Kunduzgi',
                       isSelected: currentMode == ThemeMode.light,
-                      onTap: () => widget.themeController.setThemeMode(ThemeMode.light),
+                      onTap: (origin) => ThemeRevealScope.switchTheme(
+                        context,
+                        widget.themeController,
+                        ThemeMode.light,
+                        origin: origin,
+                      ),
                       isDark: isDark,
                     ),
                     const SizedBox(width: 8),
@@ -434,7 +440,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       icon: Icons.dark_mode_outlined,
                       label: 'Qorong\'i',
                       isSelected: currentMode == ThemeMode.dark,
-                      onTap: () => widget.themeController.setThemeMode(ThemeMode.dark),
+                      onTap: (origin) => ThemeRevealScope.switchTheme(
+                        context,
+                        widget.themeController,
+                        ThemeMode.dark,
+                        origin: origin,
+                      ),
                       isDark: isDark,
                     ),
                     const SizedBox(width: 8),
@@ -442,7 +453,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       icon: Icons.brightness_auto_outlined,
                       label: 'Tizim',
                       isSelected: currentMode == ThemeMode.system,
-                      onTap: () => widget.themeController.setThemeMode(ThemeMode.system),
+                      onTap: (origin) => ThemeRevealScope.switchTheme(
+                        context,
+                        widget.themeController,
+                        ThemeMode.system,
+                        origin: origin,
+                      ),
                       isDark: isDark,
                     ),
                   ],
@@ -831,7 +847,7 @@ class _ThemeOptionTile extends StatelessWidget {
   final IconData icon;
   final String label;
   final bool isSelected;
-  final VoidCallback onTap;
+  final ValueChanged<Offset?> onTap;
   final bool isDark;
 
   const _ThemeOptionTile({
@@ -848,6 +864,7 @@ class _ThemeOptionTile extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
     );
     final accent = AppColors.accent(isDark);
+    Offset? lastTapOrigin;
 
     return Expanded(
       child: Material(
@@ -856,9 +873,16 @@ class _ThemeOptionTile extends StatelessWidget {
             : AppColors.inputSurface(isDark),
         shape: shape,
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          customBorder: shape,
+        child: Builder(
+          builder: (tileContext) => InkWell(
+            onTapDown: (details) => lastTapOrigin = details.globalPosition,
+            onTap: () {
+              final origin =
+                  lastTapOrigin ?? ThemeRevealScope.centerOf(tileContext);
+              lastTapOrigin = null;
+              onTap(origin);
+            },
+            customBorder: shape,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
             child: Column(
@@ -888,6 +912,7 @@ class _ThemeOptionTile extends StatelessWidget {
               ],
             ),
           ),
+        ),
         ),
       ),
     );

@@ -4,7 +4,9 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile/core/network/api_client.dart';
+import 'package:mobile/core/theme/app_theme.dart';
 import 'package:mobile/core/theme/theme_controller.dart';
+import 'package:mobile/core/theme/theme_reveal_scope.dart';
 import 'package:mobile/core/widgets/app_button.dart';
 import 'package:mobile/core/widgets/confirm_dialog.dart';
 import 'package:mobile/core/widgets/empty_state.dart';
@@ -333,5 +335,70 @@ void main() {
     expect(tester.takeException(), isNull);
     final dialog = tester.widget<AlertDialog>(find.byType(AlertDialog));
     expect(dialog.scrollable, isTrue);
+  });
+
+  test('ThemeRevealScope.computeMaxRadius covers farthest corner from tap origin', () {
+    const size = Size(400, 800);
+    expect(ThemeRevealScope.computeMaxRadius(size, Offset.zero), closeTo(894.427, 0.01));
+    expect(
+      ThemeRevealScope.computeMaxRadius(size, const Offset(350, 50)),
+      closeTo(827.647, 0.01),
+    );
+  });
+
+  testWidgets('ThemeRevealScope switches and toggles ThemeController smoothly', (WidgetTester tester) async {
+    final themeController = ThemeController();
+    await themeController.setThemeMode(ThemeMode.light);
+    addTearDown(themeController.dispose);
+
+    await tester.pumpWidget(
+      ThemeRevealScope(
+        child: ListenableBuilder(
+          listenable: themeController,
+          builder: (context, _) {
+            return MaterialApp(
+              theme: AppTheme.lightTheme,
+              darkTheme: AppTheme.darkTheme,
+              themeMode: themeController.themeMode,
+              themeAnimationDuration: Duration.zero,
+              home: Scaffold(
+                body: Builder(
+                  builder: (ctx) => Column(
+                    children: [
+                      TextButton(
+                        onPressed: () => ThemeRevealScope.toggleLightDark(
+                          ctx,
+                          themeController,
+                          origin: const Offset(200, 120),
+                        ),
+                        child: const Text('Toggle'),
+                      ),
+                      TextButton(
+                        onPressed: () => ThemeRevealScope.switchTheme(
+                          ctx,
+                          themeController,
+                          ThemeMode.light,
+                          origin: const Offset(100, 600),
+                        ),
+                        child: const Text('Light'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Toggle'));
+    await tester.pumpAndSettle();
+    expect(themeController.themeMode, ThemeMode.dark);
+
+    await tester.tap(find.text('Light'));
+    await tester.pumpAndSettle();
+    expect(themeController.themeMode, ThemeMode.light);
   });
 }

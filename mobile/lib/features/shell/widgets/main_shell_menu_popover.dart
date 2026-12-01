@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/theme_controller.dart';
+import '../../../core/theme/theme_reveal_scope.dart';
 import '../../../core/widgets/app_avatar.dart';
 import '../../../core/widgets/confirm_dialog.dart';
 import '../../auth/data/auth_controller.dart';
@@ -401,46 +402,59 @@ class MainShellMenuPopover extends StatelessWidget {
                         });
                       },
                     ),
-                    InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        themeController.toggleLightDark(ctx);
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 9,
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              isDark
-                                  ? Icons.light_mode_outlined
-                                  : Icons.dark_mode_outlined,
-                              size: 20,
-                              color: primaryText,
+                    Builder(
+                      builder: (tileContext) {
+                        Offset? lastTapOrigin;
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTapDown: (details) =>
+                              lastTapOrigin = details.globalPosition,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            ThemeRevealScope.toggleLightDark(
+                              tileContext,
+                              themeController,
+                              origin: lastTapOrigin ??
+                                  ThemeRevealScope.centerOf(tileContext),
+                            );
+                            lastTapOrigin = null;
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 9,
                             ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                isDark
-                                    ? 'Yorug\' rejimga o\'tish'
-                                    : 'Qorong\'i rejimga o\'tish',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w500,
+                            child: Row(
+                              children: [
+                                Icon(
+                                  isDark
+                                      ? Icons.light_mode_outlined
+                                      : Icons.dark_mode_outlined,
+                                  size: 20,
                                   color: primaryText,
                                 ),
-                              ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    isDark
+                                        ? 'Yorug\' rejimga o\'tish'
+                                        : 'Qorong\'i rejimga o\'tish',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w500,
+                                      color: primaryText,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                _PillSwitch(value: isDark, isDark: isDark),
+                              ],
                             ),
-                            const SizedBox(width: 8),
-                            _PillSwitch(value: isDark, isDark: isDark),
-                          ],
-                        ),
-                      ),
+                          ),
+                        );
+                      },
                     ),
 
                     const SizedBox(height: 8),

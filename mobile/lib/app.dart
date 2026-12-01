@@ -6,6 +6,7 @@ import 'core/navigation/deep_link_router.dart';
 import 'core/notifications/push_notification_service.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/theme_controller.dart';
+import 'core/theme/theme_reveal_scope.dart';
 import 'core/widgets/app_video_player.dart';
 import 'features/auth/data/auth_controller.dart';
 import 'features/auth/presentation/login_screen.dart';
@@ -240,30 +241,33 @@ class _GoGettersAppState extends State<GoGettersApp> with WidgetsBindingObserver
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: _appListenable,
-      builder: (context, _) {
-        return MaterialApp(
-          scaffoldMessengerKey: _scaffoldMessengerKey,
-          title: 'Geters',
-          debugShowCheckedModeBanner: false,
-          theme: AppTheme.lightTheme,
-          darkTheme: AppTheme.darkTheme,
-          themeMode: _themeController.themeMode,
-          navigatorObservers: [appRouteObserver],
-          home: _authController.isAuthenticated
-              ? MainShellScreen(
-                  themeController: _themeController,
-                  authController: _authController,
-                  feedController: _feedController,
-                  tagsController: _tagsController,
-                  notificationsController: _notificationsController,
-                  messagesController: _messagesController,
-                  pendingDeepLink: _pendingDeepLink,
-                )
-              : LoginScreen(authController: _authController),
-        );
-      },
+    return ThemeRevealScope(
+      child: ListenableBuilder(
+        listenable: _appListenable,
+        builder: (context, _) {
+          return MaterialApp(
+            scaffoldMessengerKey: _scaffoldMessengerKey,
+            title: 'Geters',
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.lightTheme,
+            darkTheme: AppTheme.darkTheme,
+            themeMode: _themeController.themeMode,
+            themeAnimationDuration: Duration.zero,
+            navigatorObservers: [appRouteObserver],
+            home: _authController.isAuthenticated
+                ? MainShellScreen(
+                    themeController: _themeController,
+                    authController: _authController,
+                    feedController: _feedController,
+                    tagsController: _tagsController,
+                    notificationsController: _notificationsController,
+                    messagesController: _messagesController,
+                    pendingDeepLink: _pendingDeepLink,
+                  )
+                : LoginScreen(authController: _authController),
+          );
+        },
+      ),
     );
   }
 }
