@@ -45,7 +45,7 @@ class PushNotificationService {
   }
 
   void _log(String message) {
-    if (kDebugMode) debugPrint('$_logTag $message');
+    if (!kReleaseMode) debugPrint('$_logTag $message');
   }
 
   Future<bool> _ensureFirebaseReady() async {
