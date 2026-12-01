@@ -344,6 +344,9 @@ class _FakeMessagesRepository implements MessagesRepository {
     String conversationId,
     String content, {
     String? clientMessageId,
+    String? replyToId,
+    String messageType = 'text',
+    List<String> mediaUrls = const [],
   }) async {
     return DirectMessage(
       id: 'sent_${DateTime.now().microsecondsSinceEpoch}',
@@ -357,6 +360,56 @@ class _FakeMessagesRepository implements MessagesRepository {
 
   @override
   Future<void> markRead(String conversationId, {String? messageId}) async {}
+
+  @override
+  Future<void> setTyping(String conversationId, bool isTyping) async {}
+
+  @override
+  Future<DirectMessage> editMessage(
+    String conversationId,
+    String messageId,
+    String content,
+  ) async {
+    final list = messagesByConv[conversationId] ?? const <DirectMessage>[];
+    return list.firstWhere((m) => m.id == messageId).applyEdit(text: content);
+  }
+
+  @override
+  Future<void> deleteMessage(String conversationId, String messageId) async {
+    messagesByConv[conversationId]?.removeWhere((m) => m.id == messageId);
+  }
+
+  @override
+  Future<List<MessageReaction>> toggleReaction(
+    String conversationId,
+    String messageId,
+    String emoji,
+  ) async =>
+      const [];
+
+  @override
+  Future<void> pinMessage(
+    String conversationId,
+    String messageId, {
+    required bool pinned,
+  }) async {}
+
+  @override
+  Future<int> forwardMessage(
+    String conversationId,
+    String messageId,
+    List<String> targetConversationIds,
+  ) async =>
+      0;
+
+  @override
+  Future<List<DirectMessage>> searchMessages(
+    String conversationId,
+    String query,
+  ) async =>
+      (messagesByConv[conversationId] ?? const <DirectMessage>[])
+          .where((m) => m.text.contains(query))
+          .toList();
 }
 
 ApiClient _createMockApiClient() {

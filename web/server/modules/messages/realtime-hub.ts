@@ -35,6 +35,7 @@ export interface RealtimeMessageEvent {
     | "message:updated"
     | "message:deleted"
     | "message:reaction"
+    | "message:pin"
     | "typing:start"
     | "typing:stop"
     | "member:joined"

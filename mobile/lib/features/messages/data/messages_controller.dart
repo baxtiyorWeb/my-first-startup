@@ -35,6 +35,12 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
   final Map<String, DateTime?> _peerLastReadAt = {};
   final Map<String, bool> _typingByConv = {};
   final Map<String, Timer> _typingTimers = {};
+  final Map<String, Timer> _typingStopTimers = {};
+  final Map<String, DateTime> _lastTypingSentAt = {};
+  final Map<String, DirectMessage?> _pinnedByConv = {};
+  final Map<String, bool> _hasMoreByConv = {};
+  final Map<String, String?> _nextCursorByConv = {};
+  final Map<String, bool> _loadingMoreByConv = {};
 
   final ValueNotifier<int> _conversationsVersion = ValueNotifier<int>(0);
   final Map<String, ValueNotifier<int>> _headerVersions = {};
@@ -85,6 +91,42 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
   bool isPeerTyping(String conversationId) =>
       _typingByConv[conversationId] ?? false;
 
+  /// Throttled outbound typing signal: at most one request every 2 seconds,
+  /// plus an automatic stop after the user pauses.
+  void notifyTyping(String conversationId) {
+    final repo = repository;
+    if (repo == null || conversationId.isEmpty) return;
+
+    final now = DateTime.now();
+    final last = _lastTypingSentAt[conversationId];
+    if (last == null || now.difference(last).inMilliseconds > 2000) {
+      _lastTypingSentAt[conversationId] = now;
+      repo.setTyping(conversationId, true).catchError((_) {});
+    }
+
+    _typingStopTimers[conversationId]?.cancel();
+    _typingStopTimers[conversationId] = Timer(const Duration(seconds: 2), () {
+      _typingStopTimers.remove(conversationId);
+      _lastTypingSentAt.remove(conversationId);
+      repo.setTyping(conversationId, false).catchError((_) {});
+    });
+  }
+
+  void stopTyping(String conversationId) {
+    _typingStopTimers.remove(conversationId)?.cancel();
+    _lastTypingSentAt.remove(conversationId);
+    repository?.setTyping(conversationId, false).catchError((_) {});
+  }
+
+  bool hasMoreMessages(String conversationId) =>
+      _hasMoreByConv[conversationId] ?? false;
+
+  bool isLoadingMoreMessages(String conversationId) =>
+      _loadingMoreByConv[conversationId] ?? false;
+
+  DirectMessage? pinnedMessageFor(String conversationId) =>
+      _pinnedByConv[conversationId];
+
   /// Latest known snapshot of a conversation (presence and unread counts move
   /// with live events, so screens must not keep their own stale copy).
   Conversation? conversationById(String conversationId) =>
@@ -125,6 +167,10 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
       _messagesByConv.remove(evictKey);
       _unmodifiableMessageViews.remove(evictKey);
       _peerLastReadAt.remove(evictKey);
+      _pinnedByConv.remove(evictKey);
+      _hasMoreByConv.remove(evictKey);
+      _nextCursorByConv.remove(evictKey);
+      _loadingMoreByConv.remove(evictKey);
       final headerN = _headerVersions[evictKey];
       if (headerN != null && !headerN.hasListeners) {
         _headerVersions.remove(evictKey)?.dispose();
@@ -169,6 +215,10 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
       _messagesByConv.clear();
       _unmodifiableMessageViews.clear();
       _peerLastReadAt.clear();
+      _pinnedByConv.clear();
+      _hasMoreByConv.clear();
+      _nextCursorByConv.clear();
+      _loadingMoreByConv.clear();
       _clearTyping();
       _lastSyncAt = null;
       _hasConnectedOnce = false;
@@ -275,6 +325,9 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
       if (_disposed || epoch != _userEpoch) return;
       final prevReadAt = _peerLastReadAt[conversationId];
       _peerLastReadAt[conversationId] = page.peerLastReadAt;
+      _pinnedByConv[conversationId] = page.pinnedMessage;
+      _hasMoreByConv[conversationId] = page.hasMore;
+      _nextCursorByConv[conversationId] = page.nextCursor;
 
       final existing = _messagesByConv[conversationId];
       final localUnsent = existing == null
@@ -320,11 +373,59 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
           x.isRead != y.isRead ||
           x.isPending != y.isPending ||
           x.isFailed != y.isFailed ||
-          x.text != y.text) {
+          x.text != y.text ||
+          x.editedAt != y.editedAt ||
+          x.isPinned != y.isPinned ||
+          x.reactions.length != y.reactions.length) {
         return false;
       }
     }
     return true;
+  }
+
+  /// Loads one older page and prepends it without rebuilding the whole list.
+  Future<void> loadMoreMessages(String conversationId) async {
+    final repo = repository;
+    if (repo == null || conversationId.isEmpty) return;
+    if (_hasMoreByConv[conversationId] != true) return;
+    if (_loadingMoreByConv[conversationId] == true) return;
+
+    final cursor = _nextCursorByConv[conversationId];
+    if (cursor == null || cursor.isEmpty) return;
+
+    _loadingMoreByConv[conversationId] = true;
+    final epoch = _userEpoch;
+    _emitFor(conversationId, messages: true);
+
+    try {
+      final page = await repo.getMessages(
+        conversationId,
+        cursor: cursor,
+        limit: 30,
+      );
+      if (_disposed || epoch != _userEpoch) return;
+
+      final existing = _messagesByConv[conversationId] ?? <DirectMessage>[];
+      final knownIds = existing.map((m) => m.id).toSet();
+      final older = page.messages
+          .where((m) => m.id.isNotEmpty && !knownIds.contains(m.id))
+          .toList();
+
+      if (older.isNotEmpty) {
+        _messagesByConv[conversationId] = [...older, ...existing];
+        _invalidateMessagesView(conversationId);
+      }
+      _hasMoreByConv[conversationId] = page.hasMore;
+      _nextCursorByConv[conversationId] = page.nextCursor;
+      if (page.pinnedMessage != null) {
+        _pinnedByConv[conversationId] = page.pinnedMessage;
+      }
+    } catch (_) {
+      // Keep the cursor so the user can retry by scrolling again.
+    } finally {
+      _loadingMoreByConv[conversationId] = false;
+      if (!_disposed) _emitFor(conversationId, messages: true);
+    }
   }
 
   Future<void> markConversationRead(String conversationId) async {
@@ -336,7 +437,17 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     try {
-      await repository?.markRead(conversationId);
+      final list = _messagesByConv[conversationId];
+      String? lastPersistedId;
+      if (list != null) {
+        for (var i = list.length - 1; i >= 0; i--) {
+          if (!list[i].isPending && !list[i].isFailed && list[i].id.isNotEmpty) {
+            lastPersistedId = list[i].id;
+            break;
+          }
+        }
+      }
+      await repository?.markRead(conversationId, messageId: lastPersistedId);
     } catch (_) {
       // Read receipts are best-effort; a failed call must not break the UI.
     }
@@ -382,6 +493,18 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
       case 'typing:update':
         _onTyping(data);
         break;
+      case 'message:updated':
+        _onMessageUpdated(data);
+        break;
+      case 'message:deleted':
+        _onMessageDeleted(data);
+        break;
+      case 'message:reaction':
+        _onMessageReaction(data);
+        break;
+      case 'message:pin':
+        _onMessagePin(data);
+        break;
       case 'connection:ack':
         _onConnectedAck(data);
         break;
@@ -420,6 +543,9 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     );
     _bumpConversation(conversationId, incoming.text, incrementUnread: !mine);
     _touchSyncCursor(incoming.createdAt);
+    if (!mine && _activeConversationId == conversationId) {
+      markConversationRead(conversationId);
+    }
     _emitFor(conversationId, list: true, messages: true);
   }
 
@@ -503,6 +629,92 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  void _onMessageUpdated(Map<String, dynamic> data) {
+    final conversationId = data['conversationId']?.toString() ?? '';
+    final raw = data['message'];
+    if (conversationId.isEmpty || raw is! Map<String, dynamic>) return;
+
+    final messageId = raw['id']?.toString() ?? '';
+    final list = _messagesByConv[conversationId];
+    if (list == null || messageId.isEmpty) return;
+
+    final idx = list.indexWhere((m) => m.id == messageId);
+    if (idx < 0) return;
+
+    final editedAt =
+        DateTime.tryParse(raw['editedAt']?.toString() ?? '') ?? DateTime.now();
+    list[idx] = list[idx].applyEdit(
+      text: raw['content']?.toString() ?? list[idx].text,
+      editedAt: editedAt,
+    );
+    _invalidateMessagesView(conversationId);
+    _emitFor(conversationId, list: true, messages: true);
+  }
+
+  void _onMessageDeleted(Map<String, dynamic> data) {
+    final conversationId = data['conversationId']?.toString() ?? '';
+    final messageId = data['messageId']?.toString() ?? '';
+    if (conversationId.isEmpty || messageId.isEmpty) return;
+
+    final list = _messagesByConv[conversationId];
+    if (list != null) {
+      list.removeWhere((m) => m.id == messageId);
+      _invalidateMessagesView(conversationId);
+    }
+    if (_pinnedByConv[conversationId]?.id == messageId) {
+      _pinnedByConv[conversationId] = null;
+    }
+    _emitFor(conversationId, list: true, header: true, messages: true);
+    loadConversations();
+  }
+
+  void _onMessageReaction(Map<String, dynamic> data) {
+    final conversationId = data['conversationId']?.toString() ?? '';
+    final messageId = data['messageId']?.toString() ?? '';
+    final raw = data['reactions'];
+    if (conversationId.isEmpty || messageId.isEmpty) return;
+
+    final list = _messagesByConv[conversationId];
+    if (list == null) return;
+    final idx = list.indexWhere((m) => m.id == messageId);
+    if (idx < 0) return;
+
+    final reactions = raw is List
+        ? raw
+            .whereType<Map<String, dynamic>>()
+            .map(MessageReaction.fromJson)
+            .where((r) => r.isValid)
+            .toList()
+        : <MessageReaction>[];
+
+    list[idx] = list[idx].copyWith(reactions: reactions);
+    _invalidateMessagesView(conversationId);
+    _emitFor(conversationId, messages: true);
+  }
+
+  void _onMessagePin(Map<String, dynamic> data) {
+    final conversationId = data['conversationId']?.toString() ?? '';
+    if (conversationId.isEmpty) return;
+
+    final raw = data['message'];
+    final pinned = raw is Map<String, dynamic>
+        ? DirectMessage.fromJson(raw)
+        : null;
+    _pinnedByConv[conversationId] = pinned;
+
+    final list = _messagesByConv[conversationId];
+    if (list != null) {
+      for (var i = 0; i < list.length; i++) {
+        final shouldPin = pinned != null && list[i].id == pinned.id;
+        if (list[i].isPinned != shouldPin) {
+          list[i] = list[i].copyWith(isPinned: shouldPin);
+        }
+      }
+      _invalidateMessagesView(conversationId);
+    }
+    _emitFor(conversationId, list: true, header: true, messages: true);
+  }
+
   Future<void> _syncMissedMessages() async {
     final repo = repository;
     final since = _lastSyncAt;
@@ -533,9 +745,17 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
   // ---------------------------------------------------------------- sending
 
   /// Optimistically appends [text] and persists it to the backend.
-  Future<bool> sendMessage(String conversationId, String text) async {
+  Future<bool> sendMessage(
+    String conversationId,
+    String text, {
+    String? replyToId,
+    String messageType = 'text',
+    List<String> mediaUrls = const [],
+  }) async {
     final clean = text.trim();
-    if (clean.isEmpty || conversationId.isEmpty) return false;
+    if ((clean.isEmpty && mediaUrls.isEmpty) || conversationId.isEmpty) {
+      return false;
+    }
 
     _tempSeq += 1;
     final tempId = 'pending_${DateTime.now().microsecondsSinceEpoch}_$_tempSeq';
@@ -549,6 +769,10 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
       isRead: false,
       isPending: true,
       clientMessageId: tempId,
+      messageType: messageType,
+      mediaUrls: List.unmodifiable(mediaUrls),
+      replyToId: replyToId,
+      replyTo: _replyPreviewFor(conversationId, replyToId),
     );
 
     _messagesByConv.putIfAbsent(conversationId, () => []).add(optimistic);
@@ -590,6 +814,9 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
         conversationId,
         pending.text,
         clientMessageId: pending.clientMessageId ?? tempId,
+        replyToId: pending.replyToId,
+        messageType: pending.messageType,
+        mediaUrls: pending.mediaUrls,
       );
       if (_disposed || epoch != _userEpoch) return false;
       final currentList = _messagesByConv[conversationId];
@@ -623,6 +850,242 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
       _lastSendError = e.toString();
       _emitFor(conversationId, messages: true);
       return false;
+    }
+  }
+
+  MessageReply? _replyPreviewFor(String conversationId, String? replyToId) {
+    if (replyToId == null || replyToId.isEmpty) return null;
+    final list = _messagesByConv[conversationId];
+    if (list == null) return null;
+    for (final message in list) {
+      if (message.id == replyToId) {
+        return MessageReply(
+          id: message.id,
+          content: message.text,
+          senderId: message.senderId,
+          senderName: isMine(message) ? 'Siz' : null,
+        );
+      }
+    }
+    return null;
+  }
+
+  /// Edits an own message and reflects the server value in the list.
+  Future<bool> editMessage(
+    String conversationId,
+    String messageId,
+    String newText,
+  ) async {
+    final repo = repository;
+    final clean = newText.trim();
+    if (repo == null || clean.isEmpty) return false;
+
+    try {
+      final updated = await repo.editMessage(conversationId, messageId, clean);
+      if (_disposed) return false;
+      final list = _messagesByConv[conversationId];
+      if (list != null) {
+        final idx = list.indexWhere((m) => m.id == messageId);
+        if (idx >= 0) list[idx] = updated;
+        _invalidateMessagesView(conversationId);
+      }
+      _lastSendError = null;
+      _emitFor(conversationId, list: true, messages: true);
+      return true;
+    } catch (e) {
+      _lastSendError = e.toString();
+      _emitFor(conversationId, messages: true);
+      return false;
+    }
+  }
+
+  /// Deletes an own message optimistically, restoring it if the server fails.
+  Future<bool> deleteMessage(String conversationId, String messageId) async {
+    final repo = repository;
+    if (repo == null) return false;
+
+    final list = _messagesByConv[conversationId];
+    DirectMessage? removed;
+    int? removedAt;
+    if (list != null) {
+      final idx = list.indexWhere((m) => m.id == messageId);
+      if (idx >= 0) {
+        removedAt = idx;
+        removed = list.removeAt(idx);
+        _invalidateMessagesView(conversationId);
+        _emitFor(conversationId, messages: true);
+      }
+    }
+
+    try {
+      await repo.deleteMessage(conversationId, messageId);
+      if (_pinnedByConv[conversationId]?.id == messageId) {
+        _pinnedByConv[conversationId] = null;
+      }
+      loadConversations();
+      _emitFor(conversationId, list: true, header: true, messages: true);
+      return true;
+    } catch (e) {
+      if (removed != null && removedAt != null && !_disposed) {
+        final current = _messagesByConv[conversationId];
+        if (current != null) {
+          current.insert(removedAt.clamp(0, current.length), removed);
+          _invalidateMessagesView(conversationId);
+        }
+      }
+      _lastSendError = e.toString();
+      _emitFor(conversationId, messages: true);
+      return false;
+    }
+  }
+
+  /// Toggles a reaction optimistically and reconciles with the server list.
+  Future<bool> toggleReaction(
+    String conversationId,
+    String messageId,
+    String emoji,
+  ) async {
+    final repo = repository;
+    if (repo == null) return false;
+
+    final list = _messagesByConv[conversationId];
+    if (list == null) return false;
+    final idx = list.indexWhere((m) => m.id == messageId);
+    if (idx < 0) return false;
+
+    final before = list[idx].reactions;
+    list[idx] = list[idx].copyWith(
+      reactions: _optimisticReactions(before, emoji),
+    );
+    _invalidateMessagesView(conversationId);
+    _emitFor(conversationId, messages: true);
+
+    try {
+      final reactions = await repo.toggleReaction(conversationId, messageId, emoji);
+      if (_disposed) return false;
+      final current = _messagesByConv[conversationId];
+      final at = current?.indexWhere((m) => m.id == messageId) ?? -1;
+      if (current != null && at >= 0) {
+        current[at] = current[at].copyWith(reactions: reactions);
+        _invalidateMessagesView(conversationId);
+      }
+      _emitFor(conversationId, messages: true);
+      return true;
+    } catch (_) {
+      final current = _messagesByConv[conversationId];
+      final at = current?.indexWhere((m) => m.id == messageId) ?? -1;
+      if (current != null && at >= 0) {
+        current[at] = current[at].copyWith(reactions: before);
+        _invalidateMessagesView(conversationId);
+      }
+      _emitFor(conversationId, messages: true);
+      return false;
+    }
+  }
+
+  List<MessageReaction> _optimisticReactions(
+    List<MessageReaction> current,
+    String emoji,
+  ) {
+    final next = <String, MessageReaction>{
+      for (final r in current) r.emoji: r,
+    };
+
+    String? myEmoji;
+    for (final r in current) {
+      if (r.mine) {
+        myEmoji = r.emoji;
+        break;
+      }
+    }
+
+    if (myEmoji != null) {
+      final mine = next[myEmoji];
+      if (mine != null) {
+        if (mine.count <= 1) {
+          next.remove(myEmoji);
+        } else {
+          next[myEmoji] = MessageReaction(
+            emoji: mine.emoji,
+            count: mine.count - 1,
+            mine: false,
+          );
+        }
+      }
+      if (myEmoji == emoji) {
+        final result = next.values.toList();
+        result.sort((a, b) => b.count.compareTo(a.count));
+        return result;
+      }
+    }
+
+    final target = next[emoji];
+    next[emoji] = MessageReaction(
+      emoji: emoji,
+      count: (target?.count ?? 0) + 1,
+      mine: true,
+    );
+    return next.values.toList()..sort((a, b) => b.count.compareTo(a.count));
+  }
+
+  Future<bool> pinMessage(
+    String conversationId,
+    DirectMessage message, {
+    required bool pinned,
+  }) async {
+    final repo = repository;
+    if (repo == null) return false;
+    try {
+      await repo.pinMessage(conversationId, message.id, pinned: pinned);
+      if (_disposed) return false;
+      _pinnedByConv[conversationId] = pinned ? message : null;
+      final list = _messagesByConv[conversationId];
+      if (list != null) {
+        for (var i = 0; i < list.length; i++) {
+          list[i] = list[i].copyWith(isPinned: pinned && list[i].id == message.id);
+        }
+        _invalidateMessagesView(conversationId);
+      }
+      _emitFor(conversationId, list: true, header: true, messages: true);
+      return true;
+    } catch (e) {
+      _lastSendError = e.toString();
+      _emitFor(conversationId, messages: true);
+      return false;
+    }
+  }
+
+  Future<int> forwardMessage(
+    String conversationId,
+    String messageId,
+    List<String> targetConversationIds,
+  ) async {
+    final repo = repository;
+    if (repo == null) return 0;
+    try {
+      final count = await repo.forwardMessage(
+        conversationId,
+        messageId,
+        targetConversationIds,
+      );
+      if (!_disposed) loadConversations();
+      return count;
+    } catch (e) {
+      _lastSendError = e.toString();
+      return 0;
+    }
+  }
+
+  Future<List<DirectMessage>> searchMessages(
+    String conversationId,
+    String query,
+  ) async {
+    final repo = repository;
+    if (repo == null || query.trim().length < 2) return const [];
+    try {
+      return await repo.searchMessages(conversationId, query.trim());
+    } catch (_) {
+      return const [];
     }
   }
 
@@ -746,7 +1209,12 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     for (final timer in _typingTimers.values) {
       timer.cancel();
     }
+    for (final timer in _typingStopTimers.values) {
+      timer.cancel();
+    }
     _typingTimers.clear();
+    _typingStopTimers.clear();
+    _lastTypingSentAt.clear();
     _typingByConv.clear();
   }
 

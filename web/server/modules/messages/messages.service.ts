@@ -7,23 +7,62 @@ import {
   users,
   userBlocks,
   follows,
+  messageReactions,
 } from "@/server/db/schema";
 import { AppError } from "@/server/common/errors";
 import { realtimeHub } from "./realtime-hub";
 import { triggerNotification } from "@/server/modules/notifications/notifications.service";
+
+export interface ReactionSummary {
+  emoji: string;
+  count: number;
+  mine: boolean;
+}
+
+export interface ReplyPreview {
+  id: string;
+  content: string;
+  senderId: string;
+  senderName: string | null;
+  messageType: string;
+  isDeleted: boolean;
+}
+
+export type MessageKind = "text" | "image" | "audio" | "video" | "file" | "system";
 
 export interface MessageDTO {
   id: string;
   conversationId: string;
   senderId: string;
   content: string;
-  messageType: "text" | "image" | "system";
+  messageType: MessageKind;
   mediaUrls: string[];
   clientMessageId?: string | null;
   replyToId?: string | null;
+  replyTo?: ReplyPreview | null;
+  editedAt?: string | null;
+  reactions?: ReactionSummary[];
+  isPinned?: boolean;
   createdAt: string;
   updatedAt: string;
 }
+
+export const ALLOWED_MESSAGE_KINDS: MessageKind[] = [
+  "text",
+  "image",
+  "audio",
+  "video",
+  "file",
+];
+
+export const ALLOWED_REACTION_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
+
+const MEDIA_PREVIEWS: Record<string, string> = {
+  image: "📷 Rasm",
+  video: "🎥 Video",
+  audio: "🎤 Ovozli xabar",
+  file: "📎 Fayl",
+};
 
 export interface ConversationDTO {
   id: string;
@@ -412,6 +451,9 @@ export class MessagesService {
     peerLastReadAt: string | null;
     peerLastReadMessageId: string | null;
     hasMore: boolean;
+    nextCursor: string | null;
+    pinnedMessage: MessageDTO | null;
+    pinnedAt: string | null;
   }> {
     const safeLimit = Math.min(Math.max(limit, 1), 100);
 
@@ -458,22 +500,127 @@ export class MessagesService {
     // Reverse to chronological order (oldest to newest)
     items.reverse();
 
+    const messageIds = items.map((m) => m.id);
+
+    // Reactions and reply previews are fetched in two batched queries (no N+1).
+    const [reactionRows, replyRows, convMeta] = await Promise.all([
+      messageIds.length
+        ? db
+            .select({
+              messageId: messageReactions.messageId,
+              userId: messageReactions.userId,
+              emoji: messageReactions.emoji,
+            })
+            .from(messageReactions)
+            .where(inArray(messageReactions.messageId, messageIds))
+        : Promise.resolve([]),
+      (() => {
+        const replyIds = [...new Set(items.map((m) => m.replyToId).filter(Boolean))] as string[];
+        return replyIds.length
+          ? db
+              .select({
+                id: messages.id,
+                content: messages.content,
+                senderId: messages.senderId,
+                messageType: messages.messageType,
+                deletedAt: messages.deletedAt,
+                senderName: users.name,
+              })
+              .from(messages)
+              .leftJoin(users, eq(messages.senderId, users.id))
+              .where(inArray(messages.id, replyIds))
+          : Promise.resolve([]);
+      })(),
+      db
+        .select({
+          pinnedMessageId: conversations.pinnedMessageId,
+          pinnedAt: conversations.pinnedAt,
+        })
+        .from(conversations)
+        .where(eq(conversations.id, conversationId))
+        .limit(1),
+    ]);
+
+    const reactionMap = new Map<string, Map<string, { count: number; mine: boolean }>>();
+    for (const r of reactionRows) {
+      let perMessage = reactionMap.get(r.messageId);
+      if (!perMessage) {
+        perMessage = new Map();
+        reactionMap.set(r.messageId, perMessage);
+      }
+      const summary = perMessage.get(r.emoji) ?? { count: 0, mine: false };
+      summary.count += 1;
+      if (r.userId === currentUserId) summary.mine = true;
+      perMessage.set(r.emoji, summary);
+    }
+
+    const reactionsFor = (messageId: string): ReactionSummary[] => {
+      const perMessage = reactionMap.get(messageId);
+      if (!perMessage) return [];
+      return [...perMessage.entries()]
+        .map(([emoji, value]) => ({ emoji, count: value.count, mine: value.mine }))
+        .sort((a, b) => b.count - a.count || a.emoji.localeCompare(b.emoji));
+    };
+
+    const replyMap = new Map<string, ReplyPreview>();
+    for (const r of replyRows) {
+      replyMap.set(r.id, {
+        id: r.id,
+        content: r.deletedAt ? "" : r.content.slice(0, 160),
+        senderId: r.senderId,
+        senderName: r.senderName ?? null,
+        messageType: r.messageType,
+        isDeleted: Boolean(r.deletedAt),
+      });
+    }
+
+    const pinnedId = convMeta[0]?.pinnedMessageId ?? null;
+    const serialize = (m: (typeof items)[number]): MessageDTO => ({
+      id: m.id,
+      conversationId: m.conversationId,
+      senderId: m.senderId,
+      content: m.content,
+      messageType: m.messageType as MessageKind,
+      mediaUrls: m.mediaUrls,
+      clientMessageId: m.clientMessageId,
+      replyToId: m.replyToId,
+      replyTo: m.replyToId ? replyMap.get(m.replyToId) ?? null : null,
+      editedAt: m.editedAt?.toISOString() ?? null,
+      reactions: reactionsFor(m.id),
+      isPinned: Boolean(pinnedId && m.id === pinnedId),
+      createdAt: m.createdAt.toISOString(),
+      updatedAt: m.updatedAt.toISOString(),
+    });
+
+    let pinnedMessage: MessageDTO | null = null;
+    if (pinnedId) {
+      const inPage = items.find((m) => m.id === pinnedId);
+      if (inPage) {
+        pinnedMessage = serialize(inPage);
+      } else {
+        const [pinnedRow] = await db
+          .select()
+          .from(messages)
+          .where(
+            and(
+              eq(messages.id, pinnedId),
+              eq(messages.conversationId, conversationId),
+              sql`${messages.deletedAt} IS NULL`
+            )
+          )
+          .limit(1);
+        if (pinnedRow) pinnedMessage = serialize(pinnedRow);
+      }
+    }
+
     return {
-      messages: items.map((m) => ({
-        id: m.id,
-        conversationId: m.conversationId,
-        senderId: m.senderId,
-        content: m.content,
-        messageType: m.messageType as "text" | "image" | "system",
-        mediaUrls: m.mediaUrls,
-        clientMessageId: m.clientMessageId,
-        replyToId: m.replyToId,
-        createdAt: m.createdAt.toISOString(),
-        updatedAt: m.updatedAt.toISOString(),
-      })),
+      messages: items.map(serialize),
       peerLastReadAt: peerMembership?.lastReadAt?.toISOString() || null,
       peerLastReadMessageId: peerMembership?.lastReadMessageId || null,
       hasMore,
+      nextCursor: hasMore && items.length > 0 ? items[0].createdAt.toISOString() : null,
+      pinnedMessage,
+      pinnedAt: convMeta[0]?.pinnedAt?.toISOString() ?? null,
     };
   }
 
@@ -487,12 +634,15 @@ export class MessagesService {
       content: string;
       clientMessageId?: string;
       replyToId?: string;
-      messageType?: "text" | "image" | "system";
+      messageType?: MessageKind;
       mediaUrls?: string[];
     }
   ): Promise<MessageDTO> {
     const { conversationId, clientMessageId, replyToId, mediaUrls = [] } = input;
-    const messageType = input.messageType === "image" ? "image" : "text";
+    const requestedKind = input.messageType ?? "text";
+    const messageType: MessageKind = ALLOWED_MESSAGE_KINDS.includes(requestedKind)
+      ? requestedKind
+      : "text";
     const content = (input.content || "").trim();
 
     if (!content && mediaUrls.length === 0) {
@@ -604,7 +754,7 @@ export class MessagesService {
         .update(conversations)
         .set({
           lastMessageId: inserted.id,
-          lastMessageText: content.slice(0, 100),
+          lastMessageText: this.mediaPreview(messageType, content),
           lastMessageSenderId: currentUserId,
           lastMessageAt: inserted.createdAt,
           updatedAt: new Date(),
@@ -633,10 +783,14 @@ export class MessagesService {
       conversationId: savedMessage.conversationId,
       senderId: savedMessage.senderId,
       content: savedMessage.content,
-      messageType: savedMessage.messageType as any,
+      messageType: savedMessage.messageType as MessageKind,
       mediaUrls: savedMessage.mediaUrls,
       clientMessageId: savedMessage.clientMessageId,
       replyToId: savedMessage.replyToId,
+      replyTo: null,
+      editedAt: null,
+      reactions: [],
+      isPinned: false,
       createdAt: savedMessage.createdAt.toISOString(),
       updatedAt: savedMessage.updatedAt.toISOString(),
     };
@@ -663,8 +817,11 @@ export class MessagesService {
     });
 
     // 6. Push & In-App Notification for message recipients
+    const notificationBody = content || MEDIA_PREVIEWS[messageType] || "Xabar yuborildi";
     const messagePreview =
-      content.length > 80 ? `${content.slice(0, 80)}...` : content || "Rasm yuborildi 📷";
+      notificationBody.length > 80
+        ? `${notificationBody.slice(0, 80)}...`
+        : notificationBody;
     const senderTitle = senderUser?.name || "Yangi xabar";
     const chatLink = `/dashboard/messages?conv=${conversationId}`;
 
@@ -808,6 +965,443 @@ export class MessagesService {
       createdAt: m.createdAt.toISOString(),
       updatedAt: m.updatedAt.toISOString(),
     }));
+  }
+
+  // ------------------------------------------------------ message mutations
+
+  /**
+   * Ensures the caller belongs to the conversation and returns all member ids.
+   * Every mutation below goes through this guard before touching a message.
+   */
+  private static async requireParticipant(
+    userId: string,
+    conversationId: string
+  ): Promise<string[]> {
+    const participants = await db
+      .select({ userId: conversationParticipants.userId })
+      .from(conversationParticipants)
+      .where(eq(conversationParticipants.conversationId, conversationId));
+
+    const ids = participants.map((p) => p.userId);
+    if (!ids.includes(userId)) {
+      throw AppError.forbidden("Suhbat a'zosi emassiz");
+    }
+    return ids;
+  }
+
+  /**
+   * Loads a live (not deleted) message that belongs to the given conversation.
+   */
+  private static async findLiveMessage(
+    messageId: string,
+    conversationId: string
+  ): Promise<typeof messages.$inferSelect | null> {
+    const [row] = await db
+      .select()
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, messageId),
+          eq(messages.conversationId, conversationId),
+          sql`${messages.deletedAt} IS NULL`
+        )
+      )
+      .limit(1);
+    return row ?? null;
+  }
+
+  private static toMessageDTO(
+    row: typeof messages.$inferSelect,
+    extra?: Partial<MessageDTO>
+  ): MessageDTO {
+    return {
+      id: row.id,
+      conversationId: row.conversationId,
+      senderId: row.senderId,
+      content: row.content,
+      messageType: row.messageType as MessageKind,
+      mediaUrls: row.mediaUrls,
+      clientMessageId: row.clientMessageId,
+      replyToId: row.replyToId,
+      replyTo: null,
+      editedAt: row.editedAt?.toISOString() ?? null,
+      reactions: [],
+      isPinned: false,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+      ...extra,
+    };
+  }
+
+  private static mediaPreview(kind: MessageKind, content: string): string {
+    if (content) return content.slice(0, 100);
+    return MEDIA_PREVIEWS[kind] ?? "Xabar";
+  }
+
+  /**
+   * Edit the text of an own message. Media-only messages may add a caption.
+   */
+  public static async editMessage(
+    currentUserId: string,
+    conversationId: string,
+    messageId: string,
+    rawContent: string
+  ): Promise<MessageDTO> {
+    await this.requireParticipant(currentUserId, conversationId);
+
+    const content = (rawContent || "").trim();
+    if (!content) {
+      throw AppError.badRequest("Xabar matni bo'sh bo'lishi mumkin emas");
+    }
+    if (content.length > 4000) {
+      throw AppError.badRequest("Xabar uzunligi 4000 belgidan oshmasligi kerak");
+    }
+
+    const message = await this.findLiveMessage(messageId, conversationId);
+    if (!message) throw AppError.notFound("Xabar topilmadi");
+    if (message.senderId !== currentUserId) {
+      throw AppError.forbidden("Faqat o'z xabaringizni tahrirlashingiz mumkin");
+    }
+
+    const now = new Date();
+    const [updated] = await db
+      .update(messages)
+      .set({ content, editedAt: now, updatedAt: now })
+      .where(eq(messages.id, messageId))
+      .returning();
+
+    const [conversation] = await db
+      .select({ lastMessageId: conversations.lastMessageId })
+      .from(conversations)
+      .where(eq(conversations.id, conversationId))
+      .limit(1);
+
+    if (conversation?.lastMessageId === messageId) {
+      await db
+        .update(conversations)
+        .set({ lastMessageText: this.mediaPreview(updated.messageType as MessageKind, content) })
+        .where(eq(conversations.id, conversationId));
+    }
+
+    const dto = this.toMessageDTO(updated);
+    const participantIds = await this.requireParticipant(currentUserId, conversationId);
+    realtimeHub.emitToUsers(participantIds, {
+      type: "message:updated",
+      data: { conversationId, message: dto },
+    });
+    return dto;
+  }
+
+  /**
+   * Soft-delete an own message and notify every participant.
+   */
+  public static async deleteMessage(
+    currentUserId: string,
+    conversationId: string,
+    messageId: string
+  ): Promise<{ messageId: string; deletedAt: string }> {
+    await this.requireParticipant(currentUserId, conversationId);
+
+    const message = await this.findLiveMessage(messageId, conversationId);
+    if (!message) throw AppError.notFound("Xabar topilmadi");
+    if (message.senderId !== currentUserId) {
+      throw AppError.forbidden("Faqat o'z xabaringizni o'chirishingiz mumkin");
+    }
+
+    const now = new Date();
+    await db
+      .update(messages)
+      .set({ deletedAt: now, content: "", mediaUrls: [], updatedAt: now })
+      .where(eq(messages.id, messageId));
+
+    const [conversation] = await db
+      .select({ lastMessageId: conversations.lastMessageId })
+      .from(conversations)
+      .where(eq(conversations.id, conversationId))
+      .limit(1);
+
+    if (conversation?.lastMessageId === messageId) {
+      await db
+        .update(conversations)
+        .set({ lastMessageText: "Xabar o'chirildi" })
+        .where(eq(conversations.id, conversationId));
+    }
+
+    const participantIds = await this.requireParticipant(currentUserId, conversationId);
+    realtimeHub.emitToUsers(participantIds, {
+      type: "message:deleted",
+      data: { conversationId, messageId, deletedAt: now.toISOString() },
+    });
+
+    return { messageId, deletedAt: now.toISOString() };
+  }
+
+  private static async aggregateReactions(
+    messageId: string,
+    currentUserId: string
+  ): Promise<ReactionSummary[]> {
+    const rows = await db
+      .select({
+        emoji: messageReactions.emoji,
+        userId: messageReactions.userId,
+      })
+      .from(messageReactions)
+      .where(eq(messageReactions.messageId, messageId));
+
+    const grouped = new Map<string, { count: number; mine: boolean }>();
+    for (const row of rows) {
+      const entry = grouped.get(row.emoji) ?? { count: 0, mine: false };
+      entry.count += 1;
+      if (row.userId === currentUserId) entry.mine = true;
+      grouped.set(row.emoji, entry);
+    }
+
+    return [...grouped.entries()]
+      .map(([emoji, value]) => ({ emoji, count: value.count, mine: value.mine }))
+      .sort((a, b) => b.count - a.count || a.emoji.localeCompare(b.emoji));
+  }
+
+  /**
+   * Toggle a reaction. A user keeps at most one reaction per message.
+   */
+  public static async toggleReaction(
+    currentUserId: string,
+    conversationId: string,
+    messageId: string,
+    emoji: string
+  ): Promise<ReactionSummary[]> {
+    await this.requireParticipant(currentUserId, conversationId);
+
+    if (!ALLOWED_REACTION_EMOJIS.includes(emoji)) {
+      throw AppError.badRequest("Bu reaksiyaga ruxsat berilmagan");
+    }
+
+    const message = await this.findLiveMessage(messageId, conversationId);
+    if (!message) throw AppError.notFound("Xabar topilmadi");
+
+    const [existing] = await db
+      .select()
+      .from(messageReactions)
+      .where(
+        and(
+          eq(messageReactions.messageId, messageId),
+          eq(messageReactions.userId, currentUserId)
+        )
+      )
+      .limit(1);
+
+    if (existing && existing.emoji === emoji) {
+      await db
+        .delete(messageReactions)
+        .where(
+          and(
+            eq(messageReactions.messageId, messageId),
+            eq(messageReactions.userId, currentUserId)
+          )
+        );
+    } else if (existing) {
+      await db
+        .update(messageReactions)
+        .set({ emoji })
+        .where(
+          and(
+            eq(messageReactions.messageId, messageId),
+            eq(messageReactions.userId, currentUserId)
+          )
+        );
+    } else {
+      await db
+        .insert(messageReactions)
+        .values({ messageId, userId: currentUserId, emoji })
+        .onConflictDoNothing();
+    }
+
+    const reactions = await this.aggregateReactions(messageId, currentUserId);
+    const participantIds = await this.requireParticipant(currentUserId, conversationId);
+    realtimeHub.emitToUsers(participantIds, {
+      type: "message:reaction",
+      data: {
+        conversationId,
+        messageId,
+        reactions,
+        userId: currentUserId,
+        emoji,
+      },
+    });
+    return reactions;
+  }
+
+  /**
+   * Pin or unpin a message for everyone in the conversation.
+   */
+  public static async setPinnedMessage(
+    currentUserId: string,
+    conversationId: string,
+    messageId: string | null
+  ): Promise<{
+    pinnedMessageId: string | null;
+    pinnedAt: string | null;
+    message: MessageDTO | null;
+  }> {
+    await this.requireParticipant(currentUserId, conversationId);
+
+    let pinnedMessage: MessageDTO | null = null;
+    if (messageId) {
+      const message = await this.findLiveMessage(messageId, conversationId);
+      if (!message) throw AppError.notFound("Xabar topilmadi");
+      pinnedMessage = this.toMessageDTO(message, { isPinned: true });
+    }
+
+    const now = new Date();
+    await db
+      .update(conversations)
+      .set({
+        pinnedMessageId: messageId,
+        pinnedAt: messageId ? now : null,
+        pinnedBy: messageId ? currentUserId : null,
+      })
+      .where(eq(conversations.id, conversationId));
+
+    const participantIds = await this.requireParticipant(currentUserId, conversationId);
+    realtimeHub.emitToUsers(participantIds, {
+      type: "message:pin",
+      data: {
+        conversationId,
+        pinnedMessageId: messageId,
+        pinnedAt: messageId ? now.toISOString() : null,
+        pinnedBy: messageId ? currentUserId : null,
+        message: pinnedMessage,
+      },
+    });
+
+    return {
+      pinnedMessageId: messageId,
+      pinnedAt: messageId ? now.toISOString() : null,
+      message: pinnedMessage,
+    };
+  }
+
+  /**
+   * Forward a message into one or more conversations the caller belongs to.
+   */
+  public static async forwardMessage(
+    currentUserId: string,
+    sourceConversationId: string,
+    messageId: string,
+    targetConversationIds: string[]
+  ): Promise<{ forwarded: number; messages: MessageDTO[] }> {
+    await this.requireParticipant(currentUserId, sourceConversationId);
+
+    const message = await this.findLiveMessage(messageId, sourceConversationId);
+    if (!message) throw AppError.notFound("Xabar topilmadi");
+
+    const targets = [...new Set(targetConversationIds)]
+      .filter((id) => id && id !== sourceConversationId)
+      .slice(0, 5);
+
+    if (targets.length === 0) {
+      throw AppError.badRequest("Yo'naltirish uchun suhbat tanlanmagan");
+    }
+
+    const [senderUser] = await db
+      .select({ id: users.id, name: users.name, handle: users.handle, avatarUrl: users.avatarUrl })
+      .from(users)
+      .where(eq(users.id, currentUserId))
+      .limit(1);
+
+    const forwardedMessages: MessageDTO[] = [];
+
+    for (const targetId of targets) {
+      const participantIds = await this.requireParticipant(currentUserId, targetId);
+
+      const saved = await db.transaction(async (tx) => {
+        const [inserted] = await tx
+          .insert(messages)
+          .values({
+            conversationId: targetId,
+            senderId: currentUserId,
+            content: message.content,
+            messageType: message.messageType,
+            mediaUrls: message.mediaUrls,
+            replyToId: null,
+          })
+          .returning();
+
+        await tx
+          .update(conversations)
+          .set({
+            lastMessageId: inserted.id,
+            lastMessageText: this.mediaPreview(
+              inserted.messageType as MessageKind,
+              inserted.content
+            ),
+            lastMessageSenderId: currentUserId,
+            lastMessageAt: inserted.createdAt,
+            updatedAt: new Date(),
+          })
+          .where(eq(conversations.id, targetId));
+
+        await tx
+          .update(conversationParticipants)
+          .set({ lastReadMessageId: inserted.id, lastReadAt: inserted.createdAt })
+          .where(
+            and(
+              eq(conversationParticipants.conversationId, targetId),
+              eq(conversationParticipants.userId, currentUserId)
+            )
+          );
+
+        return inserted;
+      });
+
+      const dto = this.toMessageDTO(saved);
+      forwardedMessages.push(dto);
+
+      realtimeHub.emitToUsers(participantIds, {
+        type: "message:new",
+        data: {
+          conversationId: targetId,
+          message: dto,
+          sender: senderUser || { id: currentUserId, name: "Foydalanuvchi", handle: "" },
+          forwarded: true,
+        },
+      });
+    }
+
+    return { forwarded: forwardedMessages.length, messages: forwardedMessages };
+  }
+
+  /**
+   * Full-text (case-insensitive substring) search inside one conversation.
+   */
+  public static async searchMessages(
+    currentUserId: string,
+    conversationId: string,
+    query: string,
+    limit: number = 30
+  ): Promise<MessageDTO[]> {
+    await this.requireParticipant(currentUserId, conversationId);
+
+    const clean = (query || "").trim();
+    if (clean.length < 2) return [];
+
+    const safeLimit = Math.min(Math.max(limit, 1), 50);
+    const pattern = `%${clean.replace(/[\\%_]/g, "\\$&")}%`;
+
+    const rows = await db
+      .select()
+      .from(messages)
+      .where(
+        and(
+          eq(messages.conversationId, conversationId),
+          sql`${messages.deletedAt} IS NULL`,
+          sql`${messages.content} ILIKE ${pattern}`
+        )
+      )
+      .orderBy(desc(messages.createdAt))
+      .limit(safeLimit);
+
+    return rows.map((row) => this.toMessageDTO(row));
   }
 
   /**

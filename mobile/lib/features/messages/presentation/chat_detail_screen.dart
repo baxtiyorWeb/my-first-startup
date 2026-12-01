@@ -1,6 +1,10 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../../core/network/upload_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/date_formatter.dart';
@@ -47,6 +51,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   int _cachedMessageCount = -1;
   String? _cachedLastMessageId;
   List<_ChatItem> _cachedChatItems = const [];
+
+  DirectMessage? _replyTo;
+  DirectMessage? _editing;
+  bool _sendingMedia = false;
+  bool _searchMode = false;
+  bool _searching = false;
+  List<DirectMessage> _searchResults = const [];
+  final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
 
   /// Message bookkeeping so a new message can pull the list down only when the
   /// reader is already looking at the newest one.
@@ -104,9 +117,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _searchDebounce?.cancel();
+    _searchController.dispose();
     _scrollController.removeListener(_onScroll);
     widget.controller.removeListener(_onControllerChanged);
     WidgetsBinding.instance.removeObserver(this);
+    widget.controller.stopTyping(widget.conversation.id);
     if (widget.controller.activeConversationId == widget.conversation.id) {
       widget.controller.setActiveConversation(null);
     }
@@ -135,6 +151,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     final shouldShow = !_isNearBottom;
     if (shouldShow != _showJumpToLatest.value) {
       _showJumpToLatest.value = shouldShow;
+    }
+
+    // The list is reversed: reaching maxScrollExtent means the oldest message
+    // is visible, so load the next page lazily.
+    if (_scrollController.position.pixels >=
+        _scrollController.position.maxScrollExtent - 160) {
+      widget.controller.loadMoreMessages(widget.conversation.id);
     }
   }
 
@@ -198,22 +221,161 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   Future<void> _send() async {
     final text = _textController.text.trim();
     if (text.isEmpty) return;
-    _textController.clear();
     _inputFocus.requestFocus();
 
+    final editing = _editing;
+    if (editing != null) {
+      final ok = await widget.controller.editMessage(
+        widget.conversation.id,
+        editing.id,
+        text,
+      );
+      if (!mounted) return;
+      if (ok) {
+        _textController.clear();
+        setState(() => _editing = null);
+      } else {
+        _showError(widget.controller.lastSendError ?? 'Xabar tahrirlanmadi');
+      }
+      return;
+    }
+
+    final replyTo = _replyTo;
+    _textController.clear();
     final sent = await widget.controller.sendMessage(
       widget.conversation.id,
       text,
+      replyToId: replyTo?.id,
     );
-    if (sent || !mounted) return;
+    if (!mounted) return;
+    if (sent) {
+      setState(() => _replyTo = null);
+      return;
+    }
 
     // The bubble stays on screen as retryable; tell the user why it stalled.
+    _showError(widget.controller.lastSendError ?? 'Xabar yuborilmadi');
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(widget.controller.lastSendError ?? 'Xabar yuborilmadi'),
-        behavior: SnackBarBehavior.floating,
+      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+    );
+  }
+
+  void _startReply(DirectMessage message) {
+    setState(() {
+      _editing = null;
+      _replyTo = message;
+    });
+    _inputFocus.requestFocus();
+  }
+
+  void _startEdit(DirectMessage message) {
+    setState(() {
+      _replyTo = null;
+      _editing = message;
+    });
+    _textController.text = message.text;
+    _textController.selection = TextSelection.collapsed(
+      offset: _textController.text.length,
+    );
+    _inputFocus.requestFocus();
+  }
+
+  void _cancelComposerContext() {
+    setState(() {
+      _replyTo = null;
+      if (_editing != null) {
+        _editing = null;
+        _textController.clear();
+      }
+    });
+  }
+
+  Future<void> _pickAttachment() async {
+    if (_sendingMedia) return;
+
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Theme.of(context).brightness == Brightness.dark
+          ? AppColors.surfaceDarkElevated
+          : AppColors.surfaceLight,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Rasm yuborish'),
+              onTap: () => Navigator.pop(ctx, 'image'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.videocam_outlined),
+              title: const Text('Video yuborish'),
+              onTap: () => Navigator.pop(ctx, 'video'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
       ),
     );
+
+    if (choice == null || !mounted) return;
+
+    final picker = ImagePicker();
+    XFile? file;
+    try {
+      file = choice == 'image'
+          ? await picker.pickImage(
+              source: ImageSource.gallery,
+              imageQuality: 85,
+              maxWidth: 1920,
+            )
+          : await picker.pickVideo(
+              source: ImageSource.gallery,
+              maxDuration: const Duration(minutes: 3),
+            );
+    } catch (e) {
+      _showError('Fayl tanlanmadi: $e');
+      return;
+    }
+    if (file == null || !mounted) return;
+
+    setState(() => _sendingMedia = true);
+    try {
+      final uploader = UploadServiceImpl(
+        apiClient: widget.controller.repository?.apiClient,
+      );
+      final result = choice == 'image'
+          ? await uploader.uploadImage(file, folder: 'messages')
+          : await uploader.uploadVideo(file, folder: 'messages');
+
+      if (!mounted) return;
+      final sent = await widget.controller.sendMessage(
+        widget.conversation.id,
+        '',
+        messageType: choice == 'image' ? 'image' : 'video',
+        mediaUrls: [result.url],
+        replyToId: _replyTo?.id,
+      );
+      if (!mounted) return;
+      if (sent) {
+        setState(() => _replyTo = null);
+      } else {
+        _showError(widget.controller.lastSendError ?? 'Media yuborilmadi');
+      }
+    } on UploadException catch (e) {
+      _showError(e.message);
+    } catch (e) {
+      _showError('Faylni yuklab bo‘lmadi: $e');
+    } finally {
+      if (mounted) setState(() => _sendingMedia = false);
+    }
   }
 
   // ----------------------------------------------------------------- build
@@ -227,7 +389,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       resizeToAvoidBottomInset: false,
       appBar: AppBar(
         titleSpacing: 0,
-        title: ListenableBuilder(
+        title: _searchMode
+            ? _buildSearchField(isDark)
+            : ListenableBuilder(
           listenable: _headerListenable,
           builder: (context, _) {
             final conversation = widget.controller
@@ -237,7 +401,20 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           },
         ),
         actions: [
-          PopupMenuButton<String>(
+          if (_searchMode)
+            IconButton(
+              icon: const Icon(Icons.close_rounded, size: 20),
+              tooltip: 'Qidiruvni yopish',
+              onPressed: _closeSearch,
+            )
+          else
+            IconButton(
+              icon: const Icon(Icons.search_rounded, size: 20),
+              tooltip: 'Suhbatda qidirish',
+              onPressed: () => setState(() => _searchMode = true),
+            ),
+          if (!_searchMode)
+            PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert_rounded, size: 20),
             tooltip: 'Boshqa amallar',
             onSelected: (value) {
@@ -279,8 +456,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
             color: isDark ? AppColors.borderDark : AppColors.borderLight,
             height: 1,
           ),
+          if (!_searchMode) _buildPinnedBanner(isDark),
           Expanded(
-            child: RepaintBoundary(
+            child: _searchMode
+                ? _buildSearchResults(isDark)
+                : RepaintBoundary(
               child: ListenableBuilder(
                 listenable: _messagesListenable,
                 builder: (context, _) {
@@ -294,6 +474,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                   }
 
                   final items = _itemsFor(messages);
+                  final hasMore = widget.controller
+                      .hasMoreMessages(widget.conversation.id);
                   return Stack(
                     children: [
                       ListView.builder(
@@ -306,8 +488,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                           parent: AlwaysScrollableScrollPhysics(),
                         ),
                         addAutomaticKeepAlives: false,
-                        itemCount: items.length,
+                        itemCount: items.length + (hasMore ? 1 : 0),
                         itemBuilder: (context, index) {
+                          if (index == items.length) {
+                            return const _HistoryLoader();
+                          }
                           final item = items[items.length - 1 - index];
                           return switch (item) {
                             _DayItem(:final day) =>
@@ -392,9 +577,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 _TypingLabel(color: AppColors.accent(isDark))
               else
                 Text(
-                  conversation.isOnline
-                      ? 'Onlayn'
-                      : conversation.peer.formattedHandle,
+                  _presenceLabel(conversation),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 11, color: subtitleColor),
@@ -448,6 +631,79 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
     );
   }
 
+  String _presenceLabel(Conversation conversation) {
+    if (conversation.isOnline) return 'Onlayn';
+    final lastSeen = conversation.lastSeenAt;
+    if (lastSeen == null) return conversation.peer.formattedHandle;
+    return 'Oxirgi marta ${DateFormatter.formatRelative(lastSeen)}';
+  }
+
+  Widget _buildComposerContext(bool isDark, {required bool editing}) {
+    final message = editing ? _editing : _replyTo;
+    if (message == null) return const SizedBox.shrink();
+
+    final isMine = widget.controller.isMine(message);
+    final label = editing
+        ? 'Xabarni tahrirlash'
+        : (isMine ? 'O‘zingizga javob' : widget.conversation.peer.name);
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
+      decoration: BoxDecoration(
+        color: AppColors.inputSurface(isDark),
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+        border: Border(
+          left: BorderSide(color: AppColors.accent(isDark), width: 3),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            editing ? Icons.edit_outlined : Icons.reply_rounded,
+            size: 16,
+            color: AppColors.accent(isDark),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.accent(isDark),
+                  ),
+                ),
+                Text(
+                  message.previewText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: isDark
+                        ? AppColors.textSecondaryDark
+                        : AppColors.textSecondaryLight,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            onPressed: _cancelComposerContext,
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.close_rounded, size: 16),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildComposer(bool isDark) {
     final fieldFill = AppColors.inputSurface(isDark);
 
@@ -462,9 +718,41 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
           ),
         ),
       ),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_editing != null) _buildComposerContext(isDark, editing: true),
+          if (_replyTo != null) _buildComposerContext(isDark, editing: false),
+          Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
+          IconButton(
+            onPressed: _sendingMedia ? null : _pickAttachment,
+            tooltip: 'Rasm yoki video',
+            style: IconButton.styleFrom(
+              backgroundColor: fieldFill,
+              shape: const CircleBorder(),
+              padding: const EdgeInsets.all(9),
+              minimumSize: const Size(40, 40),
+            ),
+            icon: _sendingMedia
+                ? SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.accent(isDark),
+                    ),
+                  )
+                : Icon(
+                    Icons.add_rounded,
+                    size: 22,
+                    color: isDark
+                        ? AppColors.textSecondaryDark
+                        : AppColors.textSecondaryLight,
+                  ),
+          ),
+          const SizedBox(width: 6),
           Expanded(
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -493,6 +781,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                   contentPadding: EdgeInsets.symmetric(vertical: 11),
                 ),
                 textInputAction: TextInputAction.send,
+                onChanged: (value) {
+                  if (value.trim().isNotEmpty) {
+                    widget.controller.notifyTyping(widget.conversation.id);
+                  }
+                },
                 onSubmitted: (_) => _send(),
               ),
             ),
@@ -528,6 +821,673 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
             },
           ),
         ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------------ search
+
+  Widget _buildSearchField(bool isDark) {
+    return TextField(
+      controller: _searchController,
+      autofocus: true,
+      onChanged: _onSearchChanged,
+      textInputAction: TextInputAction.search,
+      style: TextStyle(
+        fontSize: 14,
+        color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
+      ),
+      decoration: InputDecoration(
+        hintText: 'Suhbatda qidirish...',
+        border: InputBorder.none,
+        hintStyle: TextStyle(
+          fontSize: 14,
+          color: isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
+        ),
+      ),
+    );
+  }
+
+  void _closeSearch() {
+    _searchDebounce?.cancel();
+    _searchController.clear();
+    setState(() {
+      _searchMode = false;
+      _searching = false;
+      _searchResults = const [];
+    });
+  }
+
+  void _onSearchChanged(String raw) {
+    _searchDebounce?.cancel();
+    final query = raw.trim();
+    if (query.length < 2) {
+      setState(() {
+        _searching = false;
+        _searchResults = const [];
+      });
+      return;
+    }
+
+    setState(() => _searching = true);
+    _searchDebounce = Timer(const Duration(milliseconds: 320), () async {
+      final results = await widget.controller.searchMessages(
+        widget.conversation.id,
+        query,
+      );
+      if (!mounted || !_searchMode) return;
+      setState(() {
+        _searchResults = results;
+        _searching = false;
+      });
+    });
+  }
+
+  Widget _buildSearchResults(bool isDark) {
+    if (_searching) {
+      return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+    }
+    if (_searchResults.isEmpty) {
+      return Center(
+        child: Text(
+          _searchController.text.trim().length < 2
+              ? 'Kamida 2 ta belgi kiriting'
+              : 'Hech narsa topilmadi',
+          style: TextStyle(
+            fontSize: 12.5,
+            color: isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
+          ),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      itemCount: _searchResults.length,
+      separatorBuilder: (_, _) => Divider(
+        height: 1,
+        color: isDark ? AppColors.borderDark : AppColors.borderLight,
+      ),
+      itemBuilder: (context, index) {
+        final message = _searchResults[index];
+        final mine = widget.controller.isMine(message);
+        return ListTile(
+          dense: true,
+          onTap: () => _openMessageActions(message),
+          leading: Icon(
+            Icons.chat_bubble_outline_rounded,
+            size: 18,
+            color: AppColors.accent(isDark),
+          ),
+          title: Text(
+            message.previewText,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              color: isDark
+                  ? AppColors.textPrimaryDark
+                  : AppColors.textPrimaryLight,
+            ),
+          ),
+          subtitle: Text(
+            '${mine ? 'Siz' : widget.conversation.peer.name} · ${DateFormatter.formatRelative(message.createdAt)}',
+            style: TextStyle(
+              fontSize: 11,
+              color: isDark
+                  ? AppColors.textMutedDark
+                  : AppColors.textMutedLight,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  // -------------------------------------------------------------------- pin
+
+  Widget _buildPinnedBanner(bool isDark) {
+    final pinned = widget.controller.pinnedMessageFor(widget.conversation.id);
+    if (pinned == null) return const SizedBox.shrink();
+
+    return Material(
+      color: AppColors.inputSurface(isDark),
+      child: InkWell(
+        onTap: () => _openMessageActions(pinned),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
+          child: Row(
+            children: [
+              Icon(
+                Icons.push_pin_rounded,
+                size: 15,
+                color: AppColors.accent(isDark),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Qadalgan xabar',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.accent(isDark),
+                      ),
+                    ),
+                    Text(
+                      pinned.previewText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isDark
+                            ? AppColors.textSecondaryDark
+                            : AppColors.textSecondaryLight,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: 'Qadashdan olish',
+                onPressed: () => widget.controller.pinMessage(
+                  widget.conversation.id,
+                  pinned,
+                  pinned: false,
+                ),
+                icon: const Icon(Icons.close_rounded, size: 16),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ----------------------------------------------------------------- actions
+
+  Future<void> _openMessageActions(DirectMessage message) async {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isMine = widget.controller.isMine(message);
+    final hasText = message.text.trim().isNotEmpty;
+
+    final result = await showModalBottomSheet<_MessageAction>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => SafeArea(
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+          padding: const EdgeInsets.fromLTRB(10, 12, 10, 6),
+          decoration: BoxDecoration(
+            color: isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLight,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: isDark ? AppColors.borderDark : AppColors.borderLight,
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  for (final emoji in const ['👍', '❤️', '😂', '😮', '😢', '🔥'])
+                    Expanded(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () => Navigator.pop(
+                          sheetContext,
+                          _MessageAction(emoji: emoji),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Text(
+                            emoji,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 22),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Divider(
+                height: 1,
+                color: isDark ? AppColors.borderDark : AppColors.borderLight,
+              ),
+              _actionTile(
+                sheetContext,
+                Icons.reply_rounded,
+                'Javob berish',
+                () => Navigator.pop(
+                  sheetContext,
+                  const _MessageAction(action: 'reply'),
+                ),
+              ),
+              if (hasText)
+                _actionTile(
+                  sheetContext,
+                  Icons.copy_rounded,
+                  'Nusxa olish',
+                  () => Navigator.pop(
+                    sheetContext,
+                    const _MessageAction(action: 'copy'),
+                  ),
+                ),
+              if (isMine && hasText)
+                _actionTile(
+                  sheetContext,
+                  Icons.edit_outlined,
+                  'Tahrirlash',
+                  () => Navigator.pop(
+                    sheetContext,
+                    const _MessageAction(action: 'edit'),
+                  ),
+                ),
+              _actionTile(
+                sheetContext,
+                Icons.forward_rounded,
+                'Yo‘naltirish',
+                () => Navigator.pop(
+                  sheetContext,
+                  const _MessageAction(action: 'forward'),
+                ),
+              ),
+              _actionTile(
+                sheetContext,
+                message.isPinned
+                    ? Icons.push_pin_outlined
+                    : Icons.push_pin_rounded,
+                message.isPinned ? 'Qadashdan olish' : 'Qadash',
+                () => Navigator.pop(
+                  sheetContext,
+                  _MessageAction(action: message.isPinned ? 'unpin' : 'pin'),
+                ),
+              ),
+              if (isMine)
+                _actionTile(
+                  sheetContext,
+                  Icons.delete_outline_rounded,
+                  'O‘chirish',
+                  () => Navigator.pop(
+                    sheetContext,
+                    const _MessageAction(action: 'delete'),
+                  ),
+                  danger: true,
+                ),
+              if (!isMine)
+                _actionTile(
+                  sheetContext,
+                  Icons.flag_outlined,
+                  'Shikoyat qilish',
+                  () => Navigator.pop(
+                    sheetContext,
+                    const _MessageAction(action: 'report'),
+                  ),
+                  danger: true,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (result == null || !mounted) return;
+
+    if (result.emoji != null) {
+      await widget.controller.toggleReaction(
+        widget.conversation.id,
+        message.id,
+        result.emoji!,
+      );
+      return;
+    }
+
+    switch (result.action) {
+      case 'reply':
+        _startReply(message);
+        break;
+      case 'copy':
+        await Clipboard.setData(ClipboardData(text: message.text));
+        _showSnack('Nusxa olindi');
+        break;
+      case 'edit':
+        _startEdit(message);
+        break;
+      case 'forward':
+        await _pickForwardTarget(message);
+        break;
+      case 'pin':
+      case 'unpin':
+        final ok = await widget.controller.pinMessage(
+          widget.conversation.id,
+          message,
+          pinned: result.action == 'pin',
+        );
+        if (!ok) {
+          _showSnack(widget.controller.lastSendError ?? 'Qadab bo‘lmadi');
+        }
+        break;
+      case 'delete':
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Xabarni o‘chirish?'),
+            content: const Text('Bu amalni ortga qaytarib bo‘lmaydi.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Bekor qilish'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+                child: const Text('O‘chirish'),
+              ),
+            ],
+          ),
+        );
+        if (confirmed == true) {
+          final ok = await widget.controller.deleteMessage(
+            widget.conversation.id,
+            message.id,
+          );
+          if (!ok) {
+            _showSnack(widget.controller.lastSendError ?? 'O‘chirib bo‘lmadi');
+          }
+        }
+        break;
+      case 'report':
+        ReportBottomSheet.show(
+          context,
+          targetId: message.id,
+          targetType: 'message',
+          authorName: widget.conversation.peer.name,
+          snippet: message.previewText,
+          apiClient: widget.controller.repository?.apiClient,
+        );
+        break;
+    }
+  }
+
+  Widget _actionTile(
+    BuildContext sheetContext,
+    IconData icon,
+    String label,
+    VoidCallback onTap, {
+    bool danger = false,
+  }) {
+    final color = danger ? AppColors.danger : null;
+    return ListTile(
+      dense: true,
+      onTap: onTap,
+      leading: Icon(icon, size: 19, color: color),
+      title: Text(
+        label,
+        style: TextStyle(fontSize: 13.5, color: color),
+      ),
+    );
+  }
+
+  Future<void> _pickForwardTarget(DirectMessage message) async {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final targets = widget.controller.conversations
+        .where((c) => c.id != widget.conversation.id)
+        .toList();
+
+    if (targets.isEmpty) {
+      _showSnack('Yo‘naltirish uchun boshqa suhbat yo‘q');
+      return;
+    }
+
+    final target = await showModalBottomSheet<Conversation>(
+      context: context,
+      backgroundColor: isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLight,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Qayerga yo‘naltirish?',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: isDark
+                        ? AppColors.textPrimaryDark
+                        : AppColors.textPrimaryLight,
+                  ),
+                ),
+              ),
+            ),
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: targets.length,
+                itemBuilder: (_, index) {
+                  final conv = targets[index];
+                  return ListTile(
+                    leading: AppAvatar(
+                      name: conv.peer.name,
+                      imageUrl: conv.peer.avatarUrl,
+                      size: 36,
+                    ),
+                    title: Text(conv.peer.name, style: const TextStyle(fontSize: 13.5)),
+                    subtitle: Text(
+                      conv.peer.formattedHandle,
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    onTap: () => Navigator.pop(ctx, conv),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+
+    if (target == null || !mounted) return;
+    final count = await widget.controller.forwardMessage(
+      widget.conversation.id,
+      message.id,
+      [target.id],
+    );
+    if (!mounted) return;
+    _showSnack(
+      count > 0
+          ? '${target.peer.name}ga yo‘naltirildi'
+          : (widget.controller.lastSendError ?? 'Yo‘naltirib bo‘lmadi'),
+    );
+  }
+
+  void _showSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+    );
+  }
+
+  Future<void> _openMediaUrl(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return;
+    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!opened) _showSnack('Havolani ochib bo‘lmadi');
+  }
+
+  // ------------------------------------------------------------- media/reply
+
+  Widget _buildReplyQuote(MessageReply reply, bool isMe, bool isDark) {
+    final accent = isMe ? Colors.white : AppColors.accent(isDark);
+    final fill = isMe
+        ? Colors.black.withAlpha(28)
+        : AppColors.inputSurface(isDark);
+    final name = reply.senderId == widget.conversation.peer.id
+        ? widget.conversation.peer.name
+        : 'Siz';
+
+    return GestureDetector(
+      onTap: () {},
+      child: Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.fromLTRB(8, 5, 8, 5),
+        decoration: BoxDecoration(
+          color: fill,
+          borderRadius: BorderRadius.circular(9),
+          border: Border(left: BorderSide(color: accent, width: 3)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: accent,
+              ),
+            ),
+            Text(
+              reply.preview,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                color: isMe
+                    ? Colors.white.withAlpha(220)
+                    : (isDark
+                        ? AppColors.textSecondaryDark
+                        : AppColors.textSecondaryLight),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildImageContent(DirectMessage msg, bool isDark) {
+    final url = msg.mediaUrls.first;
+    return GestureDetector(
+      onTap: () => _openMediaUrl(url),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: Image.network(
+          url,
+          width: 230,
+          height: 180,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => Container(
+            width: 230,
+            height: 180,
+            color: AppColors.inputSurface(isDark),
+            alignment: Alignment.center,
+            child: const Icon(Icons.broken_image_outlined, size: 28),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVideoContent(DirectMessage msg, bool isMe, bool isDark) {
+    return GestureDetector(
+      onTap: () => _openMediaUrl(msg.mediaUrls.first),
+      child: Container(
+        width: 230,
+        height: 140,
+        decoration: BoxDecoration(
+          color: Colors.black.withAlpha(60),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Center(
+          child: Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: Colors.black.withAlpha(90),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 26),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAudioContent(DirectMessage msg, bool isMe, bool isDark) {
+    final color = isMe
+        ? Colors.white
+        : (isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight);
+    return GestureDetector(
+      onTap: () => _openMediaUrl(msg.mediaUrls.first),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.play_circle_fill_rounded, size: 30, color: color),
+          const SizedBox(width: 8),
+          Text(
+            'Ovozli xabar',
+            style: TextStyle(fontSize: 13, color: color),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReactionChip(
+    DirectMessage msg,
+    MessageReaction reaction,
+    bool isDark,
+  ) {
+    final mine = reaction.mine;
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: () => widget.controller.toggleReaction(
+        widget.conversation.id,
+        msg.id,
+        reaction.emoji,
+      ),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        decoration: BoxDecoration(
+          color: mine
+              ? AppColors.accent(isDark).withAlpha(36)
+              : AppColors.inputSurface(isDark),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: mine
+                ? AppColors.accent(isDark).withAlpha(120)
+                : (isDark ? AppColors.borderDark : AppColors.borderLight),
+          ),
+        ),
+        child: Text(
+          '${reaction.emoji} ${reaction.count}',
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: mine ? FontWeight.w700 : FontWeight.w500,
+            color: isDark
+                ? AppColors.textPrimaryDark
+                : AppColors.textPrimaryLight,
+          ),
+        ),
       ),
     );
   }
@@ -612,88 +1572,163 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                     msg.id,
                   )
               : null,
-          onLongPress: (!isMe && !msg.isPending && !msg.isFailed)
-              ? () {
-                  final conversation = widget.controller
-                          .conversationById(widget.conversation.id) ??
-                      widget.conversation;
-                  ReportBottomSheet.show(
-                    context,
-                    targetId: msg.id,
-                    targetType: 'message',
-                    authorName: conversation.peer.name,
-                    snippet: msg.text,
-                    apiClient: widget.controller.repository?.apiClient,
-                  );
-                }
-              : null,
-          child: Container(
-            constraints: BoxConstraints(maxWidth: maxWidth),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.only(
-                topLeft: const Radius.circular(18),
-                topRight: const Radius.circular(18),
-                bottomLeft: isMe ? const Radius.circular(18) : radius,
-                bottomRight: isMe ? radius : const Radius.circular(18),
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  msg.text,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    height: 1.4,
-                    color: textColor,
+          onDoubleTap: (msg.isPending || msg.isFailed)
+              ? null
+              : () => widget.controller.toggleReaction(
+                    widget.conversation.id,
+                    msg.id,
+                    '❤️',
+                  ),
+          onLongPress: (msg.isPending || msg.isFailed)
+              ? null
+              : () => _openMessageActions(msg),
+          child: Column(
+            crossAxisAlignment:
+                isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+            children: [
+              Container(
+                constraints: BoxConstraints(maxWidth: maxWidth),
+                padding: EdgeInsets.symmetric(
+                  horizontal: msg.isImage || msg.isVideo ? 4 : 14,
+                  vertical: msg.isImage || msg.isVideo ? 4 : 10,
+                ),
+                decoration: BoxDecoration(
+                  color: bg,
+                  borderRadius: BorderRadius.only(
+                    topLeft: const Radius.circular(18),
+                    topRight: const Radius.circular(18),
+                    bottomLeft: isMe ? const Radius.circular(18) : radius,
+                    bottomRight: isMe ? radius : const Radius.circular(18),
                   ),
                 ),
-                if (showMeta) ...[
-                  const SizedBox(height: 3),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (isMe && msg.isFailed) ...[
-                        const Icon(
-                          Icons.error_outline_rounded,
-                          size: 12,
-                          color: AppColors.onPrimary,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (msg.replyTo != null)
+                      _buildReplyQuote(msg.replyTo!, isMe, isDark),
+                    if (msg.isImage) _buildImageContent(msg, isDark),
+                    if (msg.isVideo) _buildVideoContent(msg, isMe, isDark),
+                    if (msg.isAudio) _buildAudioContent(msg, isMe, isDark),
+                    if (msg.text.trim().isNotEmpty)
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          msg.isImage || msg.isVideo ? 10 : 0,
+                          msg.isImage || msg.isVideo ? 6 : 0,
+                          msg.isImage || msg.isVideo ? 10 : 0,
+                          0,
                         ),
-                        const SizedBox(width: 3),
-                        const Text(
-                          'Qayta yuborish',
+                        child: Text(
+                          msg.text,
                           style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.onPrimary,
+                            fontSize: 13.5,
+                            height: 1.4,
+                            color: textColor,
                           ),
                         ),
-                        const SizedBox(width: 6),
-                      ],
-                      Text(
-                        DateFormatter.formatRelative(msg.createdAt),
-                        style: TextStyle(fontSize: 10, color: metaColor),
                       ),
-                      if (isMe && !msg.isFailed) ...[
-                        const SizedBox(width: 4),
-                        Icon(
-                          msg.isPending
-                              ? Icons.schedule_rounded
-                              : (msg.isRead
-                                  ? Icons.done_all_rounded
-                                  : Icons.check_rounded),
-                          size: 13,
-                          color: metaColor,
+                    if (msg.isEdited)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2, right: 2),
+                        child: Text(
+                          'tahrirlangan',
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontStyle: FontStyle.italic,
+                            color: metaColor,
+                          ),
                         ),
-                      ],
+                      ),
+                    if (showMeta) ...[
+                      const SizedBox(height: 3),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (isMe && msg.isFailed) ...[
+                            const Icon(
+                              Icons.error_outline_rounded,
+                              size: 12,
+                              color: AppColors.onPrimary,
+                            ),
+                            const SizedBox(width: 3),
+                            const Text(
+                              'Qayta yuborish',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.onPrimary,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          if (msg.isPinned) ...[
+                            Icon(
+                              Icons.push_pin_rounded,
+                              size: 11,
+                              color: metaColor,
+                            ),
+                            const SizedBox(width: 3),
+                          ],
+                          Text(
+                            DateFormatter.formatRelative(msg.createdAt),
+                            style: TextStyle(fontSize: 10, color: metaColor),
+                          ),
+                          if (isMe && !msg.isFailed) ...[
+                            const SizedBox(width: 4),
+                            Icon(
+                              msg.isPending
+                                  ? Icons.schedule_rounded
+                                  : (msg.isRead
+                                      ? Icons.done_all_rounded
+                                      : Icons.check_rounded),
+                              size: 13,
+                              color: metaColor,
+                            ),
+                          ],
+                        ],
+                      ),
                     ],
+                  ],
+                ),
+              ),
+              if (msg.hasReactions)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    children: msg.reactions
+                        .map((reaction) =>
+                            _buildReactionChip(msg, reaction, isDark))
+                        .toList(),
                   ),
-                ],
-              ],
-            ),
+                ),
+            ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MessageAction {
+  final String? emoji;
+  final String? action;
+
+  const _MessageAction({this.emoji, this.action});
+}
+
+class _HistoryLoader extends StatelessWidget {
+  const _HistoryLoader();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Padding(
+      padding: EdgeInsets.symmetric(vertical: 14),
+      child: Center(
+        child: SizedBox(
+          width: 16,
+          height: 16,
+          child: CircularProgressIndicator(strokeWidth: 2),
         ),
       ),
     );

@@ -250,7 +250,7 @@ class _ConversationTile extends StatelessWidget {
     final preview = isTyping
         ? 'yozmoqda...'
         : (conversation.lastMessageText.isNotEmpty
-            ? conversation.lastMessageText
+            ? '${conversation.isLastMessageFromMe ? 'Siz: ' : ''}${conversation.lastMessageText}'
             : peer.formattedHandle);
 
     return InkWell(

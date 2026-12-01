@@ -443,6 +443,9 @@ export const conversations = pgTable(
     lastMessageText: text("last_message_text"),
     lastMessageSenderId: uuid("last_message_sender_id"),
     lastMessageAt: timestamp("last_message_at", { withTimezone: true }).defaultNow().notNull(),
+    pinnedMessageId: uuid("pinned_message_id"),
+    pinnedAt: timestamp("pinned_at", { withTimezone: true }),
+    pinnedBy: uuid("pinned_by"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
@@ -491,6 +494,7 @@ export const messages = pgTable(
     mediaUrls: jsonb("media_urls").$type<string[]>().default([]).notNull(),
     clientMessageId: varchar("client_message_id", { length: 64 }),
     replyToId: uuid("reply_to_id"),
+    editedAt: timestamp("edited_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
@@ -499,6 +503,59 @@ export const messages = pgTable(
     index("idx_messages_conv_created").on(table.conversationId, table.createdAt),
     index("idx_messages_sender").on(table.senderId),
     uniqueIndex("idx_messages_client_msg_id").on(table.conversationId, table.senderId, table.clientMessageId),
+  ]
+);
+
+// 16.1 Message Reactions (one reaction per user per message)
+export const messageReactions = pgTable(
+  "message_reactions",
+  {
+    messageId: uuid("message_id")
+      .notNull()
+      .references(() => messages.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    emoji: varchar("emoji", { length: 16 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.messageId, table.userId] }),
+    index("idx_message_reactions_message").on(table.messageId),
+  ]
+);
+
+// 16.2 Calls (1-to-1 audio/video sessions, authoritative lifecycle)
+export const calls = pgTable(
+  "calls",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    callerId: uuid("caller_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    calleeId: uuid("callee_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    callType: varchar("call_type", { length: 10 }).notNull(), // 'audio' | 'video'
+    status: varchar("status", { length: 16 }).default("ringing").notNull(),
+    roomName: varchar("room_name", { length: 80 }).notNull(),
+    endedReason: varchar("ended_reason", { length: 32 }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }).defaultNow().notNull(),
+    answeredAt: timestamp("answered_at", { withTimezone: true }),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_calls_room_name").on(table.roomName),
+    index("idx_calls_caller_status").on(table.callerId, table.status),
+    index("idx_calls_callee_status").on(table.calleeId, table.status),
+    index("idx_calls_created_at").on(table.createdAt),
+    index("idx_calls_expires").on(table.status, table.expiresAt),
   ]
 );
 

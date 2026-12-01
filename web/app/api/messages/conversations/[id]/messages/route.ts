@@ -17,7 +17,10 @@ const SendMessageSchema = z.object({
   content: z.string().max(4000).optional().default(""),
   clientMessageId: z.string().max(64).optional(),
   replyToId: z.string().uuid("Noto‘g‘ri replyToId").optional().nullable(),
-  messageType: z.enum(["text", "image"]).optional().default("text"),
+  messageType: z
+    .enum(["text", "image", "audio", "video", "file"])
+    .optional()
+    .default("text"),
   mediaUrls: z
     .array(
       z

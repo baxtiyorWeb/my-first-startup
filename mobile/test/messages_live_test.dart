@@ -91,6 +91,9 @@ class FakeMessagesRepository implements MessagesRepository {
     String conversationId,
     String content, {
     String? clientMessageId,
+    String? replyToId,
+    String messageType = 'text',
+    List<String> mediaUrls = const [],
   }) async {
     if (sendGate != null) return sendGate!.future;
     if (failSend) throw Exception('Tarmoq uzildi');
@@ -110,6 +113,56 @@ class FakeMessagesRepository implements MessagesRepository {
 
   @override
   Future<void> markRead(String conversationId, {String? messageId}) async {}
+
+  @override
+  Future<void> setTyping(String conversationId, bool isTyping) async {}
+
+  @override
+  Future<DirectMessage> editMessage(
+    String conversationId,
+    String messageId,
+    String content,
+  ) async {
+    final idx = stored.indexWhere((m) => m.id == messageId);
+    if (idx < 0) throw Exception('Xabar topilmadi');
+    stored[idx] = stored[idx].applyEdit(text: content);
+    return stored[idx];
+  }
+
+  @override
+  Future<void> deleteMessage(String conversationId, String messageId) async {
+    stored.removeWhere((m) => m.id == messageId);
+  }
+
+  @override
+  Future<List<MessageReaction>> toggleReaction(
+    String conversationId,
+    String messageId,
+    String emoji,
+  ) async =>
+      const [];
+
+  @override
+  Future<void> pinMessage(
+    String conversationId,
+    String messageId, {
+    required bool pinned,
+  }) async {}
+
+  @override
+  Future<int> forwardMessage(
+    String conversationId,
+    String messageId,
+    List<String> targetConversationIds,
+  ) async =>
+      0;
+
+  @override
+  Future<List<DirectMessage>> searchMessages(
+    String conversationId,
+    String query,
+  ) async =>
+      stored.where((m) => m.text.contains(query)).toList();
 }
 
 void main() {
@@ -211,7 +264,8 @@ void main() {
         },
       });
 
-      expect(controller.totalUnreadCount, 1);
+      // The open chat acknowledges the message immediately, so the badge clears.
+      expect(controller.totalUnreadCount, 0);
       expect(controller.messagesFor('c1'), hasLength(2));
       controller.dispose();
     });
