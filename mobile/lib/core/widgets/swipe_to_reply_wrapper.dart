@@ -32,6 +32,7 @@ class _SwipeToReplyWrapperState extends State<SwipeToReplyWrapper>
     duration: const Duration(milliseconds: 180),
   )..addListener(_onResetTick);
 
+  double _rawDrag = 0.0;
   double _resetStartOffset = 0.0;
   bool _triggered = false;
 
@@ -53,17 +54,19 @@ class _SwipeToReplyWrapperState extends State<SwipeToReplyWrapper>
     if (_resetController.isAnimating) {
       _resetController.stop();
     }
+    _rawDrag = _dragOffset.value;
     _triggered = false;
   }
 
   void _handleDragUpdate(DragUpdateDetails details) {
-    final rawNext = _dragOffset.value + details.delta.dx;
-    if (rawNext >= 0) {
+    _rawDrag += details.delta.dx;
+    if (_rawDrag >= 0) {
+      _rawDrag = 0.0;
       _dragOffset.value = 0.0;
       return;
     }
 
-    final absRaw = -rawNext;
+    final absRaw = -_rawDrag;
     final damped = absRaw <= _triggerThreshold
         ? absRaw
         : _triggerThreshold + (absRaw - _triggerThreshold) * 0.35;
@@ -79,6 +82,7 @@ class _SwipeToReplyWrapperState extends State<SwipeToReplyWrapper>
   void _handleDragEnd([DragEndDetails? details]) {
     final shouldReply = _triggered;
     _triggered = false;
+    _rawDrag = 0.0;
     if (shouldReply) {
       widget.onReply?.call();
     }

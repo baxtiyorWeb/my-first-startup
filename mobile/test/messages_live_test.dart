@@ -324,5 +324,84 @@ void main() {
       expect(controller.conversations.single.isOnline, isFalse);
       controller.dispose();
     });
+
+    test(
+      'replyTo stays populated continuously when server POST, SSE, and edit return replyTo: null',
+      () async {
+        final repo = FakeMessagesRepository();
+        final original = DirectMessage(
+          id: 'orig_1',
+          conversationId: 'c1',
+          senderId: 'other',
+          text: 'Asosiy xabar matni',
+          createdAt: DateTime(2026, 12, 2, 9, 0),
+        );
+        repo.stored.add(original);
+        final stream = FakeStream();
+        final controller = MessagesController(repository: repo, stream: stream);
+        await controller.setActiveUser('me');
+        await controller.loadMessages('c1');
+
+        repo.sendGate = Completer<DirectMessage>();
+        final sendFuture = controller.sendMessage(
+          'c1',
+          'Javob xabari',
+          replyToId: 'orig_1',
+        );
+
+        // 1. Optimistic reply bubble immediately shows reply quote.
+        var replyMsg = controller.messagesFor('c1').last;
+        expect(replyMsg.replyToId, 'orig_1');
+        expect(replyMsg.replyTo?.content, 'Asosiy xabar matni');
+
+        // 2. Server POST returns with replyToId set but replyTo omitted (null).
+        final clientId = replyMsg.clientMessageId!;
+        final srvMsg = DirectMessage(
+          id: 'srv_reply_1',
+          conversationId: 'c1',
+          senderId: 'me',
+          text: 'Javob xabari',
+          createdAt: DateTime.now(),
+          clientMessageId: clientId,
+          replyToId: 'orig_1',
+          replyTo: null,
+        );
+        repo.stored.add(srvMsg);
+        repo.sendGate!.complete(srvMsg);
+        expect(await sendFuture, isTrue);
+
+        replyMsg = controller.messagesFor('c1').last;
+        expect(replyMsg.id, 'srv_reply_1');
+        expect(replyMsg.replyTo?.content, 'Asosiy xabar matni');
+
+        // 3. Server SSE echoes the same message without hydrated replyTo.
+        stream.emit('message:new', {
+          'conversationId': 'c1',
+          'message': {
+            'id': 'srv_reply_1',
+            'conversationId': 'c1',
+            'senderId': 'me',
+            'content': 'Javob xabari',
+            'clientMessageId': clientId,
+            'replyToId': 'orig_1',
+            'replyTo': null,
+            'createdAt': DateTime.now().toIso8601String(),
+          },
+        });
+        replyMsg = controller.messagesFor('c1').last;
+        expect(replyMsg.replyTo?.content, 'Asosiy xabar matni');
+
+        // 4. Editing that reply preserves replyTo even if editMessage response omits it.
+        expect(
+          await controller.editMessage('c1', 'srv_reply_1', 'Tahrirlangan javob'),
+          isTrue,
+        );
+        replyMsg = controller.messagesFor('c1').last;
+        expect(replyMsg.text, 'Tahrirlangan javob');
+        expect(replyMsg.replyTo?.content, 'Asosiy xabar matni');
+
+        controller.dispose();
+      },
+    );
   });
 }

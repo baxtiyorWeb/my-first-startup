@@ -193,6 +193,7 @@ class CommunityMessage {
     bool? failed,
     String? content,
     DateTime? editedAt,
+    CommunityReplyPreview? replyTo,
   }) {
     return CommunityMessage(
       id: id,
@@ -200,7 +201,7 @@ class CommunityMessage {
       messageType: messageType,
       attachments: attachments,
       clientMessageId: clientMessageId,
-      replyTo: replyTo,
+      replyTo: replyTo ?? this.replyTo,
       reactions: reactions ?? this.reactions,
       sender: sender,
       isMine: isMine,

@@ -502,8 +502,10 @@ export class MessagesService {
 
     const messageIds = items.map((m) => m.id);
 
+    const replyIds = [...new Set(items.map((m) => m.replyToId).filter(Boolean))] as string[];
+
     // Reactions and reply previews are fetched in two batched queries (no N+1).
-    const [reactionRows, replyRows, convMeta] = await Promise.all([
+    const [reactionRows, replyMap, convMeta] = await Promise.all([
       messageIds.length
         ? db
             .select({
@@ -514,23 +516,7 @@ export class MessagesService {
             .from(messageReactions)
             .where(inArray(messageReactions.messageId, messageIds))
         : Promise.resolve([]),
-      (() => {
-        const replyIds = [...new Set(items.map((m) => m.replyToId).filter(Boolean))] as string[];
-        return replyIds.length
-          ? db
-              .select({
-                id: messages.id,
-                content: messages.content,
-                senderId: messages.senderId,
-                messageType: messages.messageType,
-                deletedAt: messages.deletedAt,
-                senderName: users.name,
-              })
-              .from(messages)
-              .leftJoin(users, eq(messages.senderId, users.id))
-              .where(inArray(messages.id, replyIds))
-          : Promise.resolve([]);
-      })(),
+      this.loadReplyPreviewMap(replyIds),
       db
         .select({
           pinnedMessageId: conversations.pinnedMessageId,
@@ -561,18 +547,6 @@ export class MessagesService {
         .map(([emoji, value]) => ({ emoji, count: value.count, mine: value.mine }))
         .sort((a, b) => b.count - a.count || a.emoji.localeCompare(b.emoji));
     };
-
-    const replyMap = new Map<string, ReplyPreview>();
-    for (const r of replyRows) {
-      replyMap.set(r.id, {
-        id: r.id,
-        content: r.deletedAt ? "" : r.content.slice(0, 160),
-        senderId: r.senderId,
-        senderName: r.senderName ?? null,
-        messageType: r.messageType,
-        isDeleted: Boolean(r.deletedAt),
-      });
-    }
 
     const pinnedId = convMeta[0]?.pinnedMessageId ?? null;
     const serialize = (m: (typeof items)[number]): MessageDTO => ({
@@ -654,15 +628,33 @@ export class MessagesService {
     }
 
     // Verify replyToId belongs to the exact same conversation (prevents cross-conv IDOR)
+    // and capture its preview in the same query for immediate hydration on POST + SSE.
+    let replyPreview: ReplyPreview | null = null;
     if (replyToId) {
       const [replyTarget] = await db
-        .select({ id: messages.id })
+        .select({
+          id: messages.id,
+          content: messages.content,
+          senderId: messages.senderId,
+          messageType: messages.messageType,
+          deletedAt: messages.deletedAt,
+          senderName: users.name,
+        })
         .from(messages)
+        .leftJoin(users, eq(messages.senderId, users.id))
         .where(and(eq(messages.id, replyToId), eq(messages.conversationId, conversationId)))
         .limit(1);
       if (!replyTarget) {
         throw AppError.badRequest("Javob berilayotgan xabar ushbu suhbatda topilmadi");
       }
+      replyPreview = {
+        id: replyTarget.id,
+        content: replyTarget.deletedAt ? "" : replyTarget.content.slice(0, 160),
+        senderId: replyTarget.senderId,
+        senderName: replyTarget.senderName ?? null,
+        messageType: replyTarget.messageType,
+        isDeleted: Boolean(replyTarget.deletedAt),
+      };
     }
 
     // 1. Authorize: verify participation
@@ -719,6 +711,11 @@ export class MessagesService {
         .limit(1);
 
       if (existing) {
+        const existingReplyPreview = existing.replyToId
+          ? (replyPreview && existing.replyToId === replyPreview.id
+              ? replyPreview
+              : (await this.loadReplyPreviewMap([existing.replyToId])).get(existing.replyToId) ?? null)
+          : null;
         return {
           id: existing.id,
           conversationId: existing.conversationId,
@@ -728,6 +725,7 @@ export class MessagesService {
           mediaUrls: existing.mediaUrls,
           clientMessageId: existing.clientMessageId,
           replyToId: existing.replyToId,
+          replyTo: existingReplyPreview,
           createdAt: existing.createdAt.toISOString(),
           updatedAt: existing.updatedAt.toISOString(),
         };
@@ -787,7 +785,7 @@ export class MessagesService {
       mediaUrls: savedMessage.mediaUrls,
       clientMessageId: savedMessage.clientMessageId,
       replyToId: savedMessage.replyToId,
-      replyTo: null,
+      replyTo: replyPreview,
       editedAt: null,
       reactions: [],
       isPinned: false,
@@ -953,6 +951,9 @@ export class MessagesService {
       .orderBy(messages.createdAt)
       .limit(200);
 
+    const replyIds = [...new Set(missed.map((m) => m.replyToId).filter(Boolean))] as string[];
+    const replyMap = await this.loadReplyPreviewMap(replyIds);
+
     return missed.map((m) => ({
       id: m.id,
       conversationId: m.conversationId,
@@ -962,9 +963,40 @@ export class MessagesService {
       mediaUrls: m.mediaUrls,
       clientMessageId: m.clientMessageId,
       replyToId: m.replyToId,
+      replyTo: m.replyToId ? replyMap.get(m.replyToId) ?? null : null,
       createdAt: m.createdAt.toISOString(),
       updatedAt: m.updatedAt.toISOString(),
     }));
+  }
+
+  private static async loadReplyPreviewMap(
+    replyIds: string[]
+  ): Promise<Map<string, ReplyPreview>> {
+    const replyMap = new Map<string, ReplyPreview>();
+    if (replyIds.length === 0) return replyMap;
+    const replyRows = await db
+      .select({
+        id: messages.id,
+        content: messages.content,
+        senderId: messages.senderId,
+        messageType: messages.messageType,
+        deletedAt: messages.deletedAt,
+        senderName: users.name,
+      })
+      .from(messages)
+      .leftJoin(users, eq(messages.senderId, users.id))
+      .where(inArray(messages.id, replyIds));
+    for (const r of replyRows) {
+      replyMap.set(r.id, {
+        id: r.id,
+        content: r.deletedAt ? "" : r.content.slice(0, 160),
+        senderId: r.senderId,
+        senderName: r.senderName ?? null,
+        messageType: r.messageType,
+        isDeleted: Boolean(r.deletedAt),
+      });
+    }
+    return replyMap;
   }
 
   // ------------------------------------------------------ message mutations
@@ -1083,7 +1115,10 @@ export class MessagesService {
         .where(eq(conversations.id, conversationId));
     }
 
-    const dto = this.toMessageDTO(updated);
+    const replyTo = updated.replyToId
+      ? (await this.loadReplyPreviewMap([updated.replyToId])).get(updated.replyToId) ?? null
+      : null;
+    const dto = this.toMessageDTO(updated, { replyTo });
     const participantIds = await this.requireParticipant(currentUserId, conversationId);
     realtimeHub.emitToUsers(participantIds, {
       type: "message:updated",

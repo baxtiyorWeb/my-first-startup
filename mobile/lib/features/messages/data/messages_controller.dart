@@ -334,7 +334,20 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
           ? const <DirectMessage>[]
           : existing.where((m) => m.isPending || m.isFailed).toList();
 
-      final merged = page.messages.map(_applyReadState).toList();
+      final merged = page.messages
+          .map(_applyReadState)
+          .map((m) {
+            final match = existing?.cast<DirectMessage?>().firstWhere(
+              (old) =>
+                  old != null &&
+                  (old.id == m.id ||
+                      (m.clientMessageId != null &&
+                          old.clientMessageId == m.clientMessageId)),
+              orElse: () => null,
+            );
+            return _hydrateReply(conversationId, m, existing: match);
+          })
+          .toList();
       for (final local in localUnsent) {
         final matched = merged.any(
           (m) =>
@@ -376,7 +389,9 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
           x.text != y.text ||
           x.editedAt != y.editedAt ||
           x.isPinned != y.isPinned ||
-          x.reactions.length != y.reactions.length) {
+          x.reactions.length != y.reactions.length ||
+          x.replyTo?.id != y.replyTo?.id ||
+          x.replyTo?.content != y.replyTo?.content) {
         return false;
       }
     }
@@ -409,6 +424,7 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
       final knownIds = existing.map((m) => m.id).toSet();
       final older = page.messages
           .where((m) => m.id.isNotEmpty && !knownIds.contains(m.id))
+          .map((m) => _hydrateReply(conversationId, m))
           .toList();
 
       if (older.isNotEmpty) {
@@ -828,9 +844,13 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
                   m.clientMessageId == saved.clientMessageId),
         );
         if (at >= 0) {
-          currentList[at] = saved;
+          currentList[at] = _hydrateReply(
+            conversationId,
+            saved,
+            existing: currentList[at],
+          );
         } else {
-          currentList.add(saved);
+          currentList.add(_hydrateReply(conversationId, saved));
         }
         _invalidateMessagesView(conversationId);
       }
@@ -899,7 +919,20 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
       final currentList = _messagesByConv[conversationId];
       if (currentList != null) {
         final idx = currentList.indexWhere((m) => m.id == messageId);
-        if (idx >= 0) currentList[idx] = updated;
+        final reconciled = updated.copyWith(
+          replyTo: updated.replyTo ?? before?.replyTo,
+          replyToId: updated.replyToId ?? before?.replyToId,
+          reactions: updated.reactions.isNotEmpty
+              ? updated.reactions
+              : (before?.reactions ?? const []),
+          isPinned: updated.isPinned || (before?.isPinned ?? false),
+        );
+        final hydrated = _hydrateReply(
+          conversationId,
+          reconciled,
+          existing: before,
+        );
+        if (idx >= 0) currentList[idx] = hydrated;
         _invalidateMessagesView(conversationId);
       }
       _lastSendError = null;
@@ -1180,6 +1213,30 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
 
   // ------------------------------------------------------------- internals
 
+  DirectMessage _hydrateReply(
+    String conversationId,
+    DirectMessage message, {
+    DirectMessage? existing,
+  }) {
+    if (message.replyTo != null) return message;
+    final exReply = existing?.replyTo;
+    if (exReply != null &&
+        (message.replyToId == null || message.replyToId == exReply.id)) {
+      return message.copyWith(
+        replyTo: exReply,
+        replyToId: message.replyToId ?? existing?.replyToId,
+      );
+    }
+    final targetId = message.replyToId;
+    if (targetId != null && targetId.isNotEmpty) {
+      final localReply = _replyPreviewFor(conversationId, targetId);
+      if (localReply != null) {
+        return message.copyWith(replyTo: localReply);
+      }
+    }
+    return message;
+  }
+
   void _upsertMessage(String conversationId, DirectMessage message) {
     final list =
         _messagesByConv.putIfAbsent(conversationId, () => <DirectMessage>[]);
@@ -1193,12 +1250,12 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     );
 
     if (idx >= 0) {
-      list[idx] = message;
+      list[idx] = _hydrateReply(conversationId, message, existing: list[idx]);
       _invalidateMessagesView(conversationId);
       return;
     }
 
-    list.add(message);
+    list.add(_hydrateReply(conversationId, message));
     final prev = list.length >= 2 ? list[list.length - 2] : null;
     if (prev != null && prev.createdAt.isAfter(message.createdAt)) {
       list.sort((a, b) => a.createdAt.compareTo(b.createdAt));

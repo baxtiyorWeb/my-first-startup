@@ -455,16 +455,25 @@ class _CommunityScreenState extends State<CommunityScreen>
   }
 
   void _mergeMessage(CommunityMessage message) {
+    CommunityReplyPreview? preservedReply;
     _messages.removeWhere((item) {
-      return item.id == message.id ||
+      final matches =
+          item.id == message.id ||
           (message.clientMessageId != null &&
               item.clientMessageId == message.clientMessageId);
+      if (matches && preservedReply == null && item.replyTo != null) {
+        preservedReply = item.replyTo;
+      }
+      return matches;
     });
+    final resolved = (message.replyTo == null && preservedReply != null)
+        ? message.copyWith(replyTo: preservedReply)
+        : message;
     if (_messages.isEmpty ||
-        !message.createdAt.isBefore(_messages.last.createdAt)) {
-      _messages.add(message);
+        !resolved.createdAt.isBefore(_messages.last.createdAt)) {
+      _messages.add(resolved);
     } else {
-      _messages.add(message);
+      _messages.add(resolved);
       _messages.sort((a, b) => a.createdAt.compareTo(b.createdAt));
     }
     if (_messages.length > _maxInMemoryMessages) {
@@ -596,7 +605,6 @@ class _CommunityScreenState extends State<CommunityScreen>
         clientMessageId: clientMessageId,
       );
       if (!mounted) return;
-      _messages.removeWhere((item) => item.id == optimistic.id);
       _mergeMessage(saved);
       _notifyMessagesChanged();
       _markRead();
@@ -677,7 +685,6 @@ class _CommunityScreenState extends State<CommunityScreen>
         clientMessageId: clientMessageId,
       );
       if (!mounted) return;
-      _messages.removeWhere((item) => item.id == optimistic!.id);
       _mergeMessage(saved);
       _notifyMessagesChanged();
       _markRead();
