@@ -5,7 +5,9 @@
       "namespace": "android_app",
       "package_name": "uz.kelishamizgroup.geters",
       "sha256_cert_fingerprints": [
-        "REPLACE_WITH_PLAY_APP_SIGNING_SHA256"
+        "74:13:41:9B:D0:1B:50:A2:46:DB:9C:2B:B7:16:6E:4D:74:82:7B:C9:1A:F0:9F:F2:12:5B:85:C7:C0:4E:27:5D",
+        "5F:33:13:93:65:C9:0F:37:F2:04:DF:3C:38:48:1E:51:B3:F1:CA:A4:A6:AA:E9:F9:BB:9F:C2:CC:7A:BF:D5:95",
+        "8B:43:C9:54:5B:85:5D:03:36:CB:A0:34:E6:14:D0:C8:21:56:D6:9C:97:C6:1B:BA:37:C4:35:11:FF:44:01:5B"
       ]
     }
   }
