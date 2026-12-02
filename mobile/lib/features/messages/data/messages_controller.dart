@@ -870,7 +870,7 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     return null;
   }
 
-  /// Edits an own message and reflects the server value in the list.
+  /// Optimistically edits an own message and rolls back if the server fails.
   Future<bool> editMessage(
     String conversationId,
     String messageId,
@@ -880,21 +880,44 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
     final clean = newText.trim();
     if (repo == null || clean.isEmpty) return false;
 
+    final list = _messagesByConv[conversationId];
+    DirectMessage? before;
+    if (list != null) {
+      final idx = list.indexWhere((m) => m.id == messageId);
+      if (idx >= 0) {
+        before = list[idx];
+        list[idx] = before.applyEdit(text: clean, editedAt: DateTime.now());
+        _invalidateMessagesView(conversationId);
+        _lastSendError = null;
+        _emitFor(conversationId, list: true, messages: true);
+      }
+    }
+
     try {
       final updated = await repo.editMessage(conversationId, messageId, clean);
       if (_disposed) return false;
-      final list = _messagesByConv[conversationId];
-      if (list != null) {
-        final idx = list.indexWhere((m) => m.id == messageId);
-        if (idx >= 0) list[idx] = updated;
+      final currentList = _messagesByConv[conversationId];
+      if (currentList != null) {
+        final idx = currentList.indexWhere((m) => m.id == messageId);
+        if (idx >= 0) currentList[idx] = updated;
         _invalidateMessagesView(conversationId);
       }
       _lastSendError = null;
       _emitFor(conversationId, list: true, messages: true);
       return true;
     } catch (e) {
+      if (before != null && !_disposed) {
+        final currentList = _messagesByConv[conversationId];
+        if (currentList != null) {
+          final idx = currentList.indexWhere((m) => m.id == messageId);
+          if (idx >= 0) {
+            currentList[idx] = before;
+            _invalidateMessagesView(conversationId);
+          }
+        }
+      }
       _lastSendError = e.toString();
-      _emitFor(conversationId, messages: true);
+      _emitFor(conversationId, list: true, messages: true);
       return false;
     }
   }
@@ -1035,22 +1058,42 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
   }) async {
     final repo = repository;
     if (repo == null) return false;
+
+    final prevPinned = _pinnedByConv[conversationId];
+    final list = _messagesByConv[conversationId];
+    final prevPinStates = list?.map((m) => m.isPinned).toList(growable: false);
+
+    _pinnedByConv[conversationId] =
+        pinned ? message.copyWith(isPinned: true) : null;
+    if (list != null) {
+      for (var i = 0; i < list.length; i++) {
+        list[i] = list[i].copyWith(isPinned: pinned && list[i].id == message.id);
+      }
+      _invalidateMessagesView(conversationId);
+    }
+    _lastSendError = null;
+    _emitFor(conversationId, list: true, header: true, messages: true);
+
     try {
       await repo.pinMessage(conversationId, message.id, pinned: pinned);
       if (_disposed) return false;
-      _pinnedByConv[conversationId] = pinned ? message : null;
-      final list = _messagesByConv[conversationId];
-      if (list != null) {
-        for (var i = 0; i < list.length; i++) {
-          list[i] = list[i].copyWith(isPinned: pinned && list[i].id == message.id);
-        }
-        _invalidateMessagesView(conversationId);
-      }
-      _emitFor(conversationId, list: true, header: true, messages: true);
       return true;
     } catch (e) {
+      if (!_disposed) {
+        _pinnedByConv[conversationId] = prevPinned;
+        final currentList = _messagesByConv[conversationId];
+        if (currentList != null &&
+            prevPinStates != null &&
+            currentList.length == prevPinStates.length) {
+          for (var i = 0; i < currentList.length; i++) {
+            currentList[i] =
+                currentList[i].copyWith(isPinned: prevPinStates[i]);
+          }
+          _invalidateMessagesView(conversationId);
+        }
+      }
       _lastSendError = e.toString();
-      _emitFor(conversationId, messages: true);
+      _emitFor(conversationId, header: true, messages: true);
       return false;
     }
   }

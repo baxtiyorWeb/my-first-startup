@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -10,9 +11,15 @@ import '../../../core/constants/api_constants.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_avatar.dart';
+import '../../../core/widgets/app_media_image.dart';
+import '../../../core/widgets/chat_message_action_overlay.dart';
 import '../../../core/widgets/confirm_dialog.dart';
 import '../../../core/widgets/keyboard_inset_padding.dart';
+import '../../../core/widgets/liquid_glass.dart';
+import '../../../core/widgets/media_lightbox.dart';
 import '../../../core/widgets/report_bottom_sheet.dart';
+import '../../../core/widgets/swipe_to_reply_wrapper.dart';
+import '../../../core/widgets/verified_badge.dart';
 import '../data/community_repository.dart';
 
 const List<String> kCommunityReactionOptions = [
@@ -26,6 +33,16 @@ const List<String> kCommunityReactionOptions = [
   '😢',
   '👏',
   '💯',
+];
+
+const List<String> _kQuickCommunityReactions = [
+  '❤️',
+  '👍',
+  '🔥',
+  '😂',
+  '🎉',
+  '🙏',
+  '😮',
 ];
 
 /// Single shared public community chat ("Guruh").
@@ -67,17 +84,26 @@ class _CommunityScreenState extends State<CommunityScreen>
   final Set<String> _deletingIds = {};
 
   final ValueNotifier<bool> _isConnectedNotifier = ValueNotifier<bool>(false);
-  final ValueNotifier<String?> _typingLabelNotifier = ValueNotifier<String?>(null);
-  final ValueNotifier<String?> _highlightIdNotifier = ValueNotifier<String?>(null);
+  final ValueNotifier<String?> _typingLabelNotifier = ValueNotifier<String?>(
+    null,
+  );
+  final ValueNotifier<String?> _highlightIdNotifier = ValueNotifier<String?>(
+    null,
+  );
   final ValueNotifier<CommunityMessage?> _replyToNotifier =
       ValueNotifier<CommunityMessage?>(null);
+  final ValueNotifier<CommunityMessage?> _editingNotifier =
+      ValueNotifier<CommunityMessage?>(null);
   final ValueNotifier<int> _messagesVersion = ValueNotifier<int>(0);
-  final ValueNotifier<bool> _isSendingNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<bool> _isUploadingNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<bool> _isLoadingMoreNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _showJumpToLatest = ValueNotifier<bool>(false);
 
   CommunityOverview? _overview;
   final List<CommunityMessage> _messages = [];
+  int _cachedVersion = -1;
+  List<_CommunityItem> _cachedItems = const [];
+
   bool _isLoading = true;
   bool _isRefreshing = false;
   bool _hasMore = false;
@@ -125,6 +151,10 @@ class _CommunityScreenState extends State<CommunityScreen>
     }
   }
 
+  void _notifyMessagesChanged() {
+    _messagesVersion.value++;
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
@@ -148,15 +178,17 @@ class _CommunityScreenState extends State<CommunityScreen>
     _typingTimers.clear();
     _typingUsers.clear();
     _textController.removeListener(_onComposerTextChanged);
+    _scrollController.removeListener(_onScroll);
     _hasComposerText.dispose();
     _isConnectedNotifier.dispose();
     _typingLabelNotifier.dispose();
     _highlightIdNotifier.dispose();
     _replyToNotifier.dispose();
+    _editingNotifier.dispose();
     _messagesVersion.dispose();
-    _isSendingNotifier.dispose();
     _isUploadingNotifier.dispose();
     _isLoadingMoreNotifier.dispose();
+    _showJumpToLatest.dispose();
     _stream.dispose();
     _textController.dispose();
     _scrollController.dispose();
@@ -217,7 +249,7 @@ class _CommunityScreenState extends State<CommunityScreen>
         _overview = overview;
         _error = null;
       }
-      _messagesVersion.value++;
+      _notifyMessagesChanged();
       if (shouldScrollBottom) {
         _scrollToBottom(animated: false);
       }
@@ -241,7 +273,7 @@ class _CommunityScreenState extends State<CommunityScreen>
     }
     if (_messages.length >= _maxInMemoryMessages) {
       _hasMore = false;
-      _messagesVersion.value++;
+      _notifyMessagesChanged();
       return;
     }
     _isLoadingMoreNotifier.value = true;
@@ -262,13 +294,9 @@ class _CommunityScreenState extends State<CommunityScreen>
         _hasMore = page.hasMore;
       }
       _nextCursor = page.nextCursor;
-      _messagesVersion.value++;
+      _notifyMessagesChanged();
     } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(error.toString())),
-        );
-      }
+      if (mounted) _showSnack(error.toString());
     } finally {
       if (mounted) _isLoadingMoreNotifier.value = false;
     }
@@ -277,7 +305,11 @@ class _CommunityScreenState extends State<CommunityScreen>
   void _onScroll() {
     if (!_scrollController.hasClients) return;
     final pos = _scrollController.position;
-    if (pos.pixels >= pos.maxScrollExtent - 80 &&
+    final shouldShowJump = pos.pixels > 110;
+    if (shouldShowJump != _showJumpToLatest.value) {
+      _showJumpToLatest.value = shouldShowJump;
+    }
+    if (pos.pixels >= pos.maxScrollExtent - 100 &&
         _hasMore &&
         !_isLoadingMoreNotifier.value) {
       _loadMore();
@@ -299,7 +331,7 @@ class _CommunityScreenState extends State<CommunityScreen>
         _scrollController.animateTo(
           0,
           duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOut,
+          curve: Curves.easeOutCubic,
         );
       } else if (current.abs() >= 2) {
         _scrollController.jumpTo(0);
@@ -312,6 +344,15 @@ class _CommunityScreenState extends State<CommunityScreen>
     widget.repository.markRead(messageId: _messages.last.id).catchError((_) {});
   }
 
+  void _showSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+      );
+  }
+
   void _handleStreamEvent(String type, Map<String, dynamic> data) {
     if (!mounted) return;
     switch (type) {
@@ -321,13 +362,14 @@ class _CommunityScreenState extends State<CommunityScreen>
         if (raw is Map<String, dynamic>) {
           final message = CommunityMessage.fromJson(raw);
           final wasEmpty = _messages.isEmpty;
-          final wasAtBottom = !_scrollController.hasClients ||
+          final wasAtBottom =
+              !_scrollController.hasClients ||
               _scrollController.position.pixels <= 140;
           _mergeMessage(message);
           if (wasEmpty) {
             setState(() {});
           }
-          _messagesVersion.value++;
+          _notifyMessagesChanged();
           if (wasAtBottom || message.isMine) _scrollToBottom();
           _markRead();
         }
@@ -341,7 +383,7 @@ class _CommunityScreenState extends State<CommunityScreen>
             if (_messages.isEmpty) {
               setState(() {});
             }
-            _messagesVersion.value++;
+            _notifyMessagesChanged();
           }
         }
         break;
@@ -378,7 +420,7 @@ class _CommunityScreenState extends State<CommunityScreen>
           changed = true;
           break;
         }
-        if (changed) _messagesVersion.value++;
+        if (changed) _notifyMessagesChanged();
         break;
       case 'typing:start':
         final userId = data['userId']?.toString();
@@ -443,9 +485,70 @@ class _CommunityScreenState extends State<CommunityScreen>
     });
   }
 
+  void _startReply(CommunityMessage message) {
+    _editingNotifier.value = null;
+    _replyToNotifier.value = message;
+    _focusNode.requestFocus();
+  }
+
+  void _startEdit(CommunityMessage message) {
+    _replyToNotifier.value = null;
+    _editingNotifier.value = message;
+    _textController.text = message.content;
+    _textController.selection = TextSelection.collapsed(
+      offset: _textController.text.length,
+    );
+    _focusNode.requestFocus();
+  }
+
+  void _cancelComposerContext() {
+    _replyToNotifier.value = null;
+    if (_editingNotifier.value != null) {
+      _editingNotifier.value = null;
+      _textController.clear();
+    }
+  }
+
   Future<void> _send() async {
     final content = _textController.text.trim();
-    if (content.isEmpty || _isSendingNotifier.value) return;
+    if (content.isEmpty) return;
+
+    final editingTarget = _editingNotifier.value;
+    if (editingTarget != null) {
+      _editingNotifier.value = null;
+      _textController.clear();
+      if (content == editingTarget.content) return;
+
+      final editIdx = _messages.indexWhere((m) => m.id == editingTarget.id);
+      CommunityMessage? previous;
+      if (editIdx >= 0) {
+        previous = _messages[editIdx];
+        _messages[editIdx] = previous.copyWith(
+          content: content,
+          editedAt: DateTime.now(),
+        );
+        _notifyMessagesChanged();
+      }
+      try {
+        final updated =
+            await widget.repository.editMessage(editingTarget.id, content);
+        if (!mounted) return;
+        _mergeMessage(updated);
+        _notifyMessagesChanged();
+      } catch (error) {
+        if (!mounted) return;
+        if (previous != null) {
+          final currentIdx =
+              _messages.indexWhere((m) => m.id == editingTarget.id);
+          if (currentIdx >= 0) {
+            _messages[currentIdx] = previous;
+            _notifyMessagesChanged();
+          }
+        }
+        _showSnack(error.toString());
+      }
+      return;
+    }
 
     final replyTarget = _replyToNotifier.value;
     final clientMessageId =
@@ -456,24 +559,33 @@ class _CommunityScreenState extends State<CommunityScreen>
       messageType: 'text',
       attachments: const [],
       clientMessageId: clientMessageId,
+      replyTo: replyTarget == null
+          ? null
+          : CommunityReplyPreview(
+              id: replyTarget.id,
+              content: replyTarget.content,
+              messageType: replyTarget.messageType,
+              senderName: replyTarget.sender.name,
+            ),
       sender: CommunitySender(
         id: widget.currentUserId,
         name: widget.currentUserName,
         handle: '',
       ),
       isMine: true,
+      canEdit: true,
+      canDelete: true,
       createdAt: DateTime.now(),
       pending: true,
     );
 
     final wasEmpty = _messages.isEmpty;
     _messages.add(optimistic);
-    _isSendingNotifier.value = true;
     _replyToNotifier.value = null;
     if (wasEmpty) {
       setState(() {});
     }
-    _messagesVersion.value++;
+    _notifyMessagesChanged();
     _textController.clear();
     _scrollToBottom();
 
@@ -486,7 +598,7 @@ class _CommunityScreenState extends State<CommunityScreen>
       if (!mounted) return;
       _messages.removeWhere((item) => item.id == optimistic.id);
       _mergeMessage(saved);
-      _messagesVersion.value++;
+      _notifyMessagesChanged();
       _markRead();
     } catch (error) {
       if (!mounted) return;
@@ -496,13 +608,9 @@ class _CommunityScreenState extends State<CommunityScreen>
           pending: false,
           failed: true,
         );
-        _messagesVersion.value++;
+        _notifyMessagesChanged();
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.toString())),
-      );
-    } finally {
-      if (mounted) _isSendingNotifier.value = false;
+      _showSnack(error.toString());
     }
   }
 
@@ -528,28 +636,38 @@ class _CommunityScreenState extends State<CommunityScreen>
 
       final clientMessageId =
           'm_${DateTime.now().microsecondsSinceEpoch}_${Random().nextInt(9999)}';
+      final replyTarget = _replyToNotifier.value;
       optimistic = CommunityMessage(
         id: 'pending_$clientMessageId',
         content: '',
         messageType: attachment.kind,
         attachments: [attachment],
         clientMessageId: clientMessageId,
+        replyTo: replyTarget == null
+            ? null
+            : CommunityReplyPreview(
+                id: replyTarget.id,
+                content: replyTarget.content,
+                messageType: replyTarget.messageType,
+                senderName: replyTarget.sender.name,
+              ),
         sender: CommunitySender(
           id: widget.currentUserId,
           name: widget.currentUserName,
           handle: '',
         ),
         isMine: true,
+        canDelete: true,
         createdAt: DateTime.now(),
         pending: true,
       );
-      final replyTarget = _replyToNotifier.value;
       final wasEmpty = _messages.isEmpty;
       _messages.add(optimistic);
+      _replyToNotifier.value = null;
       if (wasEmpty) {
         setState(() {});
       }
-      _messagesVersion.value++;
+      _notifyMessagesChanged();
       _scrollToBottom();
 
       final saved = await widget.repository.sendMessage(
@@ -560,9 +678,8 @@ class _CommunityScreenState extends State<CommunityScreen>
       );
       if (!mounted) return;
       _messages.removeWhere((item) => item.id == optimistic!.id);
-      _replyToNotifier.value = null;
       _mergeMessage(saved);
-      _messagesVersion.value++;
+      _notifyMessagesChanged();
       _markRead();
     } catch (error) {
       if (!mounted) return;
@@ -574,19 +691,17 @@ class _CommunityScreenState extends State<CommunityScreen>
             pending: false,
             failed: true,
           );
-          _messagesVersion.value++;
+          _notifyMessagesChanged();
         }
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.toString())),
-      );
+      _showSnack(error.toString());
     } finally {
       if (mounted) _isUploadingNotifier.value = false;
     }
   }
 
   Future<void> _retryFailedMessage(CommunityMessage message) async {
-    if (!message.failed || _isSendingNotifier.value) return;
+    if (!message.failed) return;
     final clientMessageId = message.clientMessageId ??
         'm_${DateTime.now().microsecondsSinceEpoch}_${Random().nextInt(9999)}';
     final index = _messages.indexWhere((item) => item.id == message.id);
@@ -595,7 +710,7 @@ class _CommunityScreenState extends State<CommunityScreen>
         pending: true,
         failed: false,
       );
-      _messagesVersion.value++;
+      _notifyMessagesChanged();
     }
     try {
       final saved = await widget.repository.sendMessage(
@@ -607,7 +722,7 @@ class _CommunityScreenState extends State<CommunityScreen>
       if (!mounted) return;
       _messages.removeWhere((item) => item.id == message.id);
       _mergeMessage(saved);
-      _messagesVersion.value++;
+      _notifyMessagesChanged();
       _markRead();
     } catch (error) {
       if (!mounted) return;
@@ -617,31 +732,76 @@ class _CommunityScreenState extends State<CommunityScreen>
           pending: false,
           failed: true,
         );
-        _messagesVersion.value++;
+        _notifyMessagesChanged();
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.toString())),
+      _showSnack(error.toString());
+    }
+  }
+
+  List<CommunityReaction> _optimisticReactions(
+    List<CommunityReaction> current,
+    String emoji,
+  ) {
+    final next = <String, CommunityReaction>{
+      for (final r in current) r.emoji: r,
+    };
+    final existing = next[emoji];
+    if (existing != null && existing.reacted) {
+      if (existing.count <= 1) {
+        next.remove(emoji);
+      } else {
+        next[emoji] = CommunityReaction(
+          emoji: existing.emoji,
+          count: existing.count - 1,
+          reacted: false,
+        );
+      }
+    } else {
+      next[emoji] = CommunityReaction(
+        emoji: emoji,
+        count: (existing?.count ?? 0) + 1,
+        reacted: true,
       );
     }
+    return next.values.toList()..sort((a, b) => b.count.compareTo(a.count));
   }
 
   Future<void> _toggleReaction(CommunityMessage message, String emoji) async {
     final opKey = '${message.id}|$emoji';
     if (!_pendingReactions.add(opKey)) return;
+
+    final idx = _messages.indexWhere((item) => item.id == message.id);
+    List<CommunityReaction>? before;
+    if (idx >= 0) {
+      before = _messages[idx].reactions;
+      _messages[idx] = _messages[idx].copyWith(
+        reactions: _optimisticReactions(before, emoji),
+      );
+      _notifyMessagesChanged();
+    }
+
     try {
       final reactions =
           await widget.repository.toggleReaction(message.id, emoji);
       if (!mounted) return;
-      final index = _messages.indexWhere((item) => item.id == message.id);
-      if (index >= 0) {
-        _messages[index] = _messages[index].copyWith(reactions: reactions);
-        _messagesVersion.value++;
+      final currentIdx = _messages.indexWhere((item) => item.id == message.id);
+      if (currentIdx >= 0) {
+        _messages[currentIdx] =
+            _messages[currentIdx].copyWith(reactions: reactions);
+        _notifyMessagesChanged();
       }
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.toString())),
-      );
+      if (before != null) {
+        final currentIdx =
+            _messages.indexWhere((item) => item.id == message.id);
+        if (currentIdx >= 0) {
+          _messages[currentIdx] =
+              _messages[currentIdx].copyWith(reactions: before);
+          _notifyMessagesChanged();
+        }
+      }
+      _showSnack(error.toString());
     } finally {
       _pendingReactions.remove(opKey);
     }
@@ -651,68 +811,54 @@ class _CommunityScreenState extends State<CommunityScreen>
     if (_deletingIds.contains(message.id)) return;
     final confirmed = await AppConfirmDialog.show(
       context,
-      title: 'Xabarni o\'chirish',
+      title: 'Xabarni o\'chirish?',
       message: 'Bu xabar guruhdagi barcha uchun o\'chiriladi.',
       confirmLabel: 'O\'chirish',
       isDanger: true,
     );
     if (!confirmed || !mounted) return;
+
     _deletingIds.add(message.id);
+    final idx = _messages.indexWhere((item) => item.id == message.id);
+    CommunityMessage? removed;
+    if (idx >= 0) {
+      removed = _messages.removeAt(idx);
+      if (_messages.isEmpty) setState(() {});
+      _notifyMessagesChanged();
+    }
+
     try {
       await widget.repository.deleteMessage(message.id);
-      if (!mounted) return;
-      _messages.removeWhere((item) => item.id == message.id);
-      if (_messages.isEmpty) {
-        setState(() {});
-      }
-      _messagesVersion.value++;
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.toString())),
-      );
+      if (removed != null) {
+        _messages.insert(idx.clamp(0, _messages.length), removed);
+        if (_messages.length == 1) setState(() {});
+        _notifyMessagesChanged();
+      }
+      _showSnack(error.toString());
     } finally {
       _deletingIds.remove(message.id);
-    }
-  }
-
-  Future<void> _editMessage(CommunityMessage message) async {
-    final result = await showDialog<String>(
-      context: context,
-      builder: (_) => _EditMessageDialog(initialText: message.content),
-    );
-    if (result == null || result.isEmpty || result == message.content) return;
-    try {
-      final updated =
-          await widget.repository.editMessage(message.id, result);
-      if (!mounted) return;
-      _mergeMessage(updated);
-      _messagesVersion.value++;
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.toString())),
-      );
     }
   }
 
   void _scrollToMessage(String messageId) {
     final idx = _messages.indexWhere((m) => m.id == messageId);
     if (idx < 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Xabar hozir yuklangan sahifada topilmadi')),
-      );
+      _showSnack('Xabar hozir yuklangan sahifada topilmadi');
       return;
     }
     if (_scrollController.hasClients && _messages.length > 1) {
       final revIdx = _messages.length - 1 - idx;
       final maxExtent = _scrollController.position.maxScrollExtent;
-      final target = (maxExtent * (revIdx / (_messages.length - 1)))
-          .clamp(0.0, maxExtent);
+      final target = (maxExtent * (revIdx / (_messages.length - 1))).clamp(
+        0.0,
+        maxExtent,
+      );
       _scrollController.animateTo(
         target,
         duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOut,
+        curve: Curves.easeOutCubic,
       );
     }
     _highlightIdNotifier.value = messageId;
@@ -724,148 +870,120 @@ class _CommunityScreenState extends State<CommunityScreen>
     });
   }
 
-  void _showMessageActions(CommunityMessage message) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final handleColor = isDark
-        ? AppColors.borderDarkElevated
-        : AppColors.surfaceLightSubtle;
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor:
-          isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLight,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+  Future<void> _showMessageActions(
+    CommunityMessage message, {
+    BuildContext? anchorContext,
+  }) async {
+    final canCopy = message.content.trim().isNotEmpty;
+    final canReport = !message.isMine && !message.pending && !message.failed;
+
+    final actions = <ChatActionItem>[
+      const ChatActionItem(
+        id: 'reply',
+        label: 'Javob berish',
+        icon: Icons.reply_rounded,
       ),
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Center(
-              child: Container(
-                margin: const EdgeInsets.only(top: 10, bottom: 2),
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: handleColor,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: kCommunityReactionOptions
-                    .map(
-                      (emoji) => InkWell(
-                        onTap: () {
-                          Navigator.of(sheetContext).pop();
-                          _toggleReaction(message, emoji);
-                        },
-                        borderRadius: BorderRadius.circular(20),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(20),
-                            color: isDark
-                                ? AppColors.surfaceDarkSubtle
-                                : AppColors.surfaceLightSubtle,
-                          ),
-                          child: Text(emoji, style: const TextStyle(fontSize: 18)),
-                        ),
-                      ),
-                    )
-                    .toList(),
-              ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.reply_rounded),
-              title: const Text('Javob berish'),
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                _replyToNotifier.value = message;
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted) _focusNode.requestFocus();
-                });
-              },
-            ),
-            if (message.canEdit && message.messageType == 'text')
-              ListTile(
-                leading: const Icon(Icons.edit_outlined),
-                title: const Text('Tahrirlash'),
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  _editMessage(message);
-                },
-              ),
-            if (message.canDelete)
-              ListTile(
-                leading: Icon(Icons.delete_outline, color: AppColors.danger),
-                title: Text(
-                  'O\'chirish',
-                  style: const TextStyle(color: AppColors.danger),
-                ),
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  _deleteMessage(message);
-                },
-              ),
-            if (!message.isMine && !message.pending && !message.failed) ...[
-              ListTile(
-                leading: const Icon(Icons.flag_outlined, color: AppColors.danger),
-                title: const Text(
-                  'Xabar ustidan shikoyat qilish',
-                  style: TextStyle(color: AppColors.danger),
-                ),
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  final snippet = message.content.trim().isNotEmpty
-                      ? message.content.trim()
-                      : (message.attachments.isNotEmpty
-                          ? '[${message.attachments.length} ta media]'
-                          : 'Guruh xabari');
-                  ReportBottomSheet.show(
-                    context,
-                    targetId: message.id,
-                    targetType: 'community_message',
-                    authorName: message.sender.name,
-                    snippet: snippet,
-                    apiClient: widget.repository.apiClient,
-                  );
-                },
-              ),
-              if (message.sender.id.isNotEmpty)
-                ListTile(
-                  leading: const Icon(
-                    Icons.person_off_outlined,
-                    color: AppColors.danger,
-                  ),
-                  title: const Text(
-                    'Foydalanuvchi ustidan shikoyat qilish',
-                    style: TextStyle(color: AppColors.danger),
-                  ),
-                  onTap: () {
-                    Navigator.of(sheetContext).pop();
-                    ReportBottomSheet.show(
-                      context,
-                      targetId: message.sender.id,
-                      targetType: 'user',
-                      authorName: message.sender.name,
-                      snippet: '@${message.sender.handle}',
-                      apiClient: widget.repository.apiClient,
-                    );
-                  },
-                ),
-            ],
-            const SizedBox(height: 6),
-          ],
+      if (canCopy)
+        const ChatActionItem(
+          id: 'copy',
+          label: 'Nusxa olish',
+          icon: Icons.copy_rounded,
         ),
-      ),
+      if (message.canEdit && message.messageType == 'text')
+        const ChatActionItem(
+          id: 'edit',
+          label: 'Tahrirlash',
+          icon: Icons.edit_outlined,
+        ),
+      if (message.canDelete)
+        const ChatActionItem(
+          id: 'delete',
+          label: 'O‘chirish',
+          icon: Icons.delete_outline_rounded,
+          isDanger: true,
+          dividerBefore: true,
+        ),
+      if (canReport) ...[
+        ChatActionItem(
+          id: 'report_msg',
+          label: 'Xabar ustidan shikoyat',
+          icon: Icons.flag_outlined,
+          isDanger: true,
+          dividerBefore: !message.canDelete,
+        ),
+        if (message.sender.id.isNotEmpty)
+          const ChatActionItem(
+            id: 'report_user',
+            label: 'Foydalanuvchiga shikoyat',
+            icon: Icons.person_off_outlined,
+            isDanger: true,
+          ),
+      ],
+    ];
+
+    final preview = message.content.trim().isNotEmpty
+        ? message.content.trim()
+        : (message.attachments.isNotEmpty
+              ? '[${message.attachments.length} ta media]'
+              : 'Xabar');
+
+    final result = await ChatMessageActionOverlay.show(
+      context,
+      anchorContext: anchorContext,
+      isMine: message.isMine,
+      previewText: preview,
+      previewSender: message.isMine ? null : message.sender.name,
+      previewTime: _formatTime(message.createdAt),
+      quickReactions: _kQuickCommunityReactions,
+      activeReactions: {
+        for (final r in message.reactions)
+          if (r.reacted) r.emoji,
+      },
+      actions: actions,
     );
+
+    if (result == null || !mounted) return;
+
+    if (result.emoji != null) {
+      await _toggleReaction(message, result.emoji!);
+      return;
+    }
+
+    switch (result.actionId) {
+      case 'reply':
+        _startReply(message);
+        break;
+      case 'copy':
+        await Clipboard.setData(ClipboardData(text: message.content));
+        _showSnack('Nusxa olindi');
+        break;
+      case 'edit':
+        _startEdit(message);
+        break;
+      case 'delete':
+        await _deleteMessage(message);
+        break;
+      case 'report_msg':
+        ReportBottomSheet.show(
+          context,
+          targetId: message.id,
+          targetType: 'community_message',
+          authorName: message.sender.name,
+          snippet: preview,
+          apiClient: widget.repository.apiClient,
+        );
+        break;
+      case 'report_user':
+        ReportBottomSheet.show(
+          context,
+          targetId: message.sender.id,
+          targetType: 'user',
+          authorName: message.sender.name,
+          snippet: '@${message.sender.handle}',
+          apiClient: widget.repository.apiClient,
+        );
+        break;
+    }
   }
 
   void _openCommunityInfo() {
@@ -880,24 +998,25 @@ class _CommunityScreenState extends State<CommunityScreen>
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
-      backgroundColor:
-          isDark ? AppColors.surfaceDarkElevated : AppColors.surfaceLight,
+      backgroundColor: isDark
+          ? AppColors.surfaceDarkElevated
+          : AppColors.surfaceLight,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (sheetContext) => DraggableScrollableSheet(
         expand: false,
-        initialChildSize: 0.72,
+        initialChildSize: 0.74,
         maxChildSize: 0.92,
-        minChildSize: 0.4,
+        minChildSize: 0.42,
         builder: (context, scrollController) => ListView(
           controller: scrollController,
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
           children: [
             Center(
               child: Container(
-                margin: const EdgeInsets.only(bottom: 14),
-                width: 36,
+                margin: const EdgeInsets.only(bottom: 16),
+                width: 38,
                 height: 4,
                 decoration: BoxDecoration(
                   color: handleColor,
@@ -905,61 +1024,167 @@ class _CommunityScreenState extends State<CommunityScreen>
                 ),
               ),
             ),
-            Text(
-              overview.name,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              overview.description,
-              style: TextStyle(
-                fontSize: 12.5,
-                height: 1.5,
-                color: isDark
-                    ? AppColors.textMutedDark
-                    : AppColors.textMutedLight,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              '${overview.memberCount} a\'zo · ${overview.onlineCount} onlayn · Ommaviy guruh',
-              style: TextStyle(
-                fontSize: 12,
-                color: isDark
-                    ? AppColors.textSecondaryDark
-                    : AppColors.textSecondaryLight,
-              ),
-            ),
-            const SizedBox(height: 18),
-            const Text(
-              'Guruh qoidalari',
-              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 8),
-            ...overview.rules.asMap().entries.map(
-                  (entry) => Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${entry.key + 1}. ',
-                          style: const TextStyle(fontSize: 12.5),
-                        ),
-                        Expanded(
-                          child: Text(
-                            entry.value,
-                            style: const TextStyle(fontSize: 12.5, height: 1.4),
-                          ),
-                        ),
-                      ],
+            Row(
+              children: [
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    color: AppColors.slateAccent,
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Image.asset(
+                    'assets/images/logo.png',
+                    cacheWidth: 144,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => const Icon(
+                      Icons.groups_rounded,
+                      size: 24,
+                      color: AppColors.primary,
                     ),
                   ),
                 ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              overview.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          if (overview.verified) ...[
+                            const SizedBox(width: 5),
+                            const VerifiedBadge(size: 16),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Ommaviy hamjamiyat guruhi',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark
+                              ? AppColors.textMutedDark
+                              : AppColors.textMutedLight,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: _GroupStatTile(
+                    label: 'A\'zolar',
+                    value: '${overview.memberCount}',
+                    isDark: isDark,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _GroupStatTile(
+                    label: 'Onlayn',
+                    value: '${overview.onlineCount}',
+                    accentColor: AppColors.success,
+                    isDark: isDark,
+                  ),
+                ),
+              ],
+            ),
+            if (overview.description.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppColors.cardSurface(isDark),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+                ),
+                child: Text(
+                  overview.description,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.5,
+                    color: isDark
+                        ? AppColors.textSecondaryDark
+                        : AppColors.textSecondaryLight,
+                  ),
+                ),
+              ),
+            ],
+            if (overview.rules.isNotEmpty) ...[
+              const SizedBox(height: 18),
+              const Text(
+                'Guruh qoidalari',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppColors.cardSurface(isDark),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+                ),
+                child: Column(
+                  children: overview.rules.asMap().entries.map((entry) {
+                    return Padding(
+                      padding: EdgeInsets.only(
+                        bottom: entry.key == overview.rules.length - 1 ? 0 : 8,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            width: 20,
+                            height: 20,
+                            margin: const EdgeInsets.only(right: 8, top: 1),
+                            decoration: BoxDecoration(
+                              color: AppColors.accentSurface(isDark),
+                              shape: BoxShape.circle,
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              '${entry.key + 1}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.accent(isDark),
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              entry.value,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                height: 1.42,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ],
             const SizedBox(height: 18),
             const Text(
               'A\'zolar',
-              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 8),
             FutureBuilder<List<CommunityMember>>(
@@ -968,7 +1193,7 @@ class _CommunityScreenState extends State<CommunityScreen>
                 final members = snapshot.data ?? const <CommunityMember>[];
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
+                    padding: EdgeInsets.symmetric(vertical: 16),
                     child: Center(
                       child: SizedBox(
                         width: 18,
@@ -979,29 +1204,56 @@ class _CommunityScreenState extends State<CommunityScreen>
                   );
                 }
                 if (members.isEmpty) {
-                  return const Text('A\'zolar yuklanmadi');
+                  return Text(
+                    'A\'zolar yuklanmadi',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: isDark
+                          ? AppColors.textMutedDark
+                          : AppColors.textMutedLight,
+                    ),
+                  );
                 }
                 return Column(
                   children: members
                       .map(
-                        (member) => ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: AppAvatar(
-                            imageUrl: member.avatarUrl,
-                            name: member.name,
-                            size: 34,
-                            isOnline: member.isOnline,
-                          ),
-                          title: Text(
-                            member.name,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          subtitle: Text(
-                            '@${member.handle}',
-                            style: const TextStyle(fontSize: 11),
+                        (member) => Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Row(
+                            children: [
+                              AppAvatar(
+                                imageUrl: member.avatarUrl,
+                                name: member.name,
+                                size: 36,
+                                isOnline: member.isOnline,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      member.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    Text(
+                                      '@${member.handle}',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: isDark
+                                            ? AppColors.textMutedDark
+                                            : AppColors.textMutedLight,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       )
@@ -1020,14 +1272,69 @@ class _CommunityScreenState extends State<CommunityScreen>
     return '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
   }
 
-  String _dateLabel(DateTime date) {
+  bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  bool _sameRun(int a, int b) {
+    if (a < 0 || b >= _messages.length) return false;
+    final first = _messages[a];
+    final second = _messages[b];
+    if (first.sender.id != second.sender.id) return false;
+    if (first.isMine != second.isMine) return false;
+    if (!_sameDay(first.createdAt, second.createdAt)) return false;
+    return second.createdAt.difference(first.createdAt).inMinutes < 5;
+  }
+
+  List<_CommunityItem> _itemsForCurrentVersion() {
+    final version = _messagesVersion.value;
+    if (_cachedVersion == version) return _cachedItems;
+
+    final items = <_CommunityItem>[];
+    DateTime? previousDay;
+    for (var i = 0; i < _messages.length; i++) {
+      final msg = _messages[i];
+      final local = msg.createdAt.toLocal();
+      final day = DateTime(local.year, local.month, local.day);
+      if (previousDay == null || day != previousDay) {
+        items.add(_CommunityDayItem(day));
+        previousDay = day;
+      }
+      items.add(
+        _CommunityMessageItem(
+          msg,
+          isFirstInRun: !_sameRun(i - 1, i),
+          isLastInRun: !_sameRun(i, i + 1),
+        ),
+      );
+    }
+    _cachedVersion = version;
+    _cachedItems = items;
+    return items;
+  }
+
+  String _formatDayLabel(DateTime day) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final day = DateTime(date.year, date.month, date.day);
     final diff = today.difference(day).inDays;
     if (diff == 0) return 'Bugun';
     if (diff == 1) return 'Kecha';
-    return '${date.day}.${date.month.toString().padLeft(2, '0')}.${date.year}';
+
+    const months = [
+      'yanvar',
+      'fevral',
+      'mart',
+      'aprel',
+      'may',
+      'iyun',
+      'iyul',
+      'avgust',
+      'sentabr',
+      'oktabr',
+      'noyabr',
+      'dekabr',
+    ];
+    final base = '${day.day}-${months[day.month - 1]}';
+    return day.year == now.year ? base : '$base, ${day.year}';
   }
 
   String _formatBytes(int bytes) {
@@ -1042,110 +1349,187 @@ class _CommunityScreenState extends State<CommunityScreen>
     return '${value.toStringAsFixed(index == 0 ? 0 : 1)} ${units[index]}';
   }
 
+  Future<void> _openExternalUrl(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return;
+    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!opened) _showSnack('Havolani ochib bo‘lmadi');
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final overview = _overview;
+    final maxBubbleWidth = MediaQuery.sizeOf(context).width * 0.76;
+    final pillBg = AppColors.inputSurface(isDark);
+    final iconColor = isDark
+        ? AppColors.textPrimaryDark
+        : AppColors.textPrimaryLight;
 
     return Scaffold(
       resizeToAvoidBottomInset: false,
       backgroundColor:
           isDark ? AppColors.backgroundDark : AppColors.backgroundLight,
       appBar: AppBar(
-        titleSpacing: 4,
-        title: Row(
-          children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(10),
-                color: AppColors.slateAccent,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 19),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+        titleSpacing: 0,
+        title: InkWell(
+          onTap: overview == null ? null : _openCommunityInfo,
+          borderRadius: BorderRadius.circular(14),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+            child: Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(11),
+                    color: AppColors.slateAccent,
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Image.asset(
+                    'assets/images/logo.png',
+                    cacheWidth: 108,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => const Icon(
+                      Icons.groups_rounded,
+                      size: 20,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              overview?.name ?? 'Geters Community',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          if (overview?.verified ?? true) ...[
+                            const SizedBox(width: 4),
+                            const VerifiedBadge(size: 14),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 1),
+                      ValueListenableBuilder<String?>(
+                        valueListenable: _typingLabelNotifier,
+                        builder: (context, typingLabel, _) {
+                          if (typingLabel != null) {
+                            return Text(
+                              '$typingLabel...',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                color: AppColors.accent(isDark),
+                              ),
+                            );
+                          }
+                          return Row(
+                            children: [
+                              ValueListenableBuilder<bool>(
+                                valueListenable: _isConnectedNotifier,
+                                builder: (context, connected, _) => Container(
+                                  width: 6.5,
+                                  height: 6.5,
+                                  margin: const EdgeInsets.only(right: 5),
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: connected
+                                        ? AppColors.success
+                                        : AppColors.warning,
+                                  ),
+                                ),
+                              ),
+                              Flexible(
+                                child: Text(
+                                  overview == null
+                                      ? 'Yuklanmoqda...'
+                                      : '${overview.memberCount} a\'zo · ${overview.onlineCount} onlayn',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: isDark
+                                        ? AppColors.textMutedDark
+                                        : AppColors.textMutedLight,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          LiquidGlassDropdown<String>(
+            optionsBuilder: () => [
+              if (_overview != null)
+                const LiquidGlassMenuOption(
+                  value: 'info',
+                  label: 'Guruh haqida',
+                  icon: Icons.info_outline_rounded,
+                ),
+              const LiquidGlassMenuOption(
+                value: 'refresh',
+                label: 'Yangilash',
+                icon: Icons.refresh_rounded,
               ),
-              clipBehavior: Clip.antiAlias,
-              child: Image.asset(
-                'assets/images/logo.png',
-                cacheWidth: 102,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => const Icon(
-                  Icons.groups_rounded,
+            ],
+            onSelected: (value) {
+              if (value == 'info') {
+                _openCommunityInfo();
+              } else if (value == 'refresh' && !_isRefreshing) {
+                _loadInitial();
+              }
+            },
+            child: Tooltip(
+              message: 'Boshqa amallar',
+              child: Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: pillBg,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.more_vert_rounded,
                   size: 20,
-                  color: AppColors.primary,
+                  color: iconColor,
                 ),
               ),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          overview?.name ?? 'Geters Community',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                      if (overview?.verified ?? true) ...[
-                        const SizedBox(width: 4),
-                        const Icon(
-                          Icons.verified_rounded,
-                          size: 14,
-                          color: AppColors.verified,
-                        ),
-                      ],
-                    ],
-                  ),
-                  Text(
-                    overview == null
-                        ? 'Yuklanmoqda...'
-                        : '${overview.memberCount} a\'zo · ${overview.onlineCount} onlayn',
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      color: isDark
-                          ? AppColors.textMutedDark
-                          : AppColors.textMutedLight,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          ValueListenableBuilder<bool>(
-            valueListenable: _isConnectedNotifier,
-            builder: (context, connected, _) => Container(
-              width: 7,
-              height: 7,
-              margin: const EdgeInsets.only(right: 8),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: connected ? AppColors.success : AppColors.warning,
-              ),
-            ),
           ),
-          IconButton(
-            onPressed: _openCommunityInfo,
-            icon: const Icon(Icons.info_outline_rounded, size: 20),
-            tooltip: 'Guruh haqida',
-          ),
-          IconButton(
-            onPressed: _isRefreshing ? null : _loadInitial,
-            icon: const Icon(Icons.refresh_rounded, size: 20),
-            tooltip: 'Yangilash',
-          ),
+          const SizedBox(width: 12),
         ],
       ),
       body: Column(
         children: [
+          Divider(color: AppColors.hairline(isDark), height: 1),
           Expanded(
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
@@ -1159,7 +1543,7 @@ class _CommunityScreenState extends State<CommunityScreen>
                               Text(
                                 _error!,
                                 textAlign: TextAlign.center,
-                                style: const TextStyle(fontSize: 12.5),
+                                style: const TextStyle(fontSize: 13),
                               ),
                               const SizedBox(height: 12),
                               FilledButton(
@@ -1176,145 +1560,140 @@ class _CommunityScreenState extends State<CommunityScreen>
                               'Hozircha xabarlar yo\'q.\nBirinchi bo\'lib yozing!',
                               textAlign: TextAlign.center,
                               style: TextStyle(
-                                fontSize: 12.5,
+                                fontSize: 13,
                                 color: isDark
                                     ? AppColors.textMutedDark
                                     : AppColors.textMutedLight,
                               ),
                             ),
                           )
-                        : ListenableBuilder(
-                            listenable: Listenable.merge(
-                              [_messagesVersion, _isLoadingMoreNotifier],
-                            ),
-                            builder: (context, _) {
-                              if (_messages.isEmpty) {
-                                return Center(
-                                  child: Text(
-                                    'Hozircha xabarlar yo\'q.\nBirinchi bo\'lib yozing!',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      color: isDark
-                                          ? AppColors.textMutedDark
-                                          : AppColors.textMutedLight,
-                                    ),
-                                  ),
-                                );
-                              }
-                              return ListView.builder(
-                                controller: _scrollController,
-                                reverse: true,
-                                addAutomaticKeepAlives: false,
-                                keyboardDismissBehavior:
-                                    ScrollViewKeyboardDismissBehavior.onDrag,
-                                padding:
-                                    const EdgeInsets.fromLTRB(12, 12, 12, 16),
-                                itemCount:
-                                    _messages.length + (_hasMore ? 1 : 0),
-                                itemBuilder: (context, index) {
-                                  if (_hasMore && index == _messages.length) {
-                                    return Padding(
-                                      padding: const EdgeInsets.only(bottom: 8),
-                                      child: Center(
-                                        child: _isLoadingMoreNotifier.value
-                                            ? const SizedBox(
-                                                width: 16,
-                                                height: 16,
-                                                child:
-                                                    CircularProgressIndicator(
-                                                  strokeWidth: 2,
-                                                ),
-                                              )
-                                            : TextButton(
-                                                onPressed: _loadMore,
-                                                child: const Text(
-                                                  'Oldingi xabarlar',
-                                                  style:
-                                                      TextStyle(fontSize: 11.5),
-                                                ),
-                                              ),
+                        : Stack(
+                            children: [
+                              ListenableBuilder(
+                                listenable: Listenable.merge(
+                                  [_messagesVersion, _isLoadingMoreNotifier],
+                                ),
+                                builder: (context, _) {
+                                  if (_messages.isEmpty) {
+                                    return Center(
+                                      child: Text(
+                                        'Hozircha xabarlar yo\'q.\nBirinchi bo\'lib yozing!',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: isDark
+                                              ? AppColors.textMutedDark
+                                              : AppColors.textMutedLight,
+                                        ),
                                       ),
                                     );
                                   }
-                                  final messageIndex =
-                                      _messages.length - 1 - index;
-                                  final message = _messages[messageIndex];
-                                  final previous = messageIndex > 0
-                                      ? _messages[messageIndex - 1]
-                                      : null;
-                                  final showDate = previous == null ||
-                                      _dateLabel(previous.createdAt) !=
-                                          _dateLabel(message.createdAt);
-
-                                  return Column(
-                                    key: ValueKey('comm_msg_${message.id}'),
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      if (showDate)
-                                        Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            vertical: 10,
+                                  final items = _itemsForCurrentVersion();
+                                  return ListView.builder(
+                                    controller: _scrollController,
+                                    reverse: true,
+                                    addAutomaticKeepAlives: false,
+                                    keyboardDismissBehavior:
+                                        ScrollViewKeyboardDismissBehavior
+                                            .onDrag,
+                                    padding: const EdgeInsets.fromLTRB(
+                                      12,
+                                      10,
+                                      12,
+                                      16,
+                                    ),
+                                    itemCount:
+                                        items.length + (_hasMore ? 1 : 0),
+                                    itemBuilder: (context, index) {
+                                      if (_hasMore && index == items.length) {
+                                        return Padding(
+                                          padding: const EdgeInsets.only(
+                                            bottom: 8,
                                           ),
                                           child: Center(
-                                            child: Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                horizontal: 10,
-                                                vertical: 3,
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color: isDark
-                                                    ? AppColors
-                                                        .surfaceDarkSubtle
-                                                    : AppColors
-                                                        .surfaceLightSubtle,
-                                                borderRadius:
-                                                    BorderRadius.circular(999),
-                                              ),
-                                              child: Text(
-                                                _dateLabel(message.createdAt),
-                                                style: TextStyle(
-                                                  fontSize: 10,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: isDark
-                                                      ? AppColors.textMutedDark
-                                                      : AppColors
-                                                          .textMutedLight,
+                                            child: _isLoadingMoreNotifier.value
+                                                ? const SizedBox(
+                                                    width: 16,
+                                                    height: 16,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                          strokeWidth: 2,
+                                                        ),
+                                                  )
+                                                : TextButton(
+                                                    onPressed: _loadMore,
+                                                    child: const Text(
+                                                      'Oldingi xabarlar',
+                                                      style: TextStyle(
+                                                        fontSize: 12,
+                                                      ),
+                                                    ),
+                                                  ),
+                                          ),
+                                        );
+                                      }
+                                      final item =
+                                          items[items.length - 1 - index];
+                                      return switch (item) {
+                                        _CommunityDayItem(:final day) =>
+                                          Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              vertical: 10,
+                                            ),
+                                            child: Center(
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 12,
+                                                      vertical: 4,
+                                                    ),
+                                                decoration: BoxDecoration(
+                                                  color: AppColors.cardSurface(
+                                                    isDark,
+                                                  ),
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                        AppTheme.radiusFull,
+                                                      ),
+                                                ),
+                                                child: Text(
+                                                  _formatDayLabel(day),
+                                                  style: TextStyle(
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: isDark
+                                                        ? AppColors
+                                                              .textMutedDark
+                                                        : AppColors
+                                                              .textMutedLight,
+                                                  ),
                                                 ),
                                               ),
                                             ),
                                           ),
-                                        ),
-                                      _buildMessage(message, isDark),
-                                    ],
+                                        _CommunityMessageItem() =>
+                                          RepaintBoundary(
+                                            key: ValueKey(
+                                              'comm_msg_${item.message.id}',
+                                            ),
+                                            child: _buildMessage(
+                                              item,
+                                              isDark,
+                                              maxBubbleWidth: maxBubbleWidth,
+                                            ),
+                                          ),
+                                      };
+                                    },
                                   );
                                 },
-                              );
-                            },
+                              ),
+                              Positioned(
+                                right: 12,
+                                bottom: 14,
+                                child: _buildJumpToLatest(isDark),
+                              ),
+                            ],
                           ),
-          ),
-          ValueListenableBuilder<String?>(
-            valueListenable: _typingLabelNotifier,
-            builder: (context, typingLabel, _) {
-              if (typingLabel == null) return const SizedBox.shrink();
-              return Padding(
-                padding: const EdgeInsets.only(left: 16, bottom: 2),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    typingLabel,
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      color: isDark
-                          ? AppColors.textMutedDark
-                          : AppColors.textMutedLight,
-                    ),
-                  ),
-                ),
-              );
-            },
           ),
           KeyboardInsetPadding(
             includeBottomSafeArea: true,
@@ -1325,339 +1704,405 @@ class _CommunityScreenState extends State<CommunityScreen>
     );
   }
 
-  Widget _buildMessage(CommunityMessage message, bool isDark) {
-    final bubbleColor = message.isMine
-        ? AppColors.accentSurface(isDark)
-        : AppColors.cardSurface(isDark);
+  Widget _buildJumpToLatest(bool isDark) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: _showJumpToLatest,
+      builder: (context, visible, child) {
+        return IgnorePointer(
+          ignoring: !visible,
+          child: AnimatedOpacity(
+            opacity: visible ? 1 : 0,
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOut,
+            child: AnimatedScale(
+              scale: visible ? 1 : 0.85,
+              duration: const Duration(milliseconds: 160),
+              curve: Curves.easeOut,
+              child: child,
+            ),
+          ),
+        );
+      },
+      child: Container(
+        decoration: BoxDecoration(
+          color: AppColors.cardSurface(isDark),
+          shape: BoxShape.circle,
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withAlpha(isDark ? 95 : 28),
+              blurRadius: 14,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          shape: const CircleBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => _scrollToBottom(),
+            customBorder: const CircleBorder(),
+            child: SizedBox(
+              width: 42,
+              height: 42,
+              child: Icon(
+                Icons.arrow_downward_rounded,
+                size: 19,
+                color: AppColors.accent(isDark),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMessage(
+    _CommunityMessageItem item,
+    bool isDark, {
+    required double maxBubbleWidth,
+  }) {
+    final message = item.message;
+    final isMe = message.isMine;
+    final canAct = !message.pending && !message.failed;
+    final sentBg = message.failed
+        ? AppColors.dangerSurface
+        : (isDark ? AppColors.primary : AppColors.primaryActive);
+    final bubbleColor = isMe ? sentBg : AppColors.cardSurface(isDark);
+    final textColor = isMe
+        ? Colors.white
+        : (isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight);
+    final metaColor = isMe
+        ? Colors.white.withAlpha(200)
+        : (isDark ? AppColors.textMutedDark : AppColors.textMutedLight);
+    final tailRadius = Radius.circular(item.isLastInRun ? 6 : 18);
+    final imageUrls = message.attachments
+        .where((a) => a.kind == 'image' && a.url.isNotEmpty)
+        .map((a) => a.url)
+        .toList(growable: false);
+
+    final bubbleBody = Builder(
+      builder: (bubbleCtx) => GestureDetector(
+        onTap: message.failed
+            ? () => _retryFailedMessage(message)
+            : (canAct
+                  ? () => _showMessageActions(message, anchorContext: bubbleCtx)
+                  : null),
+        onLongPress: canAct
+            ? () {
+                HapticFeedback.mediumImpact();
+                _showMessageActions(message, anchorContext: bubbleCtx);
+              }
+            : null,
+        child: Column(
+          crossAxisAlignment:
+              isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+          children: [
+            Container(
+              constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+              decoration: BoxDecoration(
+                color: bubbleColor,
+                borderRadius: BorderRadius.only(
+                  topLeft: const Radius.circular(18),
+                  topRight: const Radius.circular(18),
+                  bottomLeft: isMe ? const Radius.circular(18) : tailRadius,
+                  bottomRight: isMe ? tailRadius : const Radius.circular(18),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (!isMe && item.isFirstInRun) ...[
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            message.sender.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.accent(isDark),
+                            ),
+                          ),
+                        ),
+                        if (message.sender.verified) ...[
+                          const SizedBox(width: 4),
+                          const VerifiedBadge(size: 13),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                  ],
+                  if (message.replyTo != null)
+                    InkWell(
+                      onTap: () => _scrollToMessage(message.replyTo!.id),
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        width: double.infinity,
+                        margin: const EdgeInsets.only(bottom: 6),
+                        padding: const EdgeInsets.fromLTRB(9, 5, 8, 5),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border(
+                            left: BorderSide(
+                              color: isMe
+                                  ? Colors.white
+                                  : AppColors.accent(isDark),
+                              width: 3,
+                            ),
+                          ),
+                          color: isMe
+                              ? Colors.black.withAlpha(32)
+                              : AppColors.inputSurface(isDark),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              message.replyTo!.senderName ?? 'Foydalanuvchi',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: isMe
+                                    ? Colors.white
+                                    : AppColors.accent(isDark),
+                              ),
+                            ),
+                            Text(
+                              message.replyTo!.isDeleted
+                                  ? 'Xabar o\'chirilgan'
+                                  : (message.replyTo!.content.isEmpty
+                                        ? 'Ilova'
+                                        : message.replyTo!.content),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: isMe
+                                    ? Colors.white.withAlpha(220)
+                                    : (isDark
+                                          ? AppColors.textSecondaryDark
+                                          : AppColors.textSecondaryLight),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  if (message.attachments.isNotEmpty)
+                    Padding(
+                      padding: EdgeInsets.only(
+                        bottom: message.content.isNotEmpty ? 6 : 2,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: message.attachments
+                            .map(
+                              (attachment) => _buildAttachment(
+                                attachment,
+                                isDark,
+                                allImageUrls: imageUrls,
+                                isMineBubble: isMe,
+                              ),
+                            )
+                            .toList(),
+                      ),
+                    ),
+                  if (message.content.isNotEmpty)
+                    Text(
+                      message.content,
+                      style: TextStyle(
+                        fontSize: 14,
+                        height: 1.4,
+                        color: textColor,
+                      ),
+                    ),
+                  const SizedBox(height: 3),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    widthFactor: 1,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (message.failed) ...[
+                          const Icon(
+                            Icons.error_outline_rounded,
+                            size: 12,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 3),
+                          const Text(
+                            'Qayta yuborish',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        if (message.editedAt != null) ...[
+                          Text(
+                            'tahrirlangan',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontStyle: FontStyle.italic,
+                              color: metaColor,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        Text(
+                          _formatTime(message.createdAt),
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                            color: metaColor,
+                          ),
+                        ),
+                        if (isMe && !message.failed) ...[
+                          const SizedBox(width: 4),
+                          Icon(
+                            message.pending
+                                ? Icons.schedule_rounded
+                                : Icons.check_rounded,
+                            size: 13.5,
+                            color: metaColor,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (message.reactions.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: message.reactions
+                      .map(
+                        (reaction) => Material(
+                          color: reaction.reacted
+                              ? AppColors.accentSurface(isDark)
+                              : AppColors.cardSurface(isDark),
+                          shape: const StadiumBorder(),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () =>
+                                _toggleReaction(message, reaction.emoji),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 3.5,
+                              ),
+                              child: Text(
+                                '${reaction.emoji} ${reaction.count}',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                  fontWeight: reaction.reacted
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: reaction.reacted
+                                      ? AppColors.accent(isDark)
+                                      : (isDark
+                                            ? AppColors.textPrimaryDark
+                                            : AppColors.textPrimaryLight),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                      .toList(),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+
+    final alignedRow = isMe
+        ? Align(alignment: Alignment.centerRight, child: bubbleBody)
+        : Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              if (item.isLastInRun)
+                AppAvatar(
+                  imageUrl: message.sender.avatarUrl,
+                  name: message.sender.name,
+                  size: 32,
+                  isVerified: message.sender.verified,
+                )
+              else
+                const SizedBox(width: 32),
+              const SizedBox(width: 8),
+              Flexible(child: bubbleBody),
+            ],
+          );
 
     return ValueListenableBuilder<String?>(
       valueListenable: _highlightIdNotifier,
       builder: (context, highlightId, child) {
         final isHighlighted = highlightId == message.id;
         return Container(
-          margin: const EdgeInsets.only(bottom: 10),
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            color: isHighlighted ? AppColors.accentSurface(isDark) : null,
-          ),
+          margin: EdgeInsets.only(top: item.isFirstInRun ? 10 : 3),
+          padding: isHighlighted
+              ? const EdgeInsets.symmetric(horizontal: 6, vertical: 4)
+              : EdgeInsets.zero,
+          decoration: isHighlighted
+              ? BoxDecoration(
+                  borderRadius: BorderRadius.circular(18),
+                  color: AppColors.accentSurface(isDark),
+                )
+              : null,
           child: child,
         );
       },
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          AppAvatar(
-            imageUrl: message.sender.avatarUrl,
-            name: message.sender.name,
-            size: 32,
-            isVerified: message.sender.verified,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        message.sender.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    if (message.sender.handle.isNotEmpty) ...[
-                      const SizedBox(width: 4),
-                      Text(
-                        '@${message.sender.handle}',
-                        style: TextStyle(
-                          fontSize: 10,
-                          color: isDark
-                              ? AppColors.textMutedDark
-                              : AppColors.textMutedLight,
-                        ),
-                      ),
-                    ],
-                    const SizedBox(width: 6),
-                    Text(
-                      _formatTime(message.createdAt),
-                      style: TextStyle(
-                        fontSize: 9.5,
-                        color: isDark
-                            ? AppColors.textSubMutedDark
-                            : AppColors.textMutedLight,
-                      ),
-                    ),
-                    if (message.editedAt != null) ...[
-                      const SizedBox(width: 4),
-                      Text(
-                        'tahrirlangan',
-                        style: TextStyle(
-                          fontSize: 9,
-                          color: isDark
-                              ? AppColors.textSubMutedDark
-                              : AppColors.textMutedLight,
-                        ),
-                      ),
-                    ],
-                    if (message.pending) ...[
-                      const SizedBox(width: 6),
-                      const SizedBox(
-                        width: 10,
-                        height: 10,
-                        child: CircularProgressIndicator(strokeWidth: 1.5),
-                      ),
-                    ],
-                    if (message.failed) ...[
-                      const SizedBox(width: 6),
-                      InkWell(
-                        onTap: () => _retryFailedMessage(message),
-                        borderRadius: BorderRadius.circular(10),
-                        child: const Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 2,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.error_outline,
-                                size: 12,
-                                color: AppColors.danger,
-                              ),
-                              SizedBox(width: 3),
-                              Text(
-                                'Qayta yuborish',
-                                style: TextStyle(
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.danger,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 4),
-                GestureDetector(
-                  onTap: message.failed
-                      ? () => _retryFailedMessage(message)
-                      : null,
-                  onLongPress: () => _showMessageActions(message),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 9,
-                    ),
-                    decoration: BoxDecoration(
-                      color: bubbleColor,
-                      borderRadius: const BorderRadius.only(
-                        topLeft: Radius.circular(4),
-                        topRight: Radius.circular(16),
-                        bottomLeft: Radius.circular(16),
-                        bottomRight: Radius.circular(16),
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (message.replyTo != null)
-                          InkWell(
-                            onTap: () =>
-                                _scrollToMessage(message.replyTo!.id),
-                            borderRadius: BorderRadius.circular(8),
-                            child: Container(
-                              margin: const EdgeInsets.only(bottom: 6),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                border: Border(
-                                  left: BorderSide(
-                                    color: AppColors.accent(isDark),
-                                    width: 2.5,
-                                  ),
-                                ),
-                                color: isDark
-                                    ? AppColors.backgroundDark.withAlpha(110)
-                                    : AppColors.surfaceLight,
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${message.replyTo!.senderName ?? 'Foydalanuvchi'} ga javob',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppColors.accent(isDark),
-                                    ),
-                                  ),
-                                  Text(
-                                    message.replyTo!.isDeleted
-                                        ? 'Xabar o\'chirilgan'
-                                        : (message.replyTo!.content.isEmpty
-                                            ? '📎 Ilova'
-                                            : message.replyTo!.content),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      color: isDark
-                                          ? AppColors.textMutedDark
-                                          : AppColors.textSecondaryLight,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        if (message.content.isNotEmpty)
-                          Text(
-                            message.content,
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              height: 1.4,
-                            ),
-                          ),
-                        if (message.attachments.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 6),
-                            child: Column(
-                              children: message.attachments
-                                  .map((attachment) =>
-                                      _buildAttachment(attachment, isDark))
-                                  .toList(),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Wrap(
-                  spacing: 4,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    ...message.reactions.map(
-                      (reaction) => Material(
-                        color: reaction.reacted
-                            ? AppColors.accentSurface(isDark)
-                            : AppColors.inputSurface(isDark),
-                        shape: const StadiumBorder(),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: () => _toggleReaction(message, reaction.emoji),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 9,
-                              vertical: 4,
-                            ),
-                            child: Text(
-                              '${reaction.emoji} ${reaction.count}',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: reaction.reacted
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
-                                color: reaction.reacted
-                                    ? AppColors.accent(isDark)
-                                    : null,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    Material(
-                      color: AppColors.inputSurface(isDark),
-                      shape: const StadiumBorder(),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: () => _showMessageActions(message),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 4,
-                          ),
-                          child: Icon(
-                            Icons.add_reaction_outlined,
-                            size: 13,
-                            color: isDark
-                                ? AppColors.textMutedDark
-                                : AppColors.textMutedLight,
-                          ),
-                        ),
-                      ),
-                    ),
-                    InkWell(
-                      onTap: () {
-                        _replyToNotifier.value = message;
-                        _focusNode.requestFocus();
-                      },
-                      borderRadius: BorderRadius.circular(16),
-                      child: Padding(
-                        padding: const EdgeInsets.all(6),
-                        child: Icon(
-                          Icons.reply_rounded,
-                          size: 15,
-                          color: isDark
-                              ? AppColors.textMutedDark
-                              : AppColors.textMutedLight,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
+      child: SwipeToReplyWrapper(
+        enabled: canAct,
+        onReply: () => _startReply(message),
+        child: alignedRow,
       ),
     );
   }
 
-  Widget _buildAttachment(CommunityAttachment attachment, bool isDark) {
+  Widget _buildAttachment(
+    CommunityAttachment attachment,
+    bool isDark, {
+    required List<String> allImageUrls,
+    required bool isMineBubble,
+  }) {
     if (attachment.kind == 'image') {
+      final initialIdx = allImageUrls.indexOf(attachment.url);
       return Padding(
-        padding: const EdgeInsets.only(bottom: 6),
-        child: InkWell(
-          onTap: () => launchUrl(
-            Uri.parse(attachment.url),
-            mode: LaunchMode.externalApplication,
+        padding: const EdgeInsets.only(bottom: 4),
+        child: GestureDetector(
+          onTap: () => MediaLightbox.show(
+            context,
+            urls: allImageUrls.isNotEmpty ? allImageUrls : [attachment.url],
+            initialIndex: initialIdx < 0 ? 0 : initialIdx,
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            child: Image.network(
-              attachment.url,
-              cacheWidth: 720,
+            borderRadius: BorderRadius.circular(12),
+            child: AppMediaImage(
+              source: attachment.url,
+              width: 230,
+              height: 170,
+              maxCacheWidth: 640,
               fit: BoxFit.cover,
-              loadingBuilder: (context, child, progress) {
-                if (progress == null) return child;
-                return const SizedBox(
-                  height: 120,
-                  child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-                );
-              },
-              errorBuilder: (_, _, _) => Container(
-                padding: const EdgeInsets.all(10),
-                color: isDark ? Colors.black : AppColors.surfaceLightSubtle,
-                child: Text(
-                  attachment.name,
-                  style: const TextStyle(fontSize: 11),
-                ),
-              ),
             ),
           ),
         ),
@@ -1665,29 +2110,39 @@ class _CommunityScreenState extends State<CommunityScreen>
     }
 
     final isVideo = attachment.kind == 'video';
+    final cardColor = isMineBubble
+        ? Colors.black.withAlpha(32)
+        : AppColors.inputSurface(isDark);
+    final fgColor = isMineBubble
+        ? Colors.white
+        : (isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight);
+    final subColor = isMineBubble
+        ? Colors.white.withAlpha(190)
+        : (isDark ? AppColors.textMutedDark : AppColors.textMutedLight);
+
     return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.only(bottom: 4),
       child: InkWell(
-        onTap: () => launchUrl(
-          Uri.parse(attachment.url),
-          mode: LaunchMode.externalApplication,
-        ),
-        borderRadius: BorderRadius.circular(10),
+        onTap: () => _openExternalUrl(attachment.url),
+        borderRadius: BorderRadius.circular(12),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
-            color: AppColors.inputSurface(isDark),
+            color: cardColor,
           ),
           child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                isVideo ? Icons.play_circle_outline_rounded : Icons.description_outlined,
+                isVideo
+                    ? Icons.play_circle_outline_rounded
+                    : Icons.description_outlined,
                 size: 22,
-                color: AppColors.accent(isDark),
+                color: isMineBubble ? Colors.white : AppColors.accent(isDark),
               ),
               const SizedBox(width: 8),
-              Expanded(
+              Flexible(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1695,30 +2150,21 @@ class _CommunityScreenState extends State<CommunityScreen>
                       attachment.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 11.5,
+                      style: TextStyle(
+                        fontSize: 12,
                         fontWeight: FontWeight.w600,
+                        color: fgColor,
                       ),
                     ),
                     Text(
                       '${_formatBytes(attachment.sizeBytes)} · ${isVideo ? 'video' : 'fayl'}',
-                      style: TextStyle(
-                        fontSize: 9.5,
-                        color: isDark
-                            ? AppColors.textMutedDark
-                            : AppColors.textMutedLight,
-                      ),
+                      style: TextStyle(fontSize: 10, color: subColor),
                     ),
                   ],
                 ),
               ),
-              Icon(
-                Icons.open_in_new_rounded,
-                size: 14,
-                color: isDark
-                    ? AppColors.textMutedDark
-                    : AppColors.textMutedLight,
-              ),
+              const SizedBox(width: 8),
+              Icon(Icons.open_in_new_rounded, size: 14, color: subColor),
             ],
           ),
         ),
@@ -1727,8 +2173,10 @@ class _CommunityScreenState extends State<CommunityScreen>
   }
 
   Widget _buildComposer(bool isDark) {
+    final fieldFill = AppColors.inputSurface(isDark);
+
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
       decoration: BoxDecoration(
         color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
         border: Border(
@@ -1741,165 +2189,198 @@ class _CommunityScreenState extends State<CommunityScreen>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          ValueListenableBuilder<CommunityMessage?>(
-            valueListenable: _replyToNotifier,
-            builder: (context, replyTo, _) {
-              if (replyTo == null) return const SizedBox.shrink();
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 7,
+          ListenableBuilder(
+            listenable: Listenable.merge([_replyToNotifier, _editingNotifier]),
+            builder: (context, _) {
+              final editing = _editingNotifier.value;
+              final replyTo = _replyToNotifier.value;
+              final isEditing = editing != null;
+              final target = isEditing ? editing : replyTo;
+              if (target == null) return const SizedBox.shrink();
+
+              final label = isEditing
+                  ? 'Xabarni tahrirlash'
+                  : '${target.sender.name} ga javob';
+              final preview = target.content.trim().isNotEmpty
+                  ? target.content.trim()
+                  : 'Ilova';
+
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.fromLTRB(12, 7, 6, 7),
+                decoration: BoxDecoration(
+                  color: fieldFill,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border(
+                    left: BorderSide(
+                      color: AppColors.accent(isDark),
+                      width: 3,
+                    ),
                   ),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(12),
-                    color: AppColors.accentSurface(isDark),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.reply_rounded,
-                        size: 14,
-                        color: AppColors.accent(isDark),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${replyTo.sender.name} ga javob',
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.accent(isDark),
-                              ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      isEditing ? Icons.edit_outlined : Icons.reply_rounded,
+                      size: 16,
+                      color: AppColors.accent(isDark),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.accent(isDark),
                             ),
-                            Text(
-                              replyTo.content.isEmpty
-                                  ? '📎 Ilova'
-                                  : replyTo.content,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                color: isDark
-                                    ? AppColors.textMutedDark
-                                    : AppColors.textMutedLight,
-                              ),
+                          ),
+                          Text(
+                            preview,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: isDark
+                                  ? AppColors.textSecondaryDark
+                                  : AppColors.textSecondaryLight,
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                      InkWell(
-                        onTap: () => _replyToNotifier.value = null,
-                        child: const Icon(Icons.close_rounded, size: 14),
-                      ),
-                    ],
-                  ),
+                    ),
+                    IconButton(
+                      onPressed: _cancelComposerContext,
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.close_rounded, size: 17),
+                    ),
+                  ],
                 ),
               );
             },
           ),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               ValueListenableBuilder<bool>(
                 valueListenable: _isUploadingNotifier,
-                builder: (context, isUploading, _) => Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      onPressed: isUploading
-                          ? null
-                          : () => _pickAttachment(video: false),
-                      icon: isUploading
-                          ? const SizedBox(
+                builder: (context, isUploading, _) {
+                  final button = Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: fieldFill,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Center(
+                      child: isUploading
+                          ? SizedBox(
                               width: 18,
                               height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: AppColors.accent(isDark),
+                              ),
                             )
-                          : const Icon(Icons.image_outlined, size: 21),
-                      tooltip: 'Rasm yuklash',
+                          : Icon(
+                              Icons.add_rounded,
+                              size: 22,
+                              color: isDark
+                                  ? AppColors.textSecondaryDark
+                                  : AppColors.textSecondaryLight,
+                            ),
                     ),
-                    IconButton(
-                      onPressed: isUploading
-                          ? null
-                          : () => _pickAttachment(video: true),
-                      icon: const Icon(Icons.videocam_outlined, size: 21),
-                      tooltip: 'Video yuklash',
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: TextField(
-                  controller: _textController,
-                  focusNode: _focusNode,
-                  minLines: 1,
-                  maxLines: 5,
-                  textInputAction: TextInputAction.newline,
-                  onChanged: (_) => _notifyTyping(),
-                  decoration: InputDecoration(
-                    hintText: 'Guruhga xabar yozing...',
-                    hintStyle: TextStyle(
-                      fontSize: 12.5,
-                      color: isDark
-                          ? AppColors.textMutedDark
-                          : AppColors.textMutedLight,
-                    ),
-                    filled: true,
-                    fillColor: AppColors.inputSurface(isDark),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 10,
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AppTheme.radiusFull),
-                      borderSide: BorderSide.none,
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AppTheme.radiusFull),
-                      borderSide: BorderSide.none,
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AppTheme.radiusFull),
-                      borderSide: BorderSide(
-                        color: AppColors.accent(isDark),
-                        width: 1.5,
+                  );
+                  if (isUploading) return button;
+                  return LiquidGlassDropdown<String>(
+                    options: const [
+                      LiquidGlassMenuOption(
+                        value: 'image',
+                        label: 'Rasm yuborish',
+                        icon: Icons.photo_library_outlined,
                       ),
+                      LiquidGlassMenuOption(
+                        value: 'video',
+                        label: 'Video yuborish',
+                        icon: Icons.videocam_outlined,
+                      ),
+                    ],
+                    onSelected: (choice) =>
+                        _pickAttachment(video: choice == 'video'),
+                    child: Tooltip(
+                      message: 'Rasm yoki video',
+                      child: button,
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  decoration: BoxDecoration(
+                    color: fieldFill,
+                    borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+                  ),
+                  child: TextField(
+                    controller: _textController,
+                    focusNode: _focusNode,
+                    minLines: 1,
+                    maxLines: 5,
+                    textInputAction: TextInputAction.send,
+                    onChanged: (_) => _notifyTyping(),
+                    onSubmitted: (_) => _send(),
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      color: isDark
+                          ? AppColors.textPrimaryDark
+                          : AppColors.textPrimaryLight,
+                    ),
+                    decoration: const InputDecoration(
+                      hintText: 'Guruhga xabar yozing...',
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(vertical: 10.5),
                     ),
                   ),
-                  style: const TextStyle(fontSize: 13),
                 ),
               ),
-              const SizedBox(width: 6),
-              ListenableBuilder(
-                listenable: Listenable.merge(
-                  [_hasComposerText, _isSendingNotifier],
-                ),
-                builder: (context, _) {
-                  final hasText = _hasComposerText.value;
-                  final isSending = _isSendingNotifier.value;
-                  return IconButton.filled(
-                    onPressed: (isSending || !hasText) ? null : _send,
-                    style: IconButton.styleFrom(
-                      backgroundColor:
-                          isDark ? AppColors.primary : AppColors.slateAccent,
-                      foregroundColor: Colors.white,
-                      disabledBackgroundColor: AppColors.inputSurface(isDark),
+              const SizedBox(width: 8),
+              ValueListenableBuilder<bool>(
+                valueListenable: _hasComposerText,
+                builder: (context, hasText, _) {
+                  final activeBg = isDark
+                      ? AppColors.primary
+                      : AppColors.primaryActive;
+                  return AnimatedScale(
+                    scale: hasText ? 1 : 0.92,
+                    duration: const Duration(milliseconds: 160),
+                    curve: Curves.easeOut,
+                    child: IconButton(
+                      onPressed: hasText ? _send : null,
+                      tooltip: 'Yuborish',
+                      style: IconButton.styleFrom(
+                        backgroundColor: hasText ? activeBg : fieldFill,
+                        disabledBackgroundColor: fieldFill,
+                        foregroundColor: Colors.white,
+                        disabledForegroundColor: isDark
+                            ? AppColors.textMutedDark
+                            : AppColors.textMutedLight,
+                        shape: const CircleBorder(),
+                        padding: const EdgeInsets.all(10),
+                        minimumSize: const Size(42, 42),
+                      ),
+                      icon: const Icon(Icons.send_rounded, size: 18),
                     ),
-                    icon: isSending
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Icon(Icons.send_rounded, size: 18),
-                    tooltip: 'Yuborish',
                   );
                 },
               ),
@@ -1911,76 +2392,75 @@ class _CommunityScreenState extends State<CommunityScreen>
   }
 }
 
-class _EditMessageDialog extends StatefulWidget {
-  final String initialText;
+class _GroupStatTile extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color? accentColor;
+  final bool isDark;
 
-  const _EditMessageDialog({required this.initialText});
-
-  @override
-  State<_EditMessageDialog> createState() => _EditMessageDialogState();
-}
-
-class _EditMessageDialogState extends State<_EditMessageDialog> {
-  late final TextEditingController _controller =
-      TextEditingController(text: widget.initialText);
-  final FocusNode _focusNode = FocusNode();
-  bool _focusScheduled = false;
-  VoidCallback? _routeStatusRemover;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_focusScheduled) return;
-    _focusScheduled = true;
-    final anim = ModalRoute.of(context)?.animation;
-    if (anim == null || anim.status == AnimationStatus.completed) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _focusNode.requestFocus();
-      });
-      return;
-    }
-    void onStatus(AnimationStatus status) {
-      if (status == AnimationStatus.completed) {
-        anim.removeStatusListener(onStatus);
-        _routeStatusRemover = null;
-        if (mounted) _focusNode.requestFocus();
-      }
-    }
-    _routeStatusRemover = () => anim.removeStatusListener(onStatus);
-    anim.addStatusListener(onStatus);
-  }
-
-  @override
-  void dispose() {
-    _routeStatusRemover?.call();
-    _routeStatusRemover = null;
-    _focusNode.dispose();
-    _controller.dispose();
-    super.dispose();
-  }
+  const _GroupStatTile({
+    required this.label,
+    required this.value,
+    this.accentColor,
+    required this.isDark,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      scrollable: true,
-      title: const Text('Xabarni tahrirlash'),
-      content: TextField(
-        controller: _controller,
-        focusNode: _focusNode,
-        maxLines: 4,
-        minLines: 1,
-        decoration: const InputDecoration(hintText: 'Yangi matn'),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: AppColors.cardSurface(isDark),
+        borderRadius: BorderRadius.circular(AppTheme.radiusCard),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Bekor qilish'),
-        ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
-          child: const Text('Saqlash'),
-        ),
-      ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              fontFeatures: const [FontFeature.tabularFigures()],
+              color: accentColor ??
+                  (isDark
+                      ? AppColors.textPrimaryDark
+                      : AppColors.textPrimaryLight),
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              color: isDark
+                  ? AppColors.textMutedDark
+                  : AppColors.textMutedLight,
+            ),
+          ),
+        ],
+      ),
     );
   }
+}
+
+sealed class _CommunityItem {
+  const _CommunityItem();
+}
+
+class _CommunityDayItem extends _CommunityItem {
+  final DateTime day;
+  const _CommunityDayItem(this.day);
+}
+
+class _CommunityMessageItem extends _CommunityItem {
+  final CommunityMessage message;
+  final bool isFirstInRun;
+  final bool isLastInRun;
+
+  const _CommunityMessageItem(
+    this.message, {
+    required this.isFirstInRun,
+    required this.isLastInRun,
+  });
 }

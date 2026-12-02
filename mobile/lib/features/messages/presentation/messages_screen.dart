@@ -88,45 +88,66 @@ class _MessagesScreenState extends State<MessagesScreen> {
 
     return Scaffold(
       resizeToAvoidBottomInset: false,
-      appBar: AppBar(title: const Text('Xabarlar')),
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 19),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+        title: const Text('Xabarlar'),
+      ),
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
-            child: TextField(
-              controller: _searchController,
-              onChanged: _onSearchChanged,
-              textInputAction: TextInputAction.search,
-              decoration: InputDecoration(
-                hintText: 'Suhbat yoki foydalanuvchi qidirish...',
-                prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                suffixIcon: ValueListenableBuilder<TextEditingValue>(
-                  valueListenable: _searchController,
-                  builder: (context, value, _) {
-                    if (value.text.isEmpty) return const SizedBox.shrink();
-                    return IconButton(
-                      onPressed: _clearSearch,
-                      icon: const Icon(Icons.close_rounded, size: 18),
-                      visualDensity: VisualDensity.compact,
-                    );
-                  },
-                ),
-                isDense: true,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(AppTheme.radiusFull),
-                  borderSide: BorderSide.none,
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(AppTheme.radiusFull),
-                  borderSide: BorderSide.none,
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(AppTheme.radiusFull),
-                  borderSide: BorderSide(
-                    color: AppColors.accent(isDark),
-                    width: 1.5,
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+            child: Container(
+              height: 44,
+              decoration: BoxDecoration(
+                color: AppColors.inputSurface(isDark),
+                borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _searchController,
+                      onChanged: _onSearchChanged,
+                      textInputAction: TextInputAction.search,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: isDark
+                            ? AppColors.textPrimaryDark
+                            : AppColors.textPrimaryLight,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: 'Suhbat yoki foydalanuvchi qidirish...',
+                        filled: false,
+                        prefixIcon: Icon(
+                          Icons.search_rounded,
+                          size: 20,
+                          color: isDark
+                              ? AppColors.textMutedDark
+                              : AppColors.textMutedLight,
+                        ),
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        contentPadding:
+                            const EdgeInsets.symmetric(vertical: 11),
+                      ),
+                    ),
                   ),
-                ),
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _searchController,
+                    builder: (context, value, _) {
+                      if (value.text.isEmpty) return const SizedBox.shrink();
+                      return IconButton(
+                        onPressed: _clearSearch,
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        visualDensity: VisualDensity.compact,
+                      );
+                    },
+                  ),
+                ],
               ),
             ),
           ),
@@ -178,11 +199,9 @@ class _MessagesScreenState extends State<MessagesScreen> {
                               return const SizedBox.shrink();
                             }
                             return Divider(
-                              color: isDark
-                                  ? AppColors.borderDark
-                                  : AppColors.borderLight,
+                              color: AppColors.hairline(isDark),
                               height: 1,
-                              indent: 72,
+                              indent: 74,
                             );
                           },
                           itemBuilder: (context, index) {
@@ -193,12 +212,14 @@ class _MessagesScreenState extends State<MessagesScreen> {
                               );
                             }
                             final conv = convs[index];
-                            return _ConversationTile(
+                            return RepaintBoundary(
                               key: ValueKey('conv_${conv.id}'),
-                              conversation: conv,
-                              isTyping: widget.controller.isPeerTyping(conv.id),
-                              isDark: isDark,
-                              onTap: () => _openChat(conv),
+                              child: _ConversationTile(
+                                conversation: conv,
+                                isTyping: widget.controller.isPeerTyping(conv.id),
+                                isDark: isDark,
+                                onTap: () => _openChat(conv),
+                              ),
                             );
                           },
                         ),
@@ -246,7 +267,6 @@ class _ConversationTile extends StatelessWidget {
   final VoidCallback onTap;
 
   const _ConversationTile({
-    super.key,
     required this.conversation,
     required this.isTyping,
     required this.isDark,
