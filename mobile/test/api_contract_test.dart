@@ -1,4 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:mobile/core/network/api_client.dart';
 import 'package:mobile/core/network/upload_service.dart';
 import 'package:mobile/features/feed/models/post.dart';
 import 'package:mobile/features/messages/models/conversation.dart';
@@ -156,4 +162,88 @@ void main() {
       expect(policy.supportsDirectVideoUpload, isTrue);
     });
   });
+
+  group('UploadServiceImpl.validateVideo policy resolution', () {
+    test('allows >60MB video without explicit policy when server returns unlimited', () async {
+      final mockHttp = MockClient((req) async {
+        if (req.url.path.endsWith('/upload/policy')) {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'tier': 'unlimited',
+                'isUnlimited': true,
+                'maxFileSizeBytes': null,
+                'maxFileSizeLabel': 'Cheksiz',
+                'directVideoThresholdBytes': 4194304,
+                'supportsDirectVideoUpload': true,
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+      final apiClient = ApiClient(
+        client: mockHttp,
+        baseUrl: 'https://example.test/api',
+        authToken: 'vip-token',
+      );
+      final service = UploadServiceImpl(apiClient: apiClient);
+      final bigVideo = _FakeSizedXFile('big.mp4', 150 * 1024 * 1024);
+
+      final validated = await service.validateVideo(bigVideo);
+
+      expect(validated.size, 150 * 1024 * 1024);
+      expect(validated.mimeType, 'video/mp4');
+    });
+
+    test('rejects >60MB video when server returns standard 60 MB policy', () async {
+      final mockHttp = MockClient((req) async {
+        if (req.url.path.endsWith('/upload/policy')) {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'tier': 'standard',
+                'isUnlimited': false,
+                'maxFileSizeBytes': 62914560,
+                'maxFileSizeLabel': '60 MB',
+                'directVideoThresholdBytes': 4194304,
+                'supportsDirectVideoUpload': true,
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+      final apiClient = ApiClient(
+        client: mockHttp,
+        baseUrl: 'https://example.test/api',
+        authToken: 'std-token',
+      );
+      final service = UploadServiceImpl(apiClient: apiClient);
+      final bigVideo = _FakeSizedXFile('big.mp4', 150 * 1024 * 1024);
+
+      await expectLater(
+        service.validateVideo(bigVideo),
+        throwsA(
+          isA<UploadException>().having(
+            (e) => e.message,
+            'message',
+            contains('60 MB'),
+          ),
+        ),
+      );
+    });
+  });
+}
+
+class _FakeSizedXFile extends XFile {
+  final int _size;
+  _FakeSizedXFile(super.path, this._size);
+
+  @override
+  Future<int> length() async => _size;
 }

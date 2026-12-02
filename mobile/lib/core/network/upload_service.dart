@@ -85,8 +85,17 @@ class ValidatedMediaFile {
 }
 
 abstract class UploadService {
-  Future<ValidatedMediaFile> validateImage(XFile file, {UploadPolicy? policy});
-  Future<ValidatedMediaFile> validateVideo(XFile file, {UploadPolicy? policy});
+  Future<UploadPolicy> fetchPolicy({String? authToken});
+  Future<ValidatedMediaFile> validateImage(
+    XFile file, {
+    UploadPolicy? policy,
+    String? authToken,
+  });
+  Future<ValidatedMediaFile> validateVideo(
+    XFile file, {
+    UploadPolicy? policy,
+    String? authToken,
+  });
   Future<UploadResult> uploadImage(
     XFile file, {
     String folder = 'posts',
@@ -135,6 +144,7 @@ class UploadServiceImpl implements UploadService {
     _sharedClient?.close();
   }
 
+  @override
   Future<UploadPolicy> fetchPolicy({String? authToken}) async {
     final effectiveToken = authToken ?? _apiClient?.authToken ?? '';
     final now = DateTime.now();
@@ -209,9 +219,11 @@ class UploadServiceImpl implements UploadService {
   Future<ValidatedMediaFile> validateImage(
     XFile file, {
     UploadPolicy? policy,
+    String? authToken,
   }) async {
     final size = await file.length();
-    _enforcePolicySize(size, policy ?? const UploadPolicy.standard());
+    final effectivePolicy = policy ?? await fetchPolicy(authToken: authToken);
+    _enforcePolicySize(size, effectivePolicy);
 
     String mimeType = lookupMimeType(file.path) ?? 'image/jpeg';
     if (mimeType == 'image/jpg') mimeType = 'image/jpeg';
@@ -229,9 +241,11 @@ class UploadServiceImpl implements UploadService {
   Future<ValidatedMediaFile> validateVideo(
     XFile file, {
     UploadPolicy? policy,
+    String? authToken,
   }) async {
     final size = await file.length();
-    _enforcePolicySize(size, policy ?? const UploadPolicy.standard());
+    final effectivePolicy = policy ?? await fetchPolicy(authToken: authToken);
+    _enforcePolicySize(size, effectivePolicy);
 
     final mimeType = lookupMimeType(file.path) ?? 'video/mp4';
     if (!allowedVideoMimes.contains(mimeType)) {

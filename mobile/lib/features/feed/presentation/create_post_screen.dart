@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../../core/constants/app_constants.dart';
@@ -103,6 +105,9 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     super.initState();
     _uploadService = widget.uploadService ??
         UploadServiceImpl(apiClient: widget.authController.apiClient);
+    unawaited(
+      _uploadService.fetchPolicy(authToken: widget.authController.authToken),
+    );
     _ownsTagsController = widget.tagsController == null;
     _tagsController = widget.tagsController ??
         TagsController(
@@ -206,7 +211,10 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     try {
       final video = await _picker.pickVideo(source: ImageSource.gallery);
       if (video == null || !mounted) return;
-      await _uploadService.validateVideo(video);
+      await _uploadService.validateVideo(
+        video,
+        authToken: widget.authController.authToken,
+      );
       if (!mounted) return;
       _mediaItemsNotifier.value = [
         ..._mediaItems,
@@ -224,7 +232,10 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       final added = <DraftMediaItem>[];
       for (final file in files) {
         if (_mediaItems.length + added.length >= AppConstants.maxPostMediaCount) break;
-        await _uploadService.validateImage(file);
+        await _uploadService.validateImage(
+          file,
+          authToken: widget.authController.authToken,
+        );
         if (!mounted) return;
         added.add(DraftMediaItem(source: file.path, pendingFile: file));
       }
