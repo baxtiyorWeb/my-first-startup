@@ -68,7 +68,11 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const tokenRes = await fetch("https://yulemdo.uz/api/oauth/token", {
+    const yulemdoApiBase = (
+      process.env.YULEMDO_API_BASE_URL || "https://api.yulemdo.uz"
+    ).replace(/\/$/, "");
+
+    const tokenRes = await fetch(`${yulemdoApiBase}/api/oauth/token`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -82,7 +86,10 @@ export async function POST(req: NextRequest) {
     });
 
     if (!tokenRes.ok) {
-      console.warn(`[AUTH YULEMDO] Token exchange failed (HTTP ${tokenRes.status})`);
+      const errBody = await tokenRes.text().catch(() => "");
+      console.warn(
+        `[AUTH YULEMDO] Token exchange failed (HTTP ${tokenRes.status}): ${errBody.slice(0, 300)}`
+      );
       throw AppError.unauthorized("Yulemdo token almashinuvi amalga oshmadi");
     }
 
@@ -97,14 +104,17 @@ export async function POST(req: NextRequest) {
       throw AppError.unauthorized("Yulemdo access tokeni olinmadi");
     }
 
-    const userRes = await fetch("https://yulemdo.uz/api/oauth/userinfo", {
+    const userRes = await fetch(`${yulemdoApiBase}/api/oauth/userinfo`, {
       method: "GET",
       headers: { Authorization: `Bearer ${accessToken}` },
       signal: AbortSignal.timeout(10_000),
     });
 
     if (!userRes.ok) {
-      console.warn(`[AUTH YULEMDO] Userinfo fetch failed (HTTP ${userRes.status})`);
+      const errBody = await userRes.text().catch(() => "");
+      console.warn(
+        `[AUTH YULEMDO] Userinfo fetch failed (HTTP ${userRes.status}): ${errBody.slice(0, 300)}`
+      );
       throw AppError.unauthorized("Yulemdo foydalanuvchi ma’lumotlarini olib bo‘lmadi");
     }
 
