@@ -93,9 +93,10 @@ export async function POST(req: NextRequest) {
       throw AppError.unauthorized("Yulemdo token almashinuvi amalga oshmadi");
     }
 
-    const tokenPayload = (await tokenRes.json().catch(() => ({}))) as {
-      access_token?: string;
-    };
+    const tokenPayload = (await tokenRes.json().catch(() => ({}))) as Record<
+      string,
+      unknown
+    >;
     const accessToken =
       typeof tokenPayload.access_token === "string"
         ? tokenPayload.access_token.trim()
@@ -118,31 +119,60 @@ export async function POST(req: NextRequest) {
       throw AppError.unauthorized("Yulemdo foydalanuvchi ma’lumotlarini olib bo‘lmadi");
     }
 
-    const yulemdoProfile = (await userRes.json().catch(() => ({}))) as {
-      id?: string | number;
-      email?: string;
-      first_name?: string;
-      last_name?: string;
+    const rawUserPayload = (await userRes.json().catch(() => ({}))) as Record<
+      string,
+      unknown
+    >;
+    const asRecord = (val: unknown): Record<string, unknown> | null =>
+      val && typeof val === "object" && !Array.isArray(val)
+        ? (val as Record<string, unknown>)
+        : null;
+
+    const nested =
+      asRecord(rawUserPayload.user) ??
+      asRecord(rawUserPayload.profile) ??
+      asRecord(rawUserPayload.data) ??
+      asRecord(tokenPayload.user) ??
+      rawUserPayload;
+
+    const readStr = (...keys: string[]): string => {
+      for (const source of [nested, rawUserPayload]) {
+        for (const k of keys) {
+          const val = source[k];
+          if (typeof val === "string" && val.trim().length > 0) {
+            return val.trim();
+          }
+          if (typeof val === "number" && Number.isFinite(val)) {
+            return String(val);
+          }
+        }
+      }
+      return "";
     };
 
-    const yulemdoId =
-      yulemdoProfile.id !== undefined && yulemdoProfile.id !== null
-        ? String(yulemdoProfile.id).trim()
-        : "";
-    const email =
-      typeof yulemdoProfile.email === "string"
-        ? yulemdoProfile.email.trim().toLowerCase()
-        : "";
+    const yulemdoId = readStr("id", "sub", "user_id", "userId");
+    const email = readStr("email").toLowerCase();
+    const rawFullName = readStr("name");
+    const nameParts = rawFullName ? rawFullName.split(/\s+/) : [];
+    const firstName =
+      readStr("first_name", "firstName", "given_name") || nameParts[0] || "";
+    const lastName =
+      readStr("last_name", "lastName", "family_name") ||
+      (nameParts.length > 1 ? nameParts.slice(1).join(" ") : "");
 
     if (!yulemdoId || !email) {
+      console.warn("[AUTH YULEMDO] Incomplete userinfo payload keys", {
+        topKeys: Object.keys(rawUserPayload),
+        nestedKeys: Object.keys(nested),
+      });
       throw AppError.unauthorized("Yulemdo hisob ma’lumotlari to‘liq emas");
     }
 
     const { token, user } = await handleYulemdoAuth({
       yulemdoId,
       email,
-      firstName: yulemdoProfile.first_name ?? null,
-      lastName: yulemdoProfile.last_name ?? null,
+      firstName: firstName || null,
+      lastName: lastName || null,
       meta: {
         ipAddress: clientIp !== "unknown" ? clientIp : null,
         userAgent: req.headers.get("user-agent"),
