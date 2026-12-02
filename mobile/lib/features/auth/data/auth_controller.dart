@@ -8,6 +8,35 @@ import '../../feed/models/author.dart';
 import '../../pricing/data/revenuecat_service.dart';
 import '../../profile/models/user_profile.dart';
 
+class YulemdoAuthConfig {
+  final bool enabled;
+  final bool configured;
+  final String? clientId;
+  final String redirectUri;
+  final String authorizeUrl;
+
+  const YulemdoAuthConfig({
+    this.enabled = false,
+    this.configured = false,
+    this.clientId,
+    this.redirectUri = 'https://www.geters.uz/yulemdo-callback.html',
+    this.authorizeUrl = 'https://yulemdo.uz/connect.html',
+  });
+
+  factory YulemdoAuthConfig.fromJson(Map<String, dynamic> json) {
+    return YulemdoAuthConfig(
+      enabled: json['enabled'] == true,
+      configured: json['configured'] == true,
+      clientId: json['clientId']?.toString(),
+      redirectUri:
+          json['redirectUri']?.toString() ??
+          'https://www.geters.uz/yulemdo-callback.html',
+      authorizeUrl:
+          json['authorizeUrl']?.toString() ?? 'https://yulemdo.uz/connect.html',
+    );
+  }
+}
+
 class AuthController extends ChangeNotifier {
   static const String _lastUserIdKey = 'geters_last_user_id';
 
@@ -259,6 +288,66 @@ class AuthController extends ChangeNotifier {
       if (data['user'] is Map<String, dynamic>) {
         _currentUser =
             UserProfile.fromJson(data['user'] as Map<String, dynamic>);
+        await _cacheUserProfile(_currentUser);
+      }
+      await _persistSessionMeta(token, _currentUser.id);
+      _setAuthenticated(true);
+      return true;
+    } catch (e) {
+      _errorMessage = e.toString();
+      return false;
+    } finally {
+      _isBusy = false;
+      _notify();
+    }
+  }
+
+  Future<YulemdoAuthConfig> fetchYulemdoConfig() async {
+    try {
+      final decoded = await _apiClient.get(ApiConstants.authProvidersEndpoint);
+      final data = decoded['data'] as Map<String, dynamic>? ?? const {};
+      final raw = data['yulemdo'];
+      if (raw is Map<String, dynamic>) {
+        return YulemdoAuthConfig.fromJson(raw);
+      }
+      if (raw is Map) {
+        return YulemdoAuthConfig.fromJson(raw.cast<String, dynamic>());
+      }
+    } catch (_) {
+      // If offline or unconfigured, keep Yulemdo disabled gracefully.
+    }
+    return const YulemdoAuthConfig();
+  }
+
+  Future<bool> loginWithYulemdoCode(
+    String code, {
+    String? redirectUri,
+    String platform = 'android',
+  }) async {
+    _isBusy = true;
+    _errorMessage = null;
+    _notify();
+
+    try {
+      final decoded = await _apiClient.post(
+        ApiConstants.authYulemdoEndpoint,
+        body: {
+          'code': code,
+          if (redirectUri != null && redirectUri.isNotEmpty)
+            'redirectUri': redirectUri,
+          'platform': platform,
+        },
+      );
+      final data = decoded['data'] as Map<String, dynamic>? ?? const {};
+      final token = data['token'] as String?;
+      if (token == null || token.isEmpty) {
+        throw const ApiException('Server autentifikatsiya tokenini qaytarmadi');
+      }
+      _apiClient.setAuthToken(token);
+      if (data['user'] is Map<String, dynamic>) {
+        _currentUser = UserProfile.fromJson(
+          data['user'] as Map<String, dynamic>,
+        );
         await _cacheUserProfile(_currentUser);
       }
       await _persistSessionMeta(token, _currentUser.id);

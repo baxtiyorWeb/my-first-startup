@@ -43,6 +43,8 @@ abstract class ApiConstants {
   static const String uploadEndpoint = '/upload';
   static const String authSessionEndpoint = '/auth/session';
   static const String authGoogleVerifyEndpoint = '/auth/google/verify';
+  static const String authProvidersEndpoint = '/auth/providers';
+  static const String authYulemdoEndpoint = '/auth/yulemdo';
   static const String authLogoutEndpoint = '/auth/logout';
   static const String notificationsEndpoint = '/notifications';
   static const String usersEndpoint = '/users';

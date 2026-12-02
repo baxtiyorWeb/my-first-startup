@@ -68,6 +68,8 @@ class _GoGettersAppState extends State<GoGettersApp>
   AppLifecycleListener? _lifecycleListener;
   bool _wasAuthenticated = false;
   String? _lastActiveUserId;
+  final ValueNotifier<AppDeepLinkTarget?> _yulemdoCallbackNotifier =
+      ValueNotifier<AppDeepLinkTarget?>(null);
 
   @override
   void initState() {
@@ -231,6 +233,10 @@ class _GoGettersAppState extends State<GoGettersApp>
 
   void _enqueueDeepLink(AppDeepLinkTarget target) {
     if (!mounted) return;
+    if (target.route == AppDeepLinkRoute.yulemdoCallback) {
+      _yulemdoCallbackNotifier.value = target;
+      return;
+    }
     _pendingDeepLink.value = target;
   }
 
@@ -295,6 +301,7 @@ class _GoGettersAppState extends State<GoGettersApp>
     _deepLinkService.dispose();
     _pushNotificationService.dispose();
     _pendingDeepLink.dispose();
+    _yulemdoCallbackNotifier.dispose();
     _authController.onBeforeLogout = null;
     _authController.removeListener(_onAuthChanged);
     _themeController.dispose();
@@ -335,7 +342,10 @@ class _GoGettersAppState extends State<GoGettersApp>
                     callsController: _callsController,
                     pendingDeepLink: _pendingDeepLink,
                   )
-                : LoginScreen(authController: _authController),
+                : LoginScreen(
+                    authController: _authController,
+                    yulemdoCallbackListenable: _yulemdoCallbackNotifier,
+                  ),
           );
         },
       ),

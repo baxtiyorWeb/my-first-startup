@@ -13,6 +13,29 @@ import {
 import { useI18n } from "@/lib/i18n/context";
 import { LanguageSwitcher } from "@/components/layout/language-switcher";
 
+interface YulemdoSdkClient {
+  signIn: (opts: {
+    clientId: string;
+    redirectUri?: string;
+    state?: string;
+  }) => Promise<{ code: string; state?: string }>;
+}
+
+interface PublicYulemdoProvider {
+  enabled: boolean;
+  configured: boolean;
+  clientId: string | null;
+  redirectUri: string;
+  authorizeUrl: string;
+  sdkUrl: string;
+}
+
+declare global {
+  interface Window {
+    Yulemdo?: YulemdoSdkClient;
+  }
+}
+
 interface AuthFormProps {
   mode: "login" | "register";
 }
@@ -22,6 +45,9 @@ export function AuthForm({ mode }: AuthFormProps) {
 
   const [error, setError] = useState<string | null>(null);
   const [isRedirecting, setIsRedirecting] = useState(false);
+  const [isYulemdoLoading, setIsYulemdoLoading] = useState(false);
+  const [yulemdoProvider, setYulemdoProvider] =
+    useState<PublicYulemdoProvider | null>(null);
 
   const isLogin = mode === "login";
 
@@ -89,11 +115,103 @@ export function AuthForm({ mode }: AuthFormProps) {
     );
   }, [locale]);
 
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/auth/providers", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (cancelled || !json?.success) return;
+        const yulemdo = json?.data?.yulemdo as PublicYulemdoProvider | undefined;
+        if (yulemdo) {
+          setYulemdoProvider(yulemdo);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!yulemdoProvider?.enabled || typeof window === "undefined") return;
+    if (window.Yulemdo) return;
+    const sdkUrl = yulemdoProvider.sdkUrl || "https://yulemdo.uz/sdk/yulemdo-sdk.js";
+    if (document.querySelector(`script[src="${sdkUrl}"]`)) return;
+
+    const script = document.createElement("script");
+    script.src = sdkUrl;
+    script.async = true;
+    document.body.appendChild(script);
+  }, [yulemdoProvider]);
+
   const handleGoogleClick = () => {
-    if (isRedirecting) return;
+    if (isRedirecting || isYulemdoLoading) return;
 
     setError(null);
     setIsRedirecting(true);
+  };
+
+  const handleYulemdoClick = async () => {
+    if (isRedirecting || isYulemdoLoading || !yulemdoProvider?.enabled) return;
+
+    if (!yulemdoProvider.configured || !yulemdoProvider.clientId) {
+      setError(
+        locale === "ru"
+          ? "Вход через Yulemdo еще не настроен (client_id/client_secret)."
+          : locale === "en"
+            ? "Yulemdo OAuth credentials are not configured on the server yet."
+            : "Yulemdo orqali kirish kalitlari serverda hali kiritilmagan."
+      );
+      return;
+    }
+
+    const sdk = typeof window !== "undefined" ? window.Yulemdo : undefined;
+    if (!sdk?.signIn) {
+      setError(
+        locale === "ru"
+          ? "SDK Yulemdo еще загружается. Повторите попытку через секунду."
+          : locale === "en"
+            ? "Yulemdo SDK is still loading. Please try again in a second."
+            : "Yulemdo SDK yuklanmoqda. Iltimos, bir soniyadan so‘ng qayta urinib ko‘ring."
+      );
+      return;
+    }
+
+    setError(null);
+    setIsYulemdoLoading(true);
+    const redirectUri = `${window.location.origin}/yulemdo-callback.html`;
+
+    try {
+      // Must call signIn() immediately inside click handler so popup is not blocked.
+      const { code } = await sdk.signIn({
+        clientId: yulemdoProvider.clientId,
+        redirectUri,
+      });
+
+      const res = await fetch("/api/auth/yulemdo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, redirectUri, platform: "web" }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        const msg =
+          typeof json?.error === "string"
+            ? json.error
+            : json?.error?.message || "Yulemdo orqali kirishda xatolik yuz berdi.";
+        throw new Error(msg);
+      }
+
+      const isOnboarded = Boolean(json?.data?.user?.isOnboarded);
+      window.location.href = localePath(isOnboarded ? "/dashboard" : "/onboarding");
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : "Yulemdo orqali kirish bekor qilindi yoki xatolik yuz berdi.";
+      setError(msg);
+      setIsYulemdoLoading(false);
+    }
   };
 
   return (
@@ -248,6 +366,55 @@ export function AuthForm({ mode }: AuthFormProps) {
               </>
             )}
           </a>
+
+          {yulemdoProvider?.enabled && (
+            <button
+              type="button"
+              onClick={handleYulemdoClick}
+              disabled={isRedirecting || isYulemdoLoading}
+              className={[
+                "group relative mt-3 flex min-h-[52px] w-full items-center justify-center",
+                "rounded-xl border border-emerald-200 bg-emerald-50/60 px-4",
+                "text-sm font-semibold text-emerald-950 shadow-sm",
+                "transition-[background-color,border-color,box-shadow,transform]",
+                "duration-200 ease-out",
+                "hover:border-emerald-300 hover:bg-emerald-50 hover:shadow-md",
+                "active:scale-[0.985]",
+                "dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-100",
+                "dark:hover:border-emerald-700 dark:hover:bg-emerald-950/50",
+                isYulemdoLoading
+                  ? "pointer-events-none cursor-wait opacity-80"
+                  : "cursor-pointer",
+              ].join(" ")}
+            >
+              {isYulemdoLoading ? (
+                <>
+                  <Loader2 className="mr-2.5 h-[18px] w-[18px] animate-spin text-emerald-600 dark:text-emerald-400" />
+                  <span>
+                    {locale === "ru"
+                      ? "Вход через Yulemdo..."
+                      : locale === "en"
+                        ? "Signing in with Yulemdo..."
+                        : "Yulemdo orqali kirilmoqda..."}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-emerald-600 text-xs font-extrabold text-white">
+                    Y
+                  </span>
+                  <span className="ml-3">
+                    {locale === "ru"
+                      ? "Войти через Yulemdo"
+                      : locale === "en"
+                        ? "Continue with Yulemdo"
+                        : "Yulemdo orqali kirish"}
+                  </span>
+                  <ArrowRight className="ml-auto h-4 w-4 text-emerald-600/80 transition-transform duration-200 group-hover:translate-x-0.5 dark:text-emerald-400" />
+                </>
+              )}
+            </button>
+          )}
 
           {/* OAuth information */}
           <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50/80 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-800/40">

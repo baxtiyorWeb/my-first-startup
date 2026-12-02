@@ -105,6 +105,21 @@ void main() {
 
       expect(AppDeepLinkParser.parse('https://evil.example.com/posts/1'), isNull);
     });
+
+    test('parses Yulemdo OAuth callback deep link and HTTPS fallback', () {
+      final schemeCallback = AppDeepLinkParser.parse(
+        'geters://yulemdo-callback?code=abc123&state=mobile_1',
+      );
+      expect(schemeCallback?.route, AppDeepLinkRoute.yulemdoCallback);
+      expect(schemeCallback?.code, 'abc123');
+      expect(schemeCallback?.state, 'mobile_1');
+
+      final httpsCallback = AppDeepLinkParser.parse(
+        'https://www.geters.uz/yulemdo-callback.html?code=xyz9&state=mobile_2',
+      );
+      expect(httpsCallback?.route, AppDeepLinkRoute.yulemdoCallback);
+      expect(httpsCallback?.code, 'xyz9');
+    });
   });
 
   test('NotificationsRepositoryImpl parses backend data.items payload correctly', () async {

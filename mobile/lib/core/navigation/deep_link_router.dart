@@ -11,6 +11,7 @@ enum AppDeepLinkRoute {
   pricing,
   shorts,
   feed,
+  yulemdoCallback,
 }
 
 class AppDeepLinkTarget {
@@ -18,6 +19,9 @@ class AppDeepLinkTarget {
   final String? postId;
   final String? handle;
   final String? conversationId;
+  final String? code;
+  final String? state;
+  final String? error;
   final Uri? rawUri;
 
   const AppDeepLinkTarget({
@@ -25,6 +29,9 @@ class AppDeepLinkTarget {
     this.postId,
     this.handle,
     this.conversationId,
+    this.code,
+    this.state,
+    this.error,
     this.rawUri,
   });
 
@@ -71,6 +78,20 @@ class AppDeepLinkTarget {
 
   factory AppDeepLinkTarget.feed({Uri? rawUri}) => AppDeepLinkTarget(
         route: AppDeepLinkRoute.feed,
+        rawUri: rawUri,
+      );
+
+  factory AppDeepLinkTarget.yulemdoCallback({
+    String? code,
+    String? state,
+    String? error,
+    Uri? rawUri,
+  }) =>
+      AppDeepLinkTarget(
+        route: AppDeepLinkRoute.yulemdoCallback,
+        code: code,
+        state: state,
+        error: error,
         rawUri: rawUri,
       );
 }
@@ -135,6 +156,15 @@ class AppDeepLinkParser {
     }
 
     final head = remaining.first.toLowerCase();
+    if (head == 'yulemdo-callback' || head == 'yulemdo-callback.html') {
+      return AppDeepLinkTarget.yulemdoCallback(
+        code: uri.queryParameters['code'],
+        state: uri.queryParameters['state'],
+        error: uri.queryParameters['error'],
+        rawUri: uri,
+      );
+    }
+
     if ((head == 'posts' || head == 'post') && remaining.length >= 2) {
       final postId = Uri.decodeComponent(remaining[1]).trim();
       if (postId.isEmpty) return null;

@@ -208,6 +208,8 @@ class _MainShellScreenState extends State<MainShellScreen>
       case AppDeepLinkRoute.feed:
         _onTabSelected(0);
         break;
+      case AppDeepLinkRoute.yulemdoCallback:
+        break;
     }
   }
 

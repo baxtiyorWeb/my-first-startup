@@ -1,0 +1,157 @@
+import { type NextRequest } from "next/server";
+import { z } from "zod";
+import { handleYulemdoAuth } from "@/server/modules/auth/auth.service";
+import { AuthProvidersService } from "@/server/modules/auth/auth-providers.service";
+import { getSessionCookieOptions } from "@/server/common/auth-guard";
+import { successResponse, errorResponse } from "@/server/common/response";
+import { AppError } from "@/server/common/errors";
+import { enforceRateLimit } from "@/server/common/rate-limiter";
+import { getClientIp } from "@/server/common/security";
+
+export const dynamic = "force-dynamic";
+
+const YulemdoAuthSchema = z.object({
+  code: z.string().trim().min(1, "Avtorizatsiya kodi talab qilinadi").max(2048),
+  redirectUri: z.string().url().max(512).optional(),
+  deviceName: z.string().max(100).optional(),
+  platform: z.enum(["android", "ios", "web"]).optional(),
+});
+
+/**
+ * POST /api/auth/yulemdo
+ * Exchanges a one-time Yulemdo authorization code server-side using client_secret,
+ * fetches read-only user profile (id, email, first_name, last_name), and issues
+ * a standard Geters JWT session + HttpOnly cookie.
+ */
+export async function POST(req: NextRequest) {
+  try {
+    const clientIp = getClientIp(req);
+    enforceRateLimit(`yulemdo_auth:${clientIp}`, 20, 600);
+
+    const enabled = await AuthProvidersService.isYulemdoEnabled();
+    if (!enabled) {
+      throw AppError.forbidden("Yulemdo orqali kirish hozircha o‘chirilgan");
+    }
+
+    const body = await req.json().catch(() => ({}));
+    const parsed = YulemdoAuthSchema.safeParse(body);
+    if (!parsed.success) {
+      throw AppError.validation(
+        "Yulemdo kirish ma’lumotlari yaroqsiz",
+        parsed.error.issues.map((e) => ({
+          field: String(e.path[0] ?? ""),
+          issue: e.message,
+        }))
+      );
+    }
+
+    const cfg = AuthProvidersService.resolveYulemdoConfig();
+    if (!cfg.configured) {
+      console.error("[AUTH YULEMDO] YULEMDO_CLIENT_ID / YULEMDO_CLIENT_SECRET missing");
+      throw AppError.internal("Yulemdo OAuth serverda hali sozlanmagan");
+    }
+
+    let effectiveRedirectUri = cfg.redirectUri;
+    if (parsed.data.redirectUri) {
+      try {
+        const candidate = new URL(parsed.data.redirectUri);
+        const configuredUrl = new URL(cfg.redirectUri);
+        if (
+          candidate.origin === configuredUrl.origin &&
+          candidate.pathname === "/yulemdo-callback.html"
+        ) {
+          effectiveRedirectUri = candidate.toString();
+        }
+      } catch {
+        // Ignore invalid redirectUri override and stick to configured default.
+      }
+    }
+
+    const tokenRes = await fetch("https://yulemdo.uz/api/oauth/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        grant_type: "authorization_code",
+        code: parsed.data.code,
+        client_id: cfg.clientId,
+        client_secret: cfg.clientSecret,
+        redirect_uri: effectiveRedirectUri,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    if (!tokenRes.ok) {
+      console.warn(`[AUTH YULEMDO] Token exchange failed (HTTP ${tokenRes.status})`);
+      throw AppError.unauthorized("Yulemdo token almashinuvi amalga oshmadi");
+    }
+
+    const tokenPayload = (await tokenRes.json().catch(() => ({}))) as {
+      access_token?: string;
+    };
+    const accessToken =
+      typeof tokenPayload.access_token === "string"
+        ? tokenPayload.access_token.trim()
+        : "";
+    if (!accessToken) {
+      throw AppError.unauthorized("Yulemdo access tokeni olinmadi");
+    }
+
+    const userRes = await fetch("https://yulemdo.uz/api/oauth/userinfo", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    if (!userRes.ok) {
+      console.warn(`[AUTH YULEMDO] Userinfo fetch failed (HTTP ${userRes.status})`);
+      throw AppError.unauthorized("Yulemdo foydalanuvchi ma’lumotlarini olib bo‘lmadi");
+    }
+
+    const yulemdoProfile = (await userRes.json().catch(() => ({}))) as {
+      id?: string | number;
+      email?: string;
+      first_name?: string;
+      last_name?: string;
+    };
+
+    const yulemdoId =
+      yulemdoProfile.id !== undefined && yulemdoProfile.id !== null
+        ? String(yulemdoProfile.id).trim()
+        : "";
+    const email =
+      typeof yulemdoProfile.email === "string"
+        ? yulemdoProfile.email.trim().toLowerCase()
+        : "";
+
+    if (!yulemdoId || !email) {
+      throw AppError.unauthorized("Yulemdo hisob ma’lumotlari to‘liq emas");
+    }
+
+    const { token, user } = await handleYulemdoAuth({
+      yulemdoId,
+      email,
+      firstName: yulemdoProfile.first_name ?? null,
+      lastName: yulemdoProfile.last_name ?? null,
+      meta: {
+        ipAddress: clientIp !== "unknown" ? clientIp : null,
+        userAgent: req.headers.get("user-agent"),
+        deviceName: parsed.data.deviceName,
+        platform: parsed.data.platform,
+      },
+    });
+
+    const response = successResponse({ token, user });
+    const cookieOpts = getSessionCookieOptions();
+    response.cookies.set(cookieOpts.name, token, {
+      httpOnly: cookieOpts.httpOnly,
+      secure: cookieOpts.secure,
+      sameSite: cookieOpts.sameSite,
+      path: cookieOpts.path,
+      maxAge: cookieOpts.maxAge,
+    });
+
+    return response;
+  } catch (error) {
+    return errorResponse(error);
+  }
+}

@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../../core/navigation/deep_link_router.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_button.dart';
@@ -9,8 +11,13 @@ import '../data/auth_controller.dart';
 
 class LoginScreen extends StatefulWidget {
   final AuthController authController;
+  final ValueNotifier<AppDeepLinkTarget?>? yulemdoCallbackListenable;
 
-  const LoginScreen({super.key, required this.authController});
+  const LoginScreen({
+    super.key,
+    required this.authController,
+    this.yulemdoCallbackListenable,
+  });
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -30,7 +37,145 @@ class _LoginScreenState extends State<LoginScreen> {
   static bool _googleInitialized = false;
 
   bool _isLoading = false;
+  bool _isYulemdoLoading = false;
   String? _errorText;
+  YulemdoAuthConfig _yulemdoConfig = const YulemdoAuthConfig();
+  String? _pendingYulemdoState;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.yulemdoCallbackListenable?.addListener(_onYulemdoCallback);
+    _loadProviders();
+    _consumeYulemdoCallbackIfReady();
+  }
+
+  @override
+  void didUpdateWidget(covariant LoginScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.yulemdoCallbackListenable !=
+        widget.yulemdoCallbackListenable) {
+      oldWidget.yulemdoCallbackListenable?.removeListener(_onYulemdoCallback);
+      widget.yulemdoCallbackListenable?.addListener(_onYulemdoCallback);
+      _consumeYulemdoCallbackIfReady();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.yulemdoCallbackListenable?.removeListener(_onYulemdoCallback);
+    super.dispose();
+  }
+
+  Future<void> _loadProviders() async {
+    final cfg = await widget.authController.fetchYulemdoConfig();
+    if (!mounted) return;
+    setState(() => _yulemdoConfig = cfg);
+  }
+
+  void _onYulemdoCallback() {
+    _consumeYulemdoCallbackIfReady();
+  }
+
+  Future<void> _consumeYulemdoCallbackIfReady() async {
+    final notifier = widget.yulemdoCallbackListenable;
+    final target = notifier?.value;
+    if (target == null || target.route != AppDeepLinkRoute.yulemdoCallback) {
+      return;
+    }
+    notifier!.value = null;
+
+    if (_pendingYulemdoState != null &&
+        (target.state ?? '').isNotEmpty &&
+        target.state != _pendingYulemdoState) {
+      return;
+    }
+    _pendingYulemdoState = null;
+
+    if (target.error != null && target.error!.isNotEmpty) {
+      if (!mounted) return;
+      setState(() {
+        _isYulemdoLoading = false;
+        _errorText = target.error == 'access_denied'
+            ? 'Yulemdo orqali kirish bekor qilindi.'
+            : 'Yulemdo orqali kirishda xatolik: ${target.error}';
+      });
+      return;
+    }
+
+    final code = target.code?.trim();
+    if (code == null || code.isEmpty) return;
+
+    if (mounted) {
+      setState(() {
+        _isYulemdoLoading = true;
+        _errorText = null;
+      });
+    }
+
+    final platform = defaultTargetPlatform == TargetPlatform.iOS
+        ? 'ios'
+        : 'android';
+    final ok = await widget.authController.loginWithYulemdoCode(
+      code,
+      redirectUri: _yulemdoConfig.redirectUri,
+      platform: platform,
+    );
+    if (!mounted) return;
+    setState(() {
+      _isYulemdoLoading = false;
+      if (!ok) {
+        _errorText =
+            widget.authController.errorMessage ??
+            'Yulemdo orqali kirishda xatolik yuz berdi.';
+      }
+    });
+  }
+
+  Future<void> _handleYulemdoSignIn() async {
+    if (_isLoading || _isYulemdoLoading || !_yulemdoConfig.enabled) return;
+
+    final clientId = _yulemdoConfig.clientId?.trim() ?? '';
+    if (!_yulemdoConfig.configured || clientId.isEmpty) {
+      setState(() {
+        _errorText = 'Yulemdo orqali kirish serverda hali sozlanmagan.';
+      });
+      return;
+    }
+
+    final state = 'mobile_${DateTime.now().microsecondsSinceEpoch}';
+    _pendingYulemdoState = state;
+    setState(() {
+      _isYulemdoLoading = true;
+      _errorText = null;
+    });
+
+    try {
+      final authorizeUri = Uri.parse(_yulemdoConfig.authorizeUrl).replace(
+        queryParameters: {
+          'client_id': clientId,
+          'redirect_uri': _yulemdoConfig.redirectUri,
+          'state': state,
+        },
+      );
+      final opened = await launchUrl(
+        authorizeUri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!opened && mounted) {
+        setState(() {
+          _isYulemdoLoading = false;
+          _errorText = 'Yulemdo oynasini brauzerda ochib bo‘lmadi.';
+        });
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isYulemdoLoading = false;
+        _errorText = 'Yulemdo oynasini ochishda xatolik yuz berdi.';
+      });
+    }
+  }
 
   Future<void> _handleGoogleSignIn() async {
     if (_isLoading) return;
@@ -109,7 +254,9 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 24),
                   Text(
-                    'Google orqali kiring',
+                    _yulemdoConfig.enabled
+                        ? 'Tizimga kiring'
+                        : 'Google orqali kiring',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 20,
@@ -119,7 +266,9 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Geters platformasiga faqat Google hisobingiz orqali ro\'yxatdan o\'tish va kirish mumkin.',
+                    _yulemdoConfig.enabled
+                        ? 'Geters platformasiga Google yoki Yulemdo hisobingiz orqali kirishingiz mumkin.'
+                        : 'Geters platformasiga faqat Google hisobingiz orqali ro\'yxatdan o\'tish va kirish mumkin.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 13,
@@ -168,6 +317,18 @@ class _LoginScreenState extends State<LoginScreen> {
                     size: ButtonSize.lg,
                     onPressed: _handleGoogleSignIn,
                   ),
+                  if (_yulemdoConfig.enabled) ...[
+                    const SizedBox(height: 12),
+                    AppButton(
+                      text: 'Yulemdo orqali kirish',
+                      icon: Icons.login_rounded,
+                      variant: ButtonVariant.outline,
+                      isLoading: _isYulemdoLoading,
+                      isFullWidth: true,
+                      size: ButtonSize.lg,
+                      onPressed: _handleYulemdoSignIn,
+                    ),
+                  ],
                 ],
               ),
             ),

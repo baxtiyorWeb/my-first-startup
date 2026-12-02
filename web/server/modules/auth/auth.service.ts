@@ -233,3 +233,160 @@ export async function handleGoogleAuth(googleUser: {
   const token = await signSessionToken(userRecord);
   return { token, user: userRecord };
 }
+
+/**
+ * Handle Yulemdo OAuth authentication / registration (read-only profile: id, email, first_name, last_name).
+ * Mirrors Google OAuth security rules: checks admin suspension, auto-reactivates self-deactivated accounts,
+ * links by email if already registered, and signs a standard Geters JWT session.
+ */
+export async function handleYulemdoAuth(yulemdoUser: {
+  yulemdoId: string;
+  email: string;
+  firstName?: string | null;
+  lastName?: string | null;
+  meta?: {
+    ipAddress?: string | null;
+    userAgent?: string | null;
+    deviceName?: string | null;
+    platform?: string | null;
+  };
+}): Promise<{ token: string; user: AuthUserPayload }> {
+  const { yulemdoId, firstName, lastName, meta } = yulemdoUser;
+  const normalizedEmail = yulemdoUser.email.trim().toLowerCase();
+  const fullName = [firstName?.trim(), lastName?.trim()].filter(Boolean).join(" ").trim();
+  const userAgent = (meta?.userAgent || "").slice(0, 100);
+  const deviceName =
+    meta?.deviceName?.trim() ||
+    (meta?.platform === "android"
+      ? "Android qurilmasi"
+      : meta?.platform === "ios"
+      ? "iOS qurilmasi"
+      : "Brauzer seansi");
+
+  // 1. Look up existing user by yulemdoId
+  let existingUsers = await db
+    .select()
+    .from(users)
+    .where(eq(users.yulemdoId, yulemdoId))
+    .limit(1);
+
+  // 2. Fall back to normalized email lookup and link yulemdoId
+  if (existingUsers.length === 0 && normalizedEmail) {
+    existingUsers = await db
+      .select()
+      .from(users)
+      .where(eq(sql`LOWER(${users.email})`, normalizedEmail))
+      .limit(1);
+
+    if (existingUsers.length > 0) {
+      const targetUser = existingUsers[0];
+      const secFlags = await getUserSecurityFlags(targetUser.id);
+      if (secFlags.isSuspended) {
+        throw AppError.forbidden(
+          "Hisobingiz qoidabuzarlik sababli bloklangan. Tizimga kirish mumkin emas."
+        );
+      }
+
+      await db
+        .update(users)
+        .set({
+          yulemdoId,
+          email: normalizedEmail,
+          updatedAt: new Date(),
+        })
+        .where(eq(users.id, targetUser.id));
+    }
+  }
+
+  let userRecord: AuthUserPayload;
+
+  if (existingUsers.length > 0) {
+    const u = existingUsers[0];
+    const secFlags = await getUserSecurityFlags(u.id);
+
+    if (secFlags.isSuspended) {
+      throw AppError.forbidden(
+        "Hisobingiz qoidabuzarlik sababli bloklangan. Tizimga kirish mumkin emas."
+      );
+    }
+
+    if (u.isDeactivated) {
+      await db
+        .update(users)
+        .set({ isDeactivated: false, updatedAt: new Date() })
+        .where(eq(users.id, u.id));
+      invalidateAuthCache(u.id);
+    }
+
+    const resolvedAvatar = u.avatarUrl || generateRandomAvatar(u.handle);
+    if (!u.avatarUrl && resolvedAvatar) {
+      db.update(users)
+        .set({ avatarUrl: resolvedAvatar, updatedAt: new Date() })
+        .where(eq(users.id, u.id))
+        .catch(() => {});
+    }
+
+    userRecord = {
+      userId: u.id,
+      phone: u.phone || null,
+      email: (u.email || normalizedEmail).toLowerCase(),
+      handle: u.handle,
+      name: u.name,
+      role: u.role,
+      systemRole: secFlags.systemRole,
+      avatarUrl: resolvedAvatar,
+      isOnboarded: u.isOnboarded,
+    };
+  } else {
+    const emailPrefix = normalizedEmail
+      .split("@")[0]
+      .replace(/[^a-zA-Z0-9_]/g, "")
+      .slice(0, 15);
+    const randomSuffix = crypto.randomBytes(3).toString("hex");
+    const tempHandle = `@${emailPrefix || "user"}_${randomSuffix}`;
+    const initialAvatar = generateRandomAvatar(tempHandle);
+
+    const [newUser] = await db
+      .insert(users)
+      .values({
+        yulemdoId,
+        email: normalizedEmail,
+        name: fullName || emailPrefix || "Go-getter",
+        handle: tempHandle,
+        role: "Go-getter",
+        avatarUrl: initialAvatar,
+        isOnboarded: false,
+      })
+      .returning();
+
+    userRecord = {
+      userId: newUser.id,
+      phone: null,
+      email: newUser.email,
+      handle: newUser.handle,
+      name: newUser.name,
+      role: newUser.role,
+      systemRole: "user",
+      avatarUrl: newUser.avatarUrl,
+      isOnboarded: false,
+    };
+  }
+
+  const [createdSession] = await db
+    .insert(userSessions)
+    .values({
+      userId: userRecord.userId,
+      deviceName: deviceName.slice(0, 100),
+      browser: userAgent || "Noma’lum qurilma",
+      ipAddress: meta?.ipAddress?.slice(0, 50) || null,
+      location: null,
+      isCurrent: false,
+      lastActiveAt: new Date(),
+    })
+    .returning();
+
+  userRecord.sessionId = createdSession.id;
+
+  const token = await signSessionToken(userRecord);
+  return { token, user: userRecord };
+}

@@ -24,6 +24,7 @@ export const users = pgTable(
     phone: varchar("phone", { length: 20 }),
     email: varchar("email", { length: 255 }),
     googleId: varchar("google_id", { length: 255 }),
+    yulemdoId: varchar("yulemdo_id", { length: 255 }),
     handle: varchar("handle", { length: 50 }).notNull(),
     name: varchar("name", { length: 100 }).notNull(),
     role: varchar("role", { length: 150 }).default("Go-getter").notNull(),
@@ -53,6 +54,7 @@ export const users = pgTable(
     uniqueIndex("idx_users_phone").on(table.phone),
     uniqueIndex("idx_users_email").on(table.email),
     uniqueIndex("idx_users_google_id").on(table.googleId),
+    uniqueIndex("idx_users_yulemdo_id").on(table.yulemdoId),
     uniqueIndex("idx_users_handle").on(table.handle),
   ]
 );
@@ -953,5 +955,14 @@ export const chatSettings = pgTable("chat_settings", {
   enterToSend: boolean("enter_to_send").default(true).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+// 23. Platform-wide Feature Flags & Admin Settings Table
+export const platformSettings = pgTable("platform_settings", {
+  key: varchar("key", { length: 100 }).primaryKey(),
+  value: jsonb("value").$type<Record<string, unknown>>().notNull(),
+  updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
 
 
