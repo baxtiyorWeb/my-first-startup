@@ -19,7 +19,7 @@ class YulemdoAuthConfig {
     this.enabled = false,
     this.configured = false,
     this.clientId,
-    this.redirectUri = 'https://www.geters.uz/yulemdo-callback.html',
+    this.redirectUri = 'https://www.geters.uz/api/auth/yulemdo/callback',
     this.authorizeUrl = 'https://yulemdo.uz/connect.html',
   });
 
@@ -30,7 +30,7 @@ class YulemdoAuthConfig {
       clientId: json['clientId']?.toString(),
       redirectUri:
           json['redirectUri']?.toString() ??
-          'https://www.geters.uz/yulemdo-callback.html',
+          'https://www.geters.uz/api/auth/yulemdo/callback',
       authorizeUrl:
           json['authorizeUrl']?.toString() ?? 'https://yulemdo.uz/connect.html',
     );

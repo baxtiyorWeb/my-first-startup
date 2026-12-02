@@ -115,10 +115,16 @@ void main() {
       expect(schemeCallback?.state, 'mobile_1');
 
       final httpsCallback = AppDeepLinkParser.parse(
-        'https://www.geters.uz/yulemdo-callback.html?code=xyz9&state=mobile_2',
+        'https://www.geters.uz/api/auth/yulemdo/callback?code=xyz9&state=mobile_2',
       );
       expect(httpsCallback?.route, AppDeepLinkRoute.yulemdoCallback);
       expect(httpsCallback?.code, 'xyz9');
+
+      final schemeAuthCallback = AppDeepLinkParser.parse(
+        'geters://auth/yulemdo/callback?code=def4&state=mobile_3',
+      );
+      expect(schemeAuthCallback?.route, AppDeepLinkRoute.yulemdoCallback);
+      expect(schemeAuthCallback?.code, 'def4');
     });
   });
 

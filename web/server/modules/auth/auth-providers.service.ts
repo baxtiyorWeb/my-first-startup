@@ -35,7 +35,7 @@ export class AuthProvidersService {
       "https://www.geters.uz"
     ).replace(/\/$/, "");
     const redirectUri = (
-      process.env.YULEMDO_REDIRECT_URI || `${baseUrl}/yulemdo-callback.html`
+      process.env.YULEMDO_REDIRECT_URI || `${baseUrl}/api/auth/yulemdo/callback`
     ).trim();
 
     return {

@@ -179,7 +179,9 @@ export function AuthForm({ mode }: AuthFormProps) {
 
     setError(null);
     setIsYulemdoLoading(true);
-    const redirectUri = `${window.location.origin}/yulemdo-callback.html`;
+    const redirectUri =
+      yulemdoProvider.redirectUri ||
+      `${window.location.origin}/api/auth/yulemdo/callback`;
 
     try {
       // Must call signIn() immediately inside click handler so popup is not blocked.

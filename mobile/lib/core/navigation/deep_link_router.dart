@@ -156,7 +156,19 @@ class AppDeepLinkParser {
     }
 
     final head = remaining.first.toLowerCase();
-    if (head == 'yulemdo-callback' || head == 'yulemdo-callback.html') {
+    final isYulemdoCallbackPath =
+        head == 'yulemdo-callback' ||
+        head == 'yulemdo-callback.html' ||
+        (head == 'auth' &&
+            remaining.length >= 3 &&
+            remaining[1].toLowerCase() == 'yulemdo' &&
+            remaining[2].toLowerCase() == 'callback') ||
+        (head == 'api' &&
+            remaining.length >= 4 &&
+            remaining[1].toLowerCase() == 'auth' &&
+            remaining[2].toLowerCase() == 'yulemdo' &&
+            remaining[3].toLowerCase() == 'callback');
+    if (isYulemdoCallbackPath) {
       return AppDeepLinkTarget.yulemdoCallback(
         code: uri.queryParameters['code'],
         state: uri.queryParameters['state'],

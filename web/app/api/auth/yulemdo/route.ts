@@ -58,7 +58,8 @@ export async function POST(req: NextRequest) {
         const configuredUrl = new URL(cfg.redirectUri);
         if (
           candidate.origin === configuredUrl.origin &&
-          candidate.pathname === "/yulemdo-callback.html"
+          (candidate.pathname === "/api/auth/yulemdo/callback" ||
+            candidate.pathname === "/yulemdo-callback.html")
         ) {
           effectiveRedirectUri = candidate.toString();
         }
