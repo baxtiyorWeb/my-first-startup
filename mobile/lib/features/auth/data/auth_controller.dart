@@ -16,7 +16,7 @@ class YulemdoAuthConfig {
   final String authorizeUrl;
 
   const YulemdoAuthConfig({
-    this.enabled = false,
+    this.enabled = true,
     this.configured = false,
     this.clientId,
     this.redirectUri = 'https://www.geters.uz/api/auth/yulemdo/callback',
@@ -25,7 +25,7 @@ class YulemdoAuthConfig {
 
   factory YulemdoAuthConfig.fromJson(Map<String, dynamic> json) {
     return YulemdoAuthConfig(
-      enabled: json['enabled'] == true,
+      enabled: json['enabled'] != false,
       configured: json['configured'] == true,
       clientId: json['clientId']?.toString(),
       redirectUri:

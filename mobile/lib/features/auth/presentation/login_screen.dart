@@ -40,13 +40,14 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _isYulemdoLoading = false;
   String? _errorText;
   YulemdoAuthConfig _yulemdoConfig = const YulemdoAuthConfig();
+  late final Future<YulemdoAuthConfig> _providersFuture;
   String? _pendingYulemdoState;
 
   @override
   void initState() {
     super.initState();
     widget.yulemdoCallbackListenable?.addListener(_onYulemdoCallback);
-    _loadProviders();
+    _providersFuture = _loadProviders();
     _consumeYulemdoCallbackIfReady();
   }
 
@@ -67,10 +68,12 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  Future<void> _loadProviders() async {
+  Future<YulemdoAuthConfig> _loadProviders() async {
     final cfg = await widget.authController.fetchYulemdoConfig();
-    if (!mounted) return;
-    setState(() => _yulemdoConfig = cfg);
+    if (mounted) {
+      setState(() => _yulemdoConfig = cfg);
+    }
+    return cfg;
   }
 
   void _onYulemdoCallback() {
@@ -135,9 +138,24 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _handleYulemdoSignIn() async {
     if (_isLoading || _isYulemdoLoading || !_yulemdoConfig.enabled) return;
 
-    final clientId = _yulemdoConfig.clientId?.trim() ?? '';
-    if (!_yulemdoConfig.configured || clientId.isEmpty) {
+    var activeConfig = _yulemdoConfig;
+    if (!activeConfig.configured || (activeConfig.clientId?.trim().isEmpty ?? true)) {
       setState(() {
+        _isYulemdoLoading = true;
+        _errorText = null;
+      });
+      activeConfig = await _providersFuture;
+      if (!mounted) return;
+      if (!activeConfig.enabled) {
+        setState(() => _isYulemdoLoading = false);
+        return;
+      }
+    }
+
+    final clientId = activeConfig.clientId?.trim() ?? '';
+    if (!activeConfig.configured || clientId.isEmpty) {
+      setState(() {
+        _isYulemdoLoading = false;
         _errorText = 'Yulemdo orqali kirish serverda hali sozlanmagan.';
       });
       return;
@@ -151,10 +169,10 @@ class _LoginScreenState extends State<LoginScreen> {
     });
 
     try {
-      final authorizeUri = Uri.parse(_yulemdoConfig.authorizeUrl).replace(
+      final authorizeUri = Uri.parse(activeConfig.authorizeUrl).replace(
         queryParameters: {
           'client_id': clientId,
-          'redirect_uri': _yulemdoConfig.redirectUri,
+          'redirect_uri': activeConfig.redirectUri,
           'state': state,
         },
       );

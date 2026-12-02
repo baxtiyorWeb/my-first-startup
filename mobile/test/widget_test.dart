@@ -10,12 +10,13 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('Unauthenticated app opens Google-only LoginScreen', (WidgetTester tester) async {
+  testWidgets('Unauthenticated app opens LoginScreen with Google and Yulemdo options', (WidgetTester tester) async {
     await tester.pumpWidget(const GoGettersApp());
     await tester.pump();
 
-    expect(find.text('Google orqali kiring'), findsOneWidget);
+    expect(find.text('Tizimga kiring'), findsOneWidget);
     expect(find.text('Google orqali davom etish'), findsOneWidget);
+    expect(find.text('Yulemdo orqali kirish'), findsOneWidget);
     expect(find.text('Mehmon sifatida kirish'), findsNothing);
   });
 

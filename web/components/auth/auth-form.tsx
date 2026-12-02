@@ -21,7 +21,7 @@ interface YulemdoSdkClient {
   }) => Promise<{ code: string; state?: string }>;
 }
 
-interface PublicYulemdoProvider {
+export interface PublicYulemdoProvider {
   enabled: boolean;
   configured: boolean;
   clientId: string | null;
@@ -38,16 +38,17 @@ declare global {
 
 interface AuthFormProps {
   mode: "login" | "register";
+  initialYulemdoProvider?: PublicYulemdoProvider | null;
 }
 
-export function AuthForm({ mode }: AuthFormProps) {
+export function AuthForm({ mode, initialYulemdoProvider = null }: AuthFormProps) {
   const { t, localePath, locale } = useI18n();
 
   const [error, setError] = useState<string | null>(null);
   const [isRedirecting, setIsRedirecting] = useState(false);
   const [isYulemdoLoading, setIsYulemdoLoading] = useState(false);
   const [yulemdoProvider, setYulemdoProvider] =
-    useState<PublicYulemdoProvider | null>(null);
+    useState<PublicYulemdoProvider | null>(initialYulemdoProvider);
 
   const isLogin = mode === "login";
 
@@ -116,6 +117,7 @@ export function AuthForm({ mode }: AuthFormProps) {
   }, [locale]);
 
   useEffect(() => {
+    if (initialYulemdoProvider) return;
     let cancelled = false;
     fetch("/api/auth/providers", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
@@ -130,7 +132,7 @@ export function AuthForm({ mode }: AuthFormProps) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [initialYulemdoProvider]);
 
   useEffect(() => {
     if (!yulemdoProvider?.enabled || typeof window === "undefined") return;
