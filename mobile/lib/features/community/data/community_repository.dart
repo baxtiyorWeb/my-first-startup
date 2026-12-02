@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import '../../../core/network/api_client.dart';
 import '../../../core/network/sse_parser.dart';
+import '../../../core/network/upload_service.dart';
 
 class CommunityAttachment {
   final String url;
@@ -612,68 +613,36 @@ class CommunityRepository {
         .toList();
   }
 
-  /// Uploads an image/video through the platform upload API and returns the
-  /// attachment payload expected by the community message endpoint.
+  /// Uploads an image/video through the unified upload pipeline (policy-aware:
+  /// 60 MB standard cap, unlimited for VIP emails, and chunked Direct TUS for
+  /// large videos) and returns the community attachment payload.
   Future<CommunityAttachment> uploadFile(File file) async {
-    if (!await file.exists()) {
-      throw const ApiException('Tanlangan fayl topilmadi');
-    }
-    final sizeBytes = await file.length();
-    if (sizeBytes <= 0) {
-      throw const ApiException('Bo\'sh faylni yuklab bo\'lmaydi');
-    }
-    if (sizeBytes > 50 * 1024 * 1024) {
-      throw const ApiException('Fayl hajmi 50 MB dan oshmasligi kerak');
-    }
-
-    final base = _apiClient.baseUrl.endsWith('/')
-        ? _apiClient.baseUrl.substring(0, _apiClient.baseUrl.length - 1)
-        : _apiClient.baseUrl;
-    final request = http.MultipartRequest('POST', Uri.parse('$base/upload'));
-    request.fields['folder'] = 'community';
-    request.files.add(await http.MultipartFile.fromPath('file', file.path));
-
-    final response = await _apiClient.sendMultipart(
-      request,
-      timeout: const Duration(seconds: 60),
+    final uploader = UploadServiceImpl(
+      baseUrl: _apiClient.baseUrl,
+      apiClient: _apiClient,
     );
-    final body = response.body;
-    Map<String, dynamic>? decoded;
     try {
-      final json = jsonDecode(body);
-      if (json is Map<String, dynamic>) decoded = json;
-    } catch (_) {
-      // non-JSON response
-    }
-
-    if (response.statusCode >= 200 &&
-        response.statusCode < 300 &&
-        decoded?['data'] is Map<String, dynamic>) {
-      final data = decoded!['data'] as Map<String, dynamic>;
-      final mimeType = data['mimeType']?.toString() ?? 'application/octet-stream';
+      final result = await uploader.uploadRawFile(file, folder: 'community');
+      final mimeType = result.mimeType.isNotEmpty
+          ? result.mimeType
+          : 'application/octet-stream';
       final kind = mimeType.startsWith('image/')
           ? 'image'
           : mimeType.startsWith('video/')
               ? 'video'
               : 'file';
+      final fallbackName = file.uri.pathSegments.isNotEmpty
+          ? file.uri.pathSegments.last
+          : 'fayl';
       return CommunityAttachment(
-        url: data['url']?.toString() ?? '',
+        url: result.url,
         kind: kind,
-        name: file.uri.pathSegments.isNotEmpty
-            ? file.uri.pathSegments.last
-            : 'fayl',
+        name: result.fileName.isNotEmpty ? result.fileName : fallbackName,
         mimeType: mimeType,
-        sizeBytes: (data['size'] as num?)?.toInt() ?? 0,
+        sizeBytes: result.size,
       );
+    } on UploadException catch (e) {
+      throw ApiException(e.message);
     }
-
-    final error = decoded?['error'];
-    final message = error is Map
-        ? error['message']?.toString()
-        : error?.toString();
-    throw ApiException(
-      message ?? 'Faylni yuklab bo\'lmadi (HTTP ${response.statusCode})',
-      statusCode: response.statusCode,
-    );
   }
 }

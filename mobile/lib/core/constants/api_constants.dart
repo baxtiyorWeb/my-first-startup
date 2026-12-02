@@ -41,6 +41,9 @@ abstract class ApiConstants {
   static const String actionsSyncEndpoint = '/actions/sync';
   static const String commentsEndpoint = '/comments';
   static const String uploadEndpoint = '/upload';
+  static const String uploadPolicyEndpoint = '/upload/policy';
+  static const String uploadPresignEndpoint = '/upload/presign';
+  static const String uploadCompleteEndpoint = '/upload/complete';
   static const String authSessionEndpoint = '/auth/session';
   static const String authGoogleVerifyEndpoint = '/auth/google/verify';
   static const String authProvidersEndpoint = '/auth/providers';

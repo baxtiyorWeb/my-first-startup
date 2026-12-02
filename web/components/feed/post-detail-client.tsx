@@ -663,14 +663,24 @@ function PostDetailInner({
           {/* Attached Video Player */}
           {post.videoUrl && (
             <div className="mt-4 overflow-hidden rounded-[12px] bg-black">
-              <video
-                src={post.videoUrl}
-                poster={post.coverImageUrl || mediaList[0] || undefined}
-                controls
-                playsInline
-                preload="metadata"
-                className="w-full max-h-[520px] object-contain"
-              />
+              {api.upload.resolveBunnyEmbedUrl(post.videoUrl) ? (
+                <iframe
+                  src={api.upload.resolveBunnyEmbedUrl(post.videoUrl)!}
+                  title={post.title || "Video"}
+                  allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture"
+                  allowFullScreen
+                  className="w-full aspect-video border-0"
+                />
+              ) : (
+                <video
+                  src={post.videoUrl}
+                  poster={post.coverImageUrl || mediaList[0] || undefined}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  className="w-full max-h-[520px] object-contain"
+                />
+              )}
             </div>
           )}
 

@@ -177,10 +177,6 @@ export default function SettingsPage() {
   const handleSettingsCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 10 * 1024 * 1024) {
-      toast.error(t("profile.cover.coverSizeLimit"));
-      return;
-    }
     const prevCover = coverPhotoUrl;
     setIsUploadingSettingsCover(true);
     try {
@@ -200,10 +196,6 @@ export default function SettingsPage() {
   const handleSettingsAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 10 * 1024 * 1024) {
-      toast.error(t("profile.cover.coverSizeLimit"));
-      return;
-    }
     const prevAvatar = avatarUrl;
     setIsUploadingSettingsAvatar(true);
     try {

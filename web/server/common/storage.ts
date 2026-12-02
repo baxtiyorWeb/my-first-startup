@@ -71,6 +71,62 @@ export async function uploadToBunny(
 }
 
 /**
+ * Streams a binary file directly to Bunny.net Storage without materializing the full
+ * payload into RAM (O(1) memory overhead, safe for large/unlimited uploads).
+ */
+export async function uploadStreamToBunny(
+  stream: ReadableStream<Uint8Array>,
+  contentLength: number,
+  fileName: string,
+  mimeType: string,
+  folder = "uploads"
+): Promise<{ url: string; path: string }> {
+  if (!BUNNY_STORAGE_API_KEY) {
+    throw AppError.internal("BUNNY_STORAGE_API_KEY konfiguratsiyasi topilmadi");
+  }
+
+  const cleanFolder = assertSafeStorageSegment(folder, "papka");
+  const cleanFileName = assertSafeStorageSegment(fileName, "fayl");
+  const storagePath = `${cleanFolder}/${cleanFileName}`;
+  const uploadUrl = `https://${BUNNY_STORAGE_ENDPOINT}/${BUNNY_STORAGE_ZONE}/${storagePath}`;
+
+  // Scale timeout dynamically with file size (~100 KB/s worst-case floor, clamped 60s..10m).
+  const dynamicTimeoutMs = Math.min(
+    600_000,
+    Math.max(60_000, Math.ceil(contentLength / 100_000) * 1000)
+  );
+
+  try {
+    const response = await fetch(uploadUrl, {
+      method: "PUT",
+      headers: {
+        AccessKey: BUNNY_STORAGE_API_KEY,
+        "Content-Type": mimeType || "application/octet-stream",
+        "Content-Length": String(contentLength),
+      },
+      body: stream as unknown as BodyInit,
+      duplex: "half",
+      signal: AbortSignal.timeout(dynamicTimeoutMs),
+    } as RequestInit & { duplex: "half" });
+
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => "");
+      console.error(`[BUNNY STORAGE STREAM] Upload failed (HTTP ${response.status}):`, errorText.slice(0, 300));
+      throw AppError.internal(`Faylni bulutli xotiraga yuklashda xatolik yuz berdi (${response.status})`);
+    }
+
+    return {
+      url: `${BUNNY_CDN_URL}/${storagePath}`,
+      path: storagePath,
+    };
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    console.error("[BUNNY STORAGE STREAM] Unexpected upload error:", err instanceof Error ? err.message : err);
+    throw AppError.internal("Bulutli xotira bilan aloqada xatolik yuz berdi");
+  }
+}
+
+/**
  * Delete a file from Bunny.net Storage Zone
  */
 export async function deleteFromBunny(storagePath: string): Promise<void> {

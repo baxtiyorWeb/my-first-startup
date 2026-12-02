@@ -6,6 +6,7 @@ export type ErrorCode =
   | "BAD_REQUEST"
   | "CONFLICT"
   | "RATE_LIMITED"
+  | "PAYLOAD_TOO_LARGE"
   | "INTERNAL_ERROR";
 
 export interface ValidationErrorDetail {
@@ -58,6 +59,10 @@ export class AppError extends Error {
 
   static rateLimited(message = "Juda ko‘p so‘rov yuborildi. Iltimos, birozdan so‘ng urinib ko‘ring"): AppError {
     return new AppError("RATE_LIMITED", message, 429);
+  }
+
+  static payloadTooLarge(message = "Fayl hajmi ruxsat etilgan chegaradan oshdi"): AppError {
+    return new AppError("PAYLOAD_TOO_LARGE", message, 413);
   }
 
   static internal(message = "Serverda kutilmagan xatolik yuz berdi"): AppError {

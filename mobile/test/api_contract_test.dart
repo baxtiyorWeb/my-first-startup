@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/core/network/upload_service.dart';
 import 'package:mobile/features/feed/models/post.dart';
 import 'package:mobile/features/messages/models/conversation.dart';
 
@@ -116,6 +117,43 @@ void main() {
       expect(msg.text, 'Xabar matni');
       expect(msg.senderId, 'u2');
       expect(msg.createdAt.toUtc().month, 3);
+    });
+  });
+
+  group('UploadPolicy.fromJson', () {
+    test('parses 60 MB cap for standard accounts', () {
+      final policy = UploadPolicy.fromJson(const {
+        'tier': 'standard',
+        'isUnlimited': false,
+        'maxFileSizeBytes': 62914560,
+        'maxFileSizeLabel': '60 MB',
+        'directVideoThresholdBytes': 4194304,
+        'supportsDirectVideoUpload': true,
+      });
+
+      expect(policy.tier, 'standard');
+      expect(policy.isUnlimited, isFalse);
+      expect(policy.maxFileSizeBytes, 60 * 1024 * 1024);
+      expect(policy.maxFileSizeLabel, '60 MB');
+      expect(policy.directVideoThresholdBytes, 4 * 1024 * 1024);
+      expect(policy.supportsDirectVideoUpload, isTrue);
+    });
+
+    test('parses unlimited quota with null maxFileSizeBytes for VIP emails', () {
+      final policy = UploadPolicy.fromJson(const {
+        'tier': 'unlimited',
+        'isUnlimited': true,
+        'maxFileSizeBytes': null,
+        'maxFileSizeLabel': 'Cheksiz',
+        'directVideoThresholdBytes': 4194304,
+        'supportsDirectVideoUpload': true,
+      });
+
+      expect(policy.tier, 'unlimited');
+      expect(policy.isUnlimited, isTrue);
+      expect(policy.maxFileSizeBytes, isNull);
+      expect(policy.maxFileSizeLabel, 'Cheksiz');
+      expect(policy.supportsDirectVideoUpload, isTrue);
     });
   });
 }

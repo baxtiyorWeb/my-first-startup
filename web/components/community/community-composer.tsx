@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import type { CommunityAttachment, CommunityMessage } from "./types";
 import { COMMUNITY_EMOJI_PICKER } from "./types";
+import { formatBytes, uploadFile } from "@/lib/api/upload";
 import { toast } from "@/components/ui/toast";
 
 interface UploadingFile {
@@ -30,24 +31,11 @@ interface CommunityComposerProps {
   disabled?: boolean;
 }
 
-function formatBytes(bytes: number): string {
-  if (!bytes) return "0 B";
-  const units = ["B", "KB", "MB", "GB"];
-  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  return `${(bytes / 1024 ** index).toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
-}
-
 function attachmentKind(mime: string): CommunityAttachment["kind"] {
   if (mime.startsWith("image/")) return "image";
   if (mime.startsWith("video/")) return "video";
   return "file";
 }
-
-const MAX_BYTES: Record<CommunityAttachment["kind"], number> = {
-  image: 15 * 1024 * 1024,
-  video: 50 * 1024 * 1024,
-  file: 20 * 1024 * 1024,
-};
 
 export function CommunityComposer({
   replyTo,
@@ -83,69 +71,38 @@ export function CommunityComposer({
     typingTimer.current = setTimeout(() => onTyping(false), 2500);
   };
 
-  const uploadOne = (file: File) =>
-    new Promise<CommunityAttachment>((resolve, reject) => {
-      const kind = attachmentKind(file.type);
-      if (file.size > MAX_BYTES[kind]) {
-        reject(
-          new Error(
-            `${file.name}: hajm ${formatBytes(MAX_BYTES[kind])} dan oshmasligi kerak`
-          )
-        );
-        return;
-      }
+  const uploadOne = async (file: File): Promise<CommunityAttachment> => {
+    const kind = attachmentKind(file.type);
+    const id = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    setUploading((prev) => [...prev, { id, name: file.name, progress: 0 }]);
 
-      const id = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      setUploading((prev) => [...prev, { id, name: file.name, progress: 0 }]);
-
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("folder", "community");
-
-      const xhr = new XMLHttpRequest();
-      xhr.open("POST", "/api/upload");
-      xhr.responseType = "json";
-
-      xhr.upload.onprogress = (event) => {
-        if (!event.lengthComputable) return;
-        const progress = Math.round((event.loaded / event.total) * 100);
-        setUploading((prev) =>
-          prev.map((item) => (item.id === id ? { ...item, progress } : item))
-        );
-      };
-
-      xhr.onload = () => {
-        const payload = xhr.response;
-        if (xhr.status >= 200 && xhr.status < 300 && payload?.data?.url) {
-          setUploading((prev) => prev.filter((item) => item.id !== id));
-          resolve({
-            url: payload.data.url as string,
-            kind,
-            name: file.name.slice(0, 200),
-            mimeType: file.type || "application/octet-stream",
-            sizeBytes: file.size,
-          });
-        } else {
-          const message =
-            payload?.error?.message || `Yuklashda xatolik (HTTP ${xhr.status})`;
+    try {
+      const uploaded = await uploadFile(file, "community", {
+        onProgress: (progress) => {
           setUploading((prev) =>
-            prev.map((item) => (item.id === id ? { ...item, error: message } : item))
+            prev.map((item) => (item.id === id ? { ...item, progress } : item))
           );
-          reject(new Error(message));
-        }
+        },
+      });
+      setUploading((prev) => prev.filter((item) => item.id !== id));
+      return {
+        url: uploaded.url,
+        kind,
+        name: file.name.slice(0, 200),
+        mimeType: uploaded.mimeType || file.type || "application/octet-stream",
+        sizeBytes: uploaded.size || file.size,
       };
-
-      xhr.onerror = () => {
-        setUploading((prev) =>
-          prev.map((item) =>
-            item.id === id ? { ...item, error: "Tarmoq xatosi" } : item
-          )
-        );
-        reject(new Error("Tarmoq xatosi"));
-      };
-
-      xhr.send(formData);
-    });
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : "Fayl yuklashda xatolik yuz berdi";
+      setUploading((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, error: message } : item))
+      );
+      throw new Error(message);
+    }
+  };
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;

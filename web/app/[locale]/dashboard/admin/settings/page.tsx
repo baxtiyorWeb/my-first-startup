@@ -9,6 +9,7 @@ import {
   AlertTriangle,
   Globe,
   Smartphone,
+  HardDrive,
 } from "lucide-react";
 import { useAdmin } from "@/components/admin/admin-shell";
 import { AdminHeader } from "@/components/admin/admin-header";
@@ -23,19 +24,31 @@ interface YulemdoProviderStatus {
   redirectUri: string;
 }
 
+interface AdminUploadPolicySummary {
+  standardMaxBytes: number;
+  standardMaxLabel: string;
+  unlimitedEmails: string[];
+  directTusEnabled: boolean;
+}
+
 export default function AdminPlatformSettingsPage() {
   const { openSidebar } = useAdmin();
   const { locale } = useI18n();
 
   const [yulemdo, setYulemdo] = useState<YulemdoProviderStatus | null>(null);
+  const [uploadPolicy, setUploadPolicy] =
+    useState<AdminUploadPolicySummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [copiedUri, setCopiedUri] = useState(false);
 
   const fetchSettings = useCallback(async () => {
     try {
       setIsLoading(true);
-      const res = await fetch("/api/admin/auth-providers", { cache: "no-store" });
-      const json = await res.json().catch(() => null);
+      const [authRes, uploadRes] = await Promise.all([
+        fetch("/api/admin/auth-providers", { cache: "no-store" }),
+        fetch("/api/admin/upload-policy", { cache: "no-store" }),
+      ]);
+      const json = await authRes.json().catch(() => null);
       if (json?.success && json.data?.yulemdo) {
         setYulemdo(json.data.yulemdo as YulemdoProviderStatus);
       } else {
@@ -44,6 +57,10 @@ export default function AdminPlatformSettingsPage() {
             ? "Не удалось загрузить настройки платформы"
             : "Platforma sozlamalarini yuklab bo‘lmadi"
         );
+      }
+      const uploadJson = await uploadRes.json().catch(() => null);
+      if (uploadJson?.success && uploadJson.data) {
+        setUploadPolicy(uploadJson.data as AdminUploadPolicySummary);
       }
     } catch {
       toast.error(
@@ -238,6 +255,76 @@ export default function AdminPlatformSettingsPage() {
                 </div>
               )}
             </div>
+          </div>
+        </section>
+
+        {/* 2. Upload Quotas & Streaming Engine */}
+        <section className="rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-white/10 shadow-xs overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100 dark:border-white/10 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400">
+                <HardDrive className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                  2. Fayl yuklash kvotalari (Upload Policy)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-zinc-400">
+                  Oddiy hisoblar uchun {uploadPolicy?.standardMaxLabel ?? "60 MB"} cheklov, VIP hisoblar uchun cheksiz va Direct TUS oqimli yuklash
+                </p>
+              </div>
+            </div>
+
+            <span
+              className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                uploadPolicy?.directTusEnabled
+                  ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                  : "bg-slate-100 text-slate-600 dark:bg-zinc-800 dark:text-zinc-400"
+              }`}
+            >
+              {uploadPolicy?.directTusEnabled
+                ? "Direct TUS · Faol"
+                : "Proxy Streaming"}
+            </span>
+          </div>
+
+          <div className="p-5 space-y-4 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-zinc-950/50 p-3.5">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400 block">
+                  Oddiy foydalanuvchilar limiti
+                </span>
+                <span className="text-lg font-extrabold text-slate-900 dark:text-white mt-0.5 block">
+                  {uploadPolicy?.standardMaxLabel ?? "60 MB"}
+                </span>
+              </div>
+              <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-900/50 bg-emerald-50/40 dark:bg-emerald-950/20 p-3.5">
+                <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 block">
+                  VIP hisoblar limiti
+                </span>
+                <span className="text-lg font-extrabold text-emerald-800 dark:text-emerald-200 mt-0.5 block">
+                  Cheksiz ({uploadPolicy?.unlimitedEmails.length ?? 3} ta email)
+                </span>
+              </div>
+            </div>
+
+            {uploadPolicy && uploadPolicy.unlimitedEmails.length > 0 && (
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400 block">
+                  Cheksiz yuklash huquqiga ega emaillar:
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {uploadPolicy.unlimitedEmails.map((email) => (
+                    <span
+                      key={email}
+                      className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-zinc-950 font-mono text-[11px] text-slate-800 dark:text-zinc-200"
+                    >
+                      {email}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </section>
       </main>

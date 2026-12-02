@@ -453,8 +453,10 @@ function StudioEditorWorkspace() {
       const newUrls: string[] = [];
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
-        if (file.size > 15 * 1024 * 1024) {
-          toast.error("Rasm hajmi 15MB dan oshmasligi kerak");
+        try {
+          await api.upload.validateSelectedFile(file);
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : "Fayl hajmi ruxsat etilgan chegaradan oshdi");
           continue;
         }
         // Compress while strictly preserving original aspect ratio (never square-crops!)

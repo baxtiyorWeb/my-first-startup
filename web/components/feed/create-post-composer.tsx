@@ -89,8 +89,10 @@ export function CreatePostComposer({ onPostCreated }: CreatePostComposerProps) {
       }
       for (let i = 0; i < limit; i++) {
         const file = files[i];
-        if (file.size > 15 * 1024 * 1024) {
-          toast.error("Fayl hajmi 15MB dan oshmasligi kerak");
+        try {
+          await api.upload.validateSelectedFile(file);
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : "Fayl hajmi ruxsat etilgan chegaradan oshdi");
           continue;
         }
         const fileToUpload = await compressContentImage(file);

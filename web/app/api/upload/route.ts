@@ -1,7 +1,8 @@
 import { type NextRequest } from "next/server";
 import crypto from "crypto";
 import { requireAuth } from "@/server/common/auth-guard";
-import { uploadToBunny } from "@/server/common/storage";
+import { uploadStreamToBunny } from "@/server/common/storage";
+import { UploadPolicyService } from "@/server/modules/media/upload-policy.service";
 import { successResponse, errorResponse } from "@/server/common/response";
 import { AppError } from "@/server/common/errors";
 import { enforceRateLimit } from "@/server/common/rate-limiter";
@@ -49,9 +50,9 @@ const DOCUMENT_MIME_TYPES = new Set([
   "text/plain",
   "text/csv",
 ]);
-const MAX_IMAGE_AUDIO_BYTES = 15 * 1024 * 1024; // 15MB
-const MAX_VIDEO_BYTES = 50 * 1024 * 1024; // 50MB
-const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024; // 20MB
+const MAGIC_BYTES_PEEK_BYTES = 64 * 1024; // 64KB header check (O(1) RAM)
+const VIDEO_METADATA_SLICE_BYTES = 2 * 1024 * 1024; // 2MB bounded scan
+const STRICT_DURATION_SCAN_BYTES = 16 * 1024 * 1024;
 const ALLOWED_UPLOAD_FOLDERS = new Set([
   "uploads",
   "avatars",
@@ -171,34 +172,53 @@ export async function POST(req: NextRequest) {
 
     const isVideo = VIDEO_MIME_TYPES.has(file.type);
     const isDocument = DOCUMENT_MIME_TYPES.has(file.type);
-    const maxBytes = isVideo
-      ? MAX_VIDEO_BYTES
-      : isDocument
-        ? MAX_DOCUMENT_BYTES
-        : MAX_IMAGE_AUDIO_BYTES;
-    if (file.size > maxBytes) {
-      throw AppError.badRequest(
-        isVideo
-          ? "Video hajmi 50MB dan oshmasligi kerak"
-          : isDocument
-            ? "Hujjat hajmi 20MB dan oshmasligi kerak"
-            : "Fayl hajmi 15MB dan oshmasligi kerak"
-      );
-    }
 
-    const buffer = Buffer.from(await file.arrayBuffer());
+    // Unified server-enforced upload policy: 60MB standard, Unlimited for VIP allowlist
+    await UploadPolicyService.assertCanUpload(authUser, file.size);
 
-    // Cryptographic & magic bytes file signature validation
-    const isValidSignature = validateMagicBytes(buffer, file.type);
+    // Read only first 64KB for cryptographic magic-bytes validation (O(1) memory)
+    const headerBuffer = Buffer.from(
+      await file.slice(0, Math.min(file.size, MAGIC_BYTES_PEEK_BYTES)).arrayBuffer()
+    );
+
+    const isValidSignature = validateMagicBytes(headerBuffer, file.type);
     if (!isValidSignature) {
       throw AppError.badRequest("Fayl tarkibi ko'rsatilgan formatga mos kelmadi");
     }
 
     let durationSeconds: number | null = null;
     if (isVideo) {
-      durationSeconds = extractVideoDurationSeconds(buffer, file.type);
-      if (durationSeconds === null || durationSeconds <= 0) {
-        throw AppError.badRequest("Video davomiyligini aniqlab bo'lmadi. Yaroqli MP4/MOV/WebM fayl yuklang");
+      const clientDurationRaw = formData.get("durationSeconds");
+      const parsedClientDuration =
+        typeof clientDurationRaw === "string" && clientDurationRaw.trim()
+          ? Math.round(Number(clientDurationRaw))
+          : null;
+
+      if (file.size <= STRICT_DURATION_SCAN_BYTES) {
+        const metaBuffer = Buffer.from(await file.arrayBuffer());
+        durationSeconds = extractVideoDurationSeconds(metaBuffer, file.type);
+        if (durationSeconds === null || durationSeconds <= 0) {
+          if (parsedClientDuration && parsedClientDuration > 0) {
+            durationSeconds = parsedClientDuration;
+          } else {
+            throw AppError.badRequest("Video davomiyligini aniqlab bo'lmadi. Yaroqli MP4/MOV/WebM fayl yuklang");
+          }
+        }
+      } else {
+        const headSlice = Buffer.from(
+          await file.slice(0, VIDEO_METADATA_SLICE_BYTES).arrayBuffer()
+        );
+        durationSeconds = extractVideoDurationSeconds(headSlice, file.type);
+        if (durationSeconds === null || durationSeconds <= 0) {
+          const tailStart = Math.max(0, file.size - VIDEO_METADATA_SLICE_BYTES);
+          const tailSlice = Buffer.from(
+            await file.slice(tailStart, file.size).arrayBuffer()
+          );
+          durationSeconds = extractVideoDurationSeconds(tailSlice, file.type);
+        }
+        if ((durationSeconds === null || durationSeconds <= 0) && parsedClientDuration && parsedClientDuration > 0) {
+          durationSeconds = parsedClientDuration;
+        }
       }
     }
 
@@ -213,7 +233,13 @@ export async function POST(req: NextRequest) {
       ? normalizedRequested
       : defaultFolder;
 
-    const result = await uploadToBunny(buffer, safeFileName, file.type, cleanFolder);
+    const result = await uploadStreamToBunny(
+      file.stream() as ReadableStream<Uint8Array>,
+      file.size,
+      safeFileName,
+      file.type,
+      cleanFolder
+    );
 
     const mediaType = isVideo
       ? "video"

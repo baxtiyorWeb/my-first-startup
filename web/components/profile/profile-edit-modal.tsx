@@ -79,12 +79,14 @@ function ProfileEditForm({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onClose]);
 
-  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (file.size > 15 * 1024 * 1024) {
-      toast.error(t("profile.cover.coverSizeLimit"));
+    try {
+      await api.upload.validateSelectedFile(file);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("profile.cover.coverSizeLimit"));
       return;
     }
 
@@ -99,12 +101,14 @@ function ProfileEditForm({
     setIsPendingDelete(false);
   };
 
-  const handleCoverChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleCoverChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (file.size > 15 * 1024 * 1024) {
-      toast.error(t("profile.cover.coverSizeLimit"));
+    try {
+      await api.upload.validateSelectedFile(file);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("profile.cover.coverSizeLimit"));
       return;
     }
 
