@@ -6,12 +6,14 @@ import {
   calls,
   conversationParticipants,
   conversations,
+  follows,
   userBlocks,
   users,
 } from "@/server/db/schema";
 import { AppError } from "@/server/common/errors";
 import { isValidUuid } from "@/server/common/security";
 import { logger } from "@/server/common/logger";
+import { ChatSettingsService } from "@/server/modules/messages/chat-settings.service";
 import { realtimeHub } from "@/server/modules/messages/realtime-hub";
 import { sendFcmPush } from "@/server/modules/notifications/fcm.service";
 
@@ -26,7 +28,14 @@ export type CallStatus =
   | "failed";
 
 const RING_TIMEOUT_SECONDS = 45;
-const TOKEN_TTL = "10m";
+export const MAX_CALL_DURATION_SECONDS = 60;
+
+const callLimitTimersKey = "__getersCallLimitTimers";
+const callLimitTimers: Map<string, NodeJS.Timeout> =
+  ((globalThis as Record<string, unknown>)[callLimitTimersKey] as
+    | Map<string, NodeJS.Timeout>
+    | undefined) ?? new Map();
+(globalThis as Record<string, unknown>)[callLimitTimersKey] = callLimitTimers;
 
 interface LiveKitConfig {
   url: string;
@@ -54,6 +63,7 @@ export interface CallDTO {
   answeredAt: string | null;
   endedAt: string | null;
   durationSeconds: number;
+  maxDurationSeconds: number;
   expiresAt: string;
   endedReason: string | null;
 }
@@ -97,9 +107,62 @@ function requireLiveKitConfig(): LiveKitConfig {
 }
 
 export class CallsService {
+  private static clearDurationLimit(callId: string): void {
+    const existing = callLimitTimers.get(callId);
+    if (existing) {
+      clearTimeout(existing);
+      callLimitTimers.delete(callId);
+    }
+  }
+
+  private static scheduleDurationLimit(
+    callId: string,
+    roomName: string,
+    delayMs: number
+  ): void {
+    this.clearDurationLimit(callId);
+    const timer = setTimeout(async () => {
+      callLimitTimers.delete(callId);
+      try {
+        const [ended] = await db
+          .update(calls)
+          .set({
+            status: "ended",
+            endedAt: sql`now()`,
+            endedReason: "duration_limit",
+            updatedAt: sql`now()`,
+          })
+          .where(and(eq(calls.id, callId), eq(calls.status, "active")))
+          .returning();
+        if (!ended) return;
+
+        const participantRows = await this.loadParticipants(ended);
+        realtimeHub.emitToUser(ended.callerId, {
+          type: "call:update",
+          data: { call: this.toDTO(ended, ended.callerId, participantRows) },
+        });
+        realtimeHub.emitToUser(ended.calleeId, {
+          type: "call:update",
+          data: { call: this.toDTO(ended, ended.calleeId, participantRows) },
+        });
+
+        const config = resolveLiveKitConfig();
+        if (config) {
+          void this.deleteRoom(config, roomName);
+        }
+      } catch (error) {
+        logger.warn("CALL_LIMIT_TIMER_ERROR", "Failed closing timed call", {
+          callId,
+          error,
+        });
+      }
+    }, Math.max(1000, delayMs));
+    callLimitTimers.set(callId, timer);
+  }
+
   /**
-   * Lazily closes expired ringing calls so a missed invitation can never be
-   * accepted later and call history stays accurate.
+   * Lazily closes expired ringing invitations and active calls that hit the
+   * mandatory 60-second backend limit.
    */
   private static async expireStaleCalls(): Promise<void> {
     await db
@@ -111,6 +174,36 @@ export class CallsService {
         updatedAt: sql`now()`,
       })
       .where(and(eq(calls.status, "ringing"), sql`${calls.expiresAt} < now()`));
+
+    const overLimit = await db
+      .update(calls)
+      .set({
+        status: "ended",
+        endedAt: sql`now()`,
+        endedReason: "duration_limit",
+        updatedAt: sql`now()`,
+      })
+      .where(and(eq(calls.status, "active"), sql`${calls.expiresAt} <= now()`))
+      .returning();
+
+    if (overLimit.length > 0) {
+      const config = resolveLiveKitConfig();
+      for (const ended of overLimit) {
+        this.clearDurationLimit(ended.id);
+        const participantRows = await this.loadParticipants(ended);
+        realtimeHub.emitToUser(ended.callerId, {
+          type: "call:update",
+          data: { call: this.toDTO(ended, ended.callerId, participantRows) },
+        });
+        realtimeHub.emitToUser(ended.calleeId, {
+          type: "call:update",
+          data: { call: this.toDTO(ended, ended.calleeId, participantRows) },
+        });
+        if (config) {
+          void this.deleteRoom(config, ended.roomName);
+        }
+      }
+    }
   }
 
   private static async loadParticipants(call: CallRow): Promise<PeerRow[]> {
@@ -134,9 +227,10 @@ export class CallsService {
     const peerId = call.callerId === viewerId ? call.calleeId : call.callerId;
     const peer = participants.find((p) => p.id === peerId);
     const endMs = call.endedAt ? call.endedAt.getTime() : Date.now();
-    const durationSeconds = call.answeredAt
+    const rawDuration = call.answeredAt
       ? Math.max(0, Math.round((endMs - call.answeredAt.getTime()) / 1000))
       : 0;
+    const durationSeconds = Math.min(MAX_CALL_DURATION_SECONDS, rawDuration);
 
     return {
       id: call.id,
@@ -155,6 +249,7 @@ export class CallsService {
       answeredAt: call.answeredAt?.toISOString() ?? null,
       endedAt: call.endedAt?.toISOString() ?? null,
       durationSeconds,
+      maxDurationSeconds: MAX_CALL_DURATION_SECONDS,
       expiresAt: call.expiresAt.toISOString(),
       endedReason: call.endedReason ?? null,
     };
@@ -193,12 +288,13 @@ export class CallsService {
   private static async issueToken(
     config: LiveKitConfig,
     call: CallRow,
-    user: PeerRow
+    user: PeerRow,
+    ttlSeconds: number = MAX_CALL_DURATION_SECONDS + 5
   ): Promise<string> {
     const accessToken = new AccessToken(config.apiKey, config.apiSecret, {
       identity: user.id,
       name: user.name,
-      ttl: TOKEN_TTL,
+      ttl: Math.max(5, Math.floor(ttlSeconds)),
       metadata: JSON.stringify({ callId: call.id }),
     });
 
@@ -319,6 +415,28 @@ export class CallsService {
       throw AppError.forbidden("Bu foydalanuvchi bilan qo‘ng‘iroq mumkin emas");
     }
 
+    const calleeChatSettings = await ChatSettingsService.getSettings(calleeId);
+    if (calleeChatSettings.callsPermission === "nobody") {
+      throw AppError.forbidden("Foydalanuvchi qo‘ng‘iroqlarni qabul qilmaydi");
+    }
+    if (calleeChatSettings.callsPermission === "followed") {
+      const [followRow] = await db
+        .select({ followerId: follows.followerId })
+        .from(follows)
+        .where(
+          and(
+            eq(follows.followerId, calleeId),
+            eq(follows.followingId, userId)
+          )
+        )
+        .limit(1);
+      if (!followRow) {
+        throw AppError.forbidden(
+          "Foydalanuvchi faqat obunalaridan qo‘ng‘iroq qabul qiladi"
+        );
+      }
+    }
+
     let call: CallRow | undefined;
     try {
       call = await db.transaction(async (tx) => {
@@ -383,13 +501,18 @@ export class CallsService {
     const callee = this.toDTO(call, calleeId, participantRows);
     const callerRow = participantRows.find((p) => p.id === userId);
 
-    const token = await this.issueToken(config, call, {
-      id: userId,
-      name: callerRow?.name || "Geters foydalanuvchisi",
-      handle: callerRow?.handle || "",
-      avatarUrl: callerRow?.avatarUrl ?? null,
-      verified: Boolean(callerRow?.verified),
-    });
+    const token = await this.issueToken(
+      config,
+      call,
+      {
+        id: userId,
+        name: callerRow?.name || "Geters foydalanuvchisi",
+        handle: callerRow?.handle || "",
+        avatarUrl: callerRow?.avatarUrl ?? null,
+        verified: Boolean(callerRow?.verified),
+      },
+      RING_TIMEOUT_SECONDS + MAX_CALL_DURATION_SECONDS + 10
+    );
 
     // Realtime signal for connected recipients (push covers background devices).
     realtimeHub.emitToUser(calleeId, {
@@ -401,7 +524,7 @@ export class CallsService {
       data: { call: caller },
     });
 
-    const callerLabel = caller.peer.name;
+    const callerLabel = callerRow?.name || "Geters foydalanuvchisi";
     void sendFcmPush([calleeId], {
       title: type === "video" ? "Video qo‘ng‘iroq" : "Audio qo‘ng‘iroq",
       body: `${callerLabel} qo‘ng‘iroq qilmoqda`,
@@ -463,6 +586,20 @@ export class CallsService {
       throw AppError.conflict("Avval qo‘ng‘iroqni qabul qiling");
     }
 
+    let tokenTtl = MAX_CALL_DURATION_SECONDS + 5;
+    if (call.status === "active") {
+      const remainingSec = Math.ceil(
+        (call.expiresAt.getTime() - Date.now()) / 1000
+      );
+      if (remainingSec <= 0) {
+        await this.finish(userId, call.id, "ended", "duration_limit");
+        throw AppError.conflict("Qo‘ng‘iroq vaqti (1 daqiqa) tugadi");
+      }
+      tokenTtl = Math.max(5, Math.min(MAX_CALL_DURATION_SECONDS + 3, remainingSec + 3));
+    } else {
+      tokenTtl = RING_TIMEOUT_SECONDS + MAX_CALL_DURATION_SECONDS + 10;
+    }
+
     const [participant] = await db
       .select({
         id: users.id,
@@ -477,7 +614,7 @@ export class CallsService {
 
     if (!participant) throw AppError.notFound("Foydalanuvchi topilmadi");
 
-    const token = await this.issueToken(config, call, participant);
+    const token = await this.issueToken(config, call, participant, tokenTtl);
     return {
       call: await this.buildDTO(call, userId),
       livekitUrl: config.url,
@@ -502,6 +639,7 @@ export class CallsService {
       .set({
         status: "active",
         answeredAt: sql`now()`,
+        expiresAt: sql`now() + interval '${sql.raw(String(MAX_CALL_DURATION_SECONDS))} seconds'`,
         updatedAt: sql`now()`,
       })
       .where(
@@ -517,6 +655,12 @@ export class CallsService {
     if (!updated) {
       throw AppError.conflict("Qo‘ng‘iroq allaqachon yakunlangan yoki javob berilgan");
     }
+
+    this.scheduleDurationLimit(
+      updated.id,
+      updated.roomName,
+      MAX_CALL_DURATION_SECONDS * 1000
+    );
 
     const [calleeParticipant] = await db
       .select({
@@ -566,6 +710,7 @@ export class CallsService {
     status: CallStatus,
     reason: string
   ): Promise<CallDTO> {
+    this.clearDurationLimit(callId);
     await this.expireStaleCalls();
     const call = await this.requireLiveCall(callId);
     this.ensureParticipant(call, userId);

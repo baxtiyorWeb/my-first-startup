@@ -20,6 +20,7 @@ import '../../../core/widgets/media_lightbox.dart';
 import '../../../core/widgets/report_bottom_sheet.dart';
 import '../../../core/widgets/swipe_to_reply_wrapper.dart';
 import '../../../core/widgets/verified_badge.dart';
+import '../../settings/data/settings_repository.dart';
 import '../data/community_repository.dart';
 
 const List<String> kCommunityReactionOptions = [
@@ -483,6 +484,7 @@ class _CommunityScreenState extends State<CommunityScreen>
   }
 
   void _notifyTyping() {
+    if (!ChatPreferencesStore.notifier.value.typingIndicators) return;
     final now = DateTime.now();
     if (now.difference(_lastTypingSent).inMilliseconds > 2500) {
       _lastTypingSent = now;
@@ -1846,9 +1848,12 @@ class _CommunityScreenState extends State<CommunityScreen>
                     const SizedBox(height: 3),
                   ],
                   if (message.replyTo != null)
-                    InkWell(
-                      onTap: () => _scrollToMessage(message.replyTo!.id),
-                      borderRadius: BorderRadius.circular(10),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        _scrollToMessage(message.replyTo!.id);
+                      },
                       child: Container(
                         width: double.infinity,
                         margin: const EdgeInsets.only(bottom: 6),
@@ -2335,29 +2340,36 @@ class _CommunityScreenState extends State<CommunityScreen>
                     color: fieldFill,
                     borderRadius: BorderRadius.circular(AppTheme.radiusFull),
                   ),
-                  child: TextField(
-                    controller: _textController,
-                    focusNode: _focusNode,
-                    minLines: 1,
-                    maxLines: 5,
-                    textInputAction: TextInputAction.send,
-                    onChanged: (_) => _notifyTyping(),
-                    onSubmitted: (_) => _send(),
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      color: isDark
-                          ? AppColors.textPrimaryDark
-                          : AppColors.textPrimaryLight,
-                    ),
-                    decoration: const InputDecoration(
-                      hintText: 'Guruhga xabar yozing...',
-                      filled: false,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(vertical: 10.5),
-                    ),
+                  child: ValueListenableBuilder<ChatPreferences>(
+                    valueListenable: ChatPreferencesStore.notifier,
+                    builder: (context, prefs, _) {
+                      return TextField(
+                        controller: _textController,
+                        focusNode: _focusNode,
+                        minLines: 1,
+                        maxLines: 5,
+                        textInputAction: prefs.enterToSend
+                            ? TextInputAction.send
+                            : TextInputAction.newline,
+                        onChanged: (_) => _notifyTyping(),
+                        onSubmitted: prefs.enterToSend ? (_) => _send() : null,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: isDark
+                              ? AppColors.textPrimaryDark
+                              : AppColors.textPrimaryLight,
+                        ),
+                        decoration: const InputDecoration(
+                          hintText: 'Guruhga xabar yozing...',
+                          filled: false,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(vertical: 10.5),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ),

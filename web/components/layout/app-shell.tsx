@@ -16,6 +16,8 @@ import { Header } from "./header";
 import { Footer } from "./footer";
 import { MobileBottomNav } from "./mobile-nav";
 import { MessagesProvider, useMessages } from "@/components/messages/messages-context";
+import { CallsProvider } from "@/components/calls/calls-context";
+import { WebCallOverlay } from "@/components/calls/web-call-overlay";
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -183,9 +185,12 @@ export function AppShell({
   return (
     <ShellProvider>
       <MessagesProvider>
-        <ShellLayoutInner headerTitle={headerTitle} headerSubtitle={headerSubtitle}>
-          {children}
-        </ShellLayoutInner>
+        <CallsProvider>
+          <ShellLayoutInner headerTitle={headerTitle} headerSubtitle={headerSubtitle}>
+            {children}
+          </ShellLayoutInner>
+          <WebCallOverlay />
+        </CallsProvider>
       </MessagesProvider>
     </ShellProvider>
   );

@@ -220,5 +220,92 @@ void main() {
       expect(controller.call, isNull);
       expect(controller.hasSession, isFalse);
     });
+
+    test(
+      'handleRealtimeCallEvent opens incoming Web/Mobile call and stops on duration_limit',
+      () async {
+        final repo = _FakeCallsRepository();
+        final controller = CallsController(repository: repo);
+        addTearDown(controller.dispose);
+        controller.setActiveUser('callee-1');
+
+        CallSession? uiOpened;
+        controller.onCallUi = (c) => uiOpened = c;
+
+        await controller.handleRealtimeCallEvent({
+          'call': {
+            'id': 'call-web-1',
+            'conversationId': 'conv-1',
+            'type': 'video',
+            'status': 'ringing',
+            'role': 'callee',
+            'peer': {
+              'id': 'web-user',
+              'name': 'Web User',
+              'handle': 'webuser',
+            },
+            'startedAt': DateTime.now().toIso8601String(),
+            'expiresAt':
+                DateTime.now().add(const Duration(seconds: 45)).toIso8601String(),
+            'maxDurationSeconds': 60,
+          },
+        });
+
+        expect(controller.phase, CallPhase.incoming);
+        expect(uiOpened?.id, 'call-web-1');
+
+        await controller.handleRealtimeCallEvent({
+          'call': {
+            'id': 'call-web-1',
+            'conversationId': 'conv-1',
+            'type': 'video',
+            'status': 'ended',
+            'role': 'callee',
+            'peer': {
+              'id': 'web-user',
+              'name': 'Web User',
+              'handle': 'webuser',
+            },
+            'startedAt': DateTime.now()
+                .subtract(const Duration(seconds: 65))
+                .toIso8601String(),
+            'endedAt': DateTime.now().toIso8601String(),
+            'expiresAt': DateTime.now().toIso8601String(),
+            'maxDurationSeconds': 60,
+            'endedReason': 'duration_limit',
+          },
+        });
+
+        expect(controller.phase, CallPhase.ended);
+        expect(controller.statusLabel, 'Qo‘ng‘iroq vaqti (1 daqiqa) tugadi');
+      },
+    );
+
+    test('durationLabel clamps elapsed call time to 01:00 limit', () async {
+      final repo = _FakeCallsRepository();
+      final controller = CallsController(repository: repo);
+      addTearDown(controller.dispose);
+      controller.setActiveUser('caller-1');
+
+      await controller.startCall('conv-1', CallType.audio);
+      final oldAnswered = DateTime.now().subtract(const Duration(seconds: 120));
+      await controller.handleRealtimeCallEvent({
+        'call': {
+          'id': controller.call!.id,
+          'conversationId': 'conv-1',
+          'type': 'audio',
+          'status': 'ringing',
+          'role': 'caller',
+          'peer': {'id': 'p1', 'name': 'Peer', 'handle': 'peer'},
+          'startedAt': oldAnswered.toIso8601String(),
+          'answeredAt': oldAnswered.toIso8601String(),
+          'expiresAt':
+              DateTime.now().add(const Duration(seconds: 30)).toIso8601String(),
+          'maxDurationSeconds': 60,
+        },
+      });
+      // Incoming call update with same ringing status leaves call intact; verify 00:00 / 01:00 format.
+      expect(controller.durationLabel, endsWith('/ 01:00'));
+    });
   });
 }

@@ -26,6 +26,7 @@ import 'features/messages/data/messages_repository.dart';
 import 'features/messages/data/messages_stream_client.dart';
 import 'features/notifications/data/notifications_controller.dart';
 import 'features/notifications/data/notifications_repository.dart';
+import 'features/settings/data/settings_repository.dart';
 import 'features/shell/main_shell_screen.dart';
 import 'features/tags/data/tags_controller.dart';
 import 'features/tags/data/tags_repository.dart';
@@ -115,6 +116,7 @@ class _GoGettersAppState extends State<GoGettersApp>
     _callsController = CallsController(
       repository: CallsRepositoryImpl(apiClient: _authController.apiClient),
     )..onCallUi = _openCallScreen;
+    _messagesController.onCallEvent = _callsController.handleRealtimeCallEvent;
 
     _deepLinkService = DeepLinkService(onTarget: _enqueueDeepLink);
     _pushNotificationService = PushNotificationService(
@@ -163,6 +165,12 @@ class _GoGettersAppState extends State<GoGettersApp>
       }
       _messagesController.setActiveUser(userId);
       _callsController.setActiveUser(userId);
+      unawaited(ChatPreferencesStore.loadCached());
+      unawaited(
+        ChatPreferencesStore.syncFromServer(
+          SettingsRepository(apiClient: _authController.apiClient),
+        ).catchError((_) => ChatPreferencesStore.notifier.value),
+      );
       unawaited(_callsController.resumeActiveCall());
       final pendingCall = _pendingCallPush;
       _pendingCallPush = null;

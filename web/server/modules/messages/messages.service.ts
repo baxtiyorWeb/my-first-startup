@@ -11,6 +11,7 @@ import {
 } from "@/server/db/schema";
 import { AppError } from "@/server/common/errors";
 import { realtimeHub } from "./realtime-hub";
+import { ChatSettingsService } from "./chat-settings.service";
 import { triggerNotification } from "@/server/modules/notifications/notifications.service";
 
 export interface ReactionSummary {
@@ -28,6 +29,11 @@ export interface ReplyPreview {
   isDeleted: boolean;
 }
 
+export interface ForwardedFrom {
+  id: string | null;
+  name: string;
+}
+
 export type MessageKind = "text" | "image" | "audio" | "video" | "file" | "system";
 
 export interface MessageDTO {
@@ -40,6 +46,7 @@ export interface MessageDTO {
   clientMessageId?: string | null;
   replyToId?: string | null;
   replyTo?: ReplyPreview | null;
+  forwardedFrom?: ForwardedFrom | null;
   editedAt?: string | null;
   reactions?: ReactionSummary[];
   isPinned?: boolean;
@@ -504,28 +511,32 @@ export class MessagesService {
 
     const replyIds = [...new Set(items.map((m) => m.replyToId).filter(Boolean))] as string[];
 
-    // Reactions and reply previews are fetched in two batched queries (no N+1).
-    const [reactionRows, replyMap, convMeta] = await Promise.all([
-      messageIds.length
-        ? db
-            .select({
-              messageId: messageReactions.messageId,
-              userId: messageReactions.userId,
-              emoji: messageReactions.emoji,
-            })
-            .from(messageReactions)
-            .where(inArray(messageReactions.messageId, messageIds))
-        : Promise.resolve([]),
-      this.loadReplyPreviewMap(replyIds),
-      db
-        .select({
-          pinnedMessageId: conversations.pinnedMessageId,
-          pinnedAt: conversations.pinnedAt,
-        })
-        .from(conversations)
-        .where(eq(conversations.id, conversationId))
-        .limit(1),
-    ]);
+    const [reactionRows, replyMap, convMeta, viewerSettings, peerSettings] =
+      await Promise.all([
+        messageIds.length
+          ? db
+              .select({
+                messageId: messageReactions.messageId,
+                userId: messageReactions.userId,
+                emoji: messageReactions.emoji,
+              })
+              .from(messageReactions)
+              .where(inArray(messageReactions.messageId, messageIds))
+          : Promise.resolve([]),
+        this.loadReplyPreviewMap(replyIds),
+        db
+          .select({
+            pinnedMessageId: conversations.pinnedMessageId,
+            pinnedAt: conversations.pinnedAt,
+          })
+          .from(conversations)
+          .where(eq(conversations.id, conversationId))
+          .limit(1),
+        ChatSettingsService.getSettings(currentUserId),
+        peerMembership
+          ? ChatSettingsService.getSettings(peerMembership.userId)
+          : Promise.resolve(null),
+      ]);
 
     const reactionMap = new Map<string, Map<string, { count: number; mine: boolean }>>();
     for (const r of reactionRows) {
@@ -559,6 +570,7 @@ export class MessagesService {
       clientMessageId: m.clientMessageId,
       replyToId: m.replyToId,
       replyTo: m.replyToId ? replyMap.get(m.replyToId) ?? null : null,
+      forwardedFrom: this.serializeForwardedFrom(m),
       editedAt: m.editedAt?.toISOString() ?? null,
       reactions: reactionsFor(m.id),
       isPinned: Boolean(pinnedId && m.id === pinnedId),
@@ -587,10 +599,17 @@ export class MessagesService {
       }
     }
 
+    const showReadState =
+      viewerSettings.readReceipts && (peerSettings?.readReceipts ?? true);
+
     return {
       messages: items.map(serialize),
-      peerLastReadAt: peerMembership?.lastReadAt?.toISOString() || null,
-      peerLastReadMessageId: peerMembership?.lastReadMessageId || null,
+      peerLastReadAt: showReadState
+        ? peerMembership?.lastReadAt?.toISOString() || null
+        : null,
+      peerLastReadMessageId: showReadState
+        ? peerMembership?.lastReadMessageId || null
+        : null,
       hasMore,
       nextCursor: hasMore && items.length > 0 ? items[0].createdAt.toISOString() : null,
       pinnedMessage,
@@ -726,6 +745,7 @@ export class MessagesService {
           clientMessageId: existing.clientMessageId,
           replyToId: existing.replyToId,
           replyTo: existingReplyPreview,
+          forwardedFrom: this.serializeForwardedFrom(existing),
           createdAt: existing.createdAt.toISOString(),
           updatedAt: existing.updatedAt.toISOString(),
         };
@@ -786,6 +806,7 @@ export class MessagesService {
       clientMessageId: savedMessage.clientMessageId,
       replyToId: savedMessage.replyToId,
       replyTo: replyPreview,
+      forwardedFrom: this.serializeForwardedFrom(savedMessage),
       editedAt: null,
       reactions: [],
       isPinned: false,
@@ -884,7 +905,14 @@ export class MessagesService {
         )
       );
 
-    const peerIds = participants.filter((p) => p.userId !== currentUserId).map((p) => p.userId);
+    const [settings, peerIds] = await Promise.all([
+      ChatSettingsService.getSettings(currentUserId),
+      Promise.resolve(
+        participants.filter((p) => p.userId !== currentUserId).map((p) => p.userId)
+      ),
+    ]);
+
+    if (!settings.readReceipts) return;
 
     realtimeHub.emitToUsers(peerIds, {
       type: "message:read",
@@ -912,6 +940,11 @@ export class MessagesService {
 
     if (!participants.some((p) => p.userId === currentUserId)) {
       throw AppError.forbidden("Suhbat a'zosi emassiz");
+    }
+
+    if (isTyping) {
+      const settings = await ChatSettingsService.getSettings(currentUserId);
+      if (!settings.typingIndicators) return;
     }
 
     const peerIds = participants.filter((p) => p.userId !== currentUserId).map((p) => p.userId);
@@ -964,6 +997,7 @@ export class MessagesService {
       clientMessageId: m.clientMessageId,
       replyToId: m.replyToId,
       replyTo: m.replyToId ? replyMap.get(m.replyToId) ?? null : null,
+      forwardedFrom: this.serializeForwardedFrom(m),
       createdAt: m.createdAt.toISOString(),
       updatedAt: m.updatedAt.toISOString(),
     }));
@@ -1042,6 +1076,18 @@ export class MessagesService {
     return row ?? null;
   }
 
+  private static serializeForwardedFrom(row: {
+    forwardedFromId?: string | null;
+    forwardedFromName?: string | null;
+  }): ForwardedFrom | null {
+    const name = row.forwardedFromName?.trim();
+    if (!name) return null;
+    return {
+      id: row.forwardedFromId ?? null,
+      name,
+    };
+  }
+
   private static toMessageDTO(
     row: typeof messages.$inferSelect,
     extra?: Partial<MessageDTO>
@@ -1056,6 +1102,7 @@ export class MessagesService {
       clientMessageId: row.clientMessageId,
       replyToId: row.replyToId,
       replyTo: null,
+      forwardedFrom: this.serializeForwardedFrom(row),
       editedAt: row.editedAt?.toISOString() ?? null,
       reactions: [],
       isPinned: false,
@@ -1344,6 +1391,23 @@ export class MessagesService {
       .where(eq(users.id, currentUserId))
       .limit(1);
 
+    let forwardedFromId: string | null = message.forwardedFromId ?? null;
+    let forwardedFromName: string | null = message.forwardedFromName ?? null;
+    if (!forwardedFromName) {
+      if (message.senderId === currentUserId && senderUser?.name) {
+        forwardedFromId = senderUser.id;
+        forwardedFromName = senderUser.name;
+      } else {
+        const [origAuthor] = await db
+          .select({ id: users.id, name: users.name })
+          .from(users)
+          .where(eq(users.id, message.senderId))
+          .limit(1);
+        forwardedFromId = origAuthor?.id ?? message.senderId;
+        forwardedFromName = origAuthor?.name || "Foydalanuvchi";
+      }
+    }
+
     const forwardedMessages: MessageDTO[] = [];
 
     for (const targetId of targets) {
@@ -1359,6 +1423,8 @@ export class MessagesService {
             messageType: message.messageType,
             mediaUrls: message.mediaUrls,
             replyToId: null,
+            forwardedFromId,
+            forwardedFromName,
           })
           .returning();
 

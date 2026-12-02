@@ -494,6 +494,8 @@ export const messages = pgTable(
     mediaUrls: jsonb("media_urls").$type<string[]>().default([]).notNull(),
     clientMessageId: varchar("client_message_id", { length: 64 }),
     replyToId: uuid("reply_to_id"),
+    forwardedFromId: uuid("forwarded_from_id").references(() => users.id, { onDelete: "set null" }),
+    forwardedFromName: varchar("forwarded_from_name", { length: 120 }),
     editedAt: timestamp("edited_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
@@ -936,5 +938,20 @@ export const deviceTokens = pgTable(
     index("idx_device_tokens_user").on(table.userId),
   ]
 );
+
+// 22. Per-User Chat & Call Settings Table
+export const chatSettings = pgTable("chat_settings", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  callsPermission: varchar("calls_permission", { length: 20 })
+    .default("everyone")
+    .notNull(),
+  readReceipts: boolean("read_receipts").default(true).notNull(),
+  typingIndicators: boolean("typing_indicators").default(true).notNull(),
+  soundEnabled: boolean("sound_enabled").default(true).notNull(),
+  enterToSend: boolean("enter_to_send").default(true).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
 
 

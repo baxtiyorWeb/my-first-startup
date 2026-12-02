@@ -72,6 +72,8 @@ class DirectMessage {
   final DateTime? editedAt;
   final List<MessageReaction> reactions;
   final bool isPinned;
+  final String? forwardedFromId;
+  final String? forwardedFromName;
 
   const DirectMessage({
     required this.id,
@@ -90,6 +92,8 @@ class DirectMessage {
     this.editedAt,
     this.reactions = const [],
     this.isPinned = false,
+    this.forwardedFromId,
+    this.forwardedFromName,
   });
 
   bool get isMedia => mediaUrls.isNotEmpty;
@@ -98,6 +102,8 @@ class DirectMessage {
   bool get isAudio => messageType == 'audio' && mediaUrls.isNotEmpty;
   bool get isEdited => editedAt != null;
   bool get hasReactions => reactions.isNotEmpty;
+  bool get isForwarded =>
+      forwardedFromName != null && forwardedFromName!.trim().isNotEmpty;
 
   String get previewText {
     if (text.trim().isNotEmpty) return text;
@@ -126,6 +132,8 @@ class DirectMessage {
     List<MessageReaction>? reactions,
     DateTime? editedAt,
     bool? isPinned,
+    String? forwardedFromId,
+    String? forwardedFromName,
   }) {
     return DirectMessage(
       id: id,
@@ -144,6 +152,8 @@ class DirectMessage {
       editedAt: editedAt ?? this.editedAt,
       reactions: reactions ?? this.reactions,
       isPinned: isPinned ?? this.isPinned,
+      forwardedFromId: forwardedFromId ?? this.forwardedFromId,
+      forwardedFromName: forwardedFromName ?? this.forwardedFromName,
     );
   }
 
@@ -166,6 +176,8 @@ class DirectMessage {
       editedAt: editedAt ?? DateTime.now(),
       reactions: reactions,
       isPinned: isPinned,
+      forwardedFromId: forwardedFromId,
+      forwardedFromName: forwardedFromName,
     );
   }
 
@@ -174,6 +186,10 @@ class DirectMessage {
     final rawMedia = json['mediaUrls'];
     final rawReply = json['replyTo'];
     final rawReactions = json['reactions'];
+    final rawForwardedFrom = json['forwardedFrom'];
+    final forwardedMap = rawForwardedFrom is Map
+        ? rawForwardedFrom.cast<String, dynamic>()
+        : null;
 
     return DirectMessage(
       id: json['id']?.toString() ?? '',
@@ -203,6 +219,8 @@ class DirectMessage {
               .toList(growable: false)
           : const [],
       isPinned: json['isPinned'] as bool? ?? false,
+      forwardedFromId: forwardedMap?['id']?.toString(),
+      forwardedFromName: forwardedMap?['name']?.toString(),
     );
   }
 }

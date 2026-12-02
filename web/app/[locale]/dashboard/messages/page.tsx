@@ -19,10 +19,15 @@ import {
   ShieldAlert,
   User as UserIcon,
   Flag,
+  Phone,
+  Video,
+  Settings,
+  CornerUpRight,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-context";
 import { useI18n } from "@/lib/i18n/context";
 import { useMessages, type ClientMessage, type ConversationItem } from "@/components/messages/messages-context";
+import { useCalls } from "@/components/calls/calls-context";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { ReportModal } from "@/components/ui/report-modal";
 import { apiClient } from "@/lib/api/client";
@@ -46,6 +51,7 @@ export default function MessagesPage() {
     peerLastReadAt,
     peerLastReadMessageId,
     isConnected,
+    chatSettings,
     loadMoreMessages,
     sendMessage,
     retryMessage,
@@ -53,6 +59,8 @@ export default function MessagesPage() {
     startDirectConversation,
     refreshConversations,
   } = useMessages();
+  const { startCall } = useCalls();
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
 
   // Search states
   const [searchQuery, setSearchQuery] = useState("");
@@ -207,12 +215,22 @@ export default function MessagesPage() {
     }
   };
 
-  // Handle Enter to send, Shift+Enter for new line
+  // Handle Enter to send (if enabled in Chat Settings), Shift+Enter for new line
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && chatSettings.enterToSend) {
       e.preventDefault();
       handleSend();
     }
+  };
+
+  const scrollToMessage = (messageId: string) => {
+    const el = document.getElementById(`msg-${messageId}`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightedMsgId(messageId);
+    setTimeout(() => {
+      setHighlightedMsgId((prev) => (prev === messageId ? null : prev));
+    }, 1800);
   };
 
   // Auto-resize textarea
@@ -518,8 +536,34 @@ export default function MessagesPage() {
                 </div>
               </div>
 
-              {/* Header Actions: Report User + View Profile */}
+              {/* Header Actions: Audio/Video Calls, Settings, Report, View Profile */}
               <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => startCall(activeConversation.id, "audio")}
+                  className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition-colors cursor-pointer"
+                  title="Audio qo'ng'iroq (maks. 1 daq)"
+                  aria-label="Audio qo'ng'iroq"
+                >
+                  <Phone size={15} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => startCall(activeConversation.id, "video")}
+                  className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition-colors cursor-pointer"
+                  title="Video qo'ng'iroq (maks. 1 daq)"
+                  aria-label="Video qo'ng'iroq"
+                >
+                  <Video size={16} />
+                </button>
+                <Link
+                  href={localePath("/dashboard/settings?tab=chat")}
+                  className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  title="Chat sozlamalari"
+                  aria-label="Chat sozlamalari"
+                >
+                  <Settings size={15} />
+                </Link>
                 <button
                   type="button"
                   onClick={() =>
@@ -613,8 +657,13 @@ export default function MessagesPage() {
 
                     return (
                       <div
+                        id={`msg-${msg.id}`}
                         key={msg.clientMessageId || msg.id}
-                        className={`group flex items-end gap-1.5 ${isFromMe ? "justify-end" : "justify-start"}`}
+                        className={`group flex items-end gap-1.5 rounded-2xl transition-colors duration-300 ${
+                          highlightedMsgId === msg.id
+                            ? "bg-emerald-500/15 p-1"
+                            : ""
+                        } ${isFromMe ? "justify-end" : "justify-start"}`}
                       >
                         <div
                           className={`max-w-[85%] sm:max-w-[70%] px-3.5 py-2 rounded-2xl text-xs leading-relaxed break-words shadow-2xs ${
@@ -623,6 +672,40 @@ export default function MessagesPage() {
                               : "bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-slate-900 dark:text-slate-100 rounded-tl-xs"
                           }`}
                         >
+                          {msg.forwardedFrom?.name && (
+                            <div
+                              className={`flex items-center gap-1 mb-1 text-[10px] font-semibold ${
+                                isFromMe
+                                  ? "text-emerald-300 dark:text-emerald-700"
+                                  : "text-emerald-600 dark:text-emerald-400"
+                              }`}
+                            >
+                              <CornerUpRight size={11} />
+                              <span>Yo‘naltirilgan · {msg.forwardedFrom.name}</span>
+                            </div>
+                          )}
+                          {msg.replyTo && (
+                            <button
+                              type="button"
+                              onClick={() => scrollToMessage(msg.replyTo!.id)}
+                              className={`w-full text-left mb-1.5 px-2.5 py-1.5 rounded-lg border-l-2 cursor-pointer ${
+                                isFromMe
+                                  ? "bg-black/15 dark:bg-slate-900/10 border-emerald-400 dark:border-emerald-600"
+                                  : "bg-slate-100 dark:bg-slate-800/70 border-emerald-500"
+                              }`}
+                            >
+                              <div className="text-[10px] font-bold opacity-85 truncate">
+                                {msg.replyTo.senderId === session.user?.id
+                                  ? "Siz"
+                                  : activeConversation.peerUser.name}
+                              </div>
+                              <div className="text-[11px] opacity-80 truncate">
+                                {msg.replyTo.isDeleted || !msg.replyTo.content
+                                  ? "O‘chirilgan xabar"
+                                  : msg.replyTo.content}
+                              </div>
+                            </button>
+                          )}
                           <p className="whitespace-pre-wrap">{msg.content}</p>
 
                           {/* Time & Read Receipts */}

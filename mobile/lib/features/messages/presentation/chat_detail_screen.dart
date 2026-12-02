@@ -22,6 +22,8 @@ import '../../../core/widgets/verified_badge.dart';
 import '../../calls/data/calls_controller.dart';
 import '../../calls/models/call_session.dart';
 import '../../calls/presentation/call_screen.dart';
+import '../../settings/data/settings_repository.dart';
+import '../../settings/presentation/chat_settings_screen.dart';
 import '../data/messages_controller.dart';
 import '../models/conversation.dart';
 
@@ -58,7 +60,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   final FocusNode _inputFocus = FocusNode();
 
   Timer? _pollTimer;
+  Timer? _highlightTimer;
   final ValueNotifier<bool> _showJumpToLatest = ValueNotifier<bool>(false);
+  final ValueNotifier<String?> _highlightIdNotifier = ValueNotifier<String?>(null);
   final ValueNotifier<DirectMessage?> _replyToNotifier =
       ValueNotifier<DirectMessage?>(null);
   final ValueNotifier<DirectMessage?> _editingNotifier =
@@ -141,6 +145,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _highlightTimer?.cancel();
     _searchDebounce?.cancel();
     _searchController.dispose();
     _scrollController.removeListener(_onScroll);
@@ -151,6 +156,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
       widget.controller.setActiveConversation(null);
     }
     _showJumpToLatest.dispose();
+    _highlightIdNotifier.dispose();
     _replyToNotifier.dispose();
     _editingNotifier.dispose();
     _sendingMediaNotifier.dispose();
@@ -210,6 +216,39 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOutCubic,
       );
+    });
+  }
+
+  void _scrollToMessage(String messageId) {
+    final messages = widget.controller.messagesFor(widget.conversation.id);
+    final idx = messages.indexWhere((m) => m.id == messageId);
+    if (idx < 0) {
+      _showError('Xabar hozircha yuklangan ro‘yxatda topilmadi');
+      return;
+    }
+    if (_scrollController.hasClients && messages.length > 1) {
+      final revIdx = messages.length - 1 - idx;
+      final maxExtent = _scrollController.position.maxScrollExtent;
+      final target = (maxExtent * (revIdx / (messages.length - 1))).clamp(
+        0.0,
+        maxExtent,
+      );
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _scrollController.jumpTo(target);
+      } else {
+        _scrollController.animateTo(
+          target,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    }
+    _highlightIdNotifier.value = messageId;
+    _highlightTimer?.cancel();
+    _highlightTimer = Timer(const Duration(milliseconds: 1800), () {
+      if (mounted && _highlightIdNotifier.value == messageId) {
+        _highlightIdNotifier.value = null;
+      }
     });
   }
 
@@ -481,6 +520,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                   ),
                 ],
                 const LiquidGlassMenuOption(
+                  value: 'chat_settings',
+                  label: 'Chat sozlamalari',
+                  icon: Icons.tune_rounded,
+                ),
+                const LiquidGlassMenuOption(
                   value: 'report_user',
                   label: 'Shikoyat qilish',
                   icon: Icons.flag_outlined,
@@ -497,6 +541,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                     break;
                   case 'video_call':
                     _startCall(CallType.video);
+                    break;
+                  case 'chat_settings':
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => ChatSettingsScreen(
+                          apiClient: widget.controller.repository?.apiClient,
+                        ),
+                      ),
+                    );
                     break;
                   case 'report_user':
                     _reportConversationPeer();
@@ -893,33 +946,42 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                     color: fieldFill,
                     borderRadius: BorderRadius.circular(AppTheme.radiusFull),
                   ),
-                  child: TextField(
-                    controller: _textController,
-                    focusNode: _inputFocus,
-                    maxLines: 4,
-                    minLines: 1,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      color: isDark
-                          ? AppColors.textPrimaryDark
-                          : AppColors.textPrimaryLight,
-                    ),
-                    decoration: const InputDecoration(
-                      hintText: 'Xabar yozing...',
-                      filled: false,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(vertical: 10.5),
-                    ),
-                    textInputAction: TextInputAction.send,
-                    onChanged: (value) {
-                      if (value.trim().isNotEmpty) {
-                        widget.controller.notifyTyping(widget.conversation.id);
-                      }
+                  child: ValueListenableBuilder<ChatPreferences>(
+                    valueListenable: ChatPreferencesStore.notifier,
+                    builder: (context, prefs, _) {
+                      return TextField(
+                        controller: _textController,
+                        focusNode: _inputFocus,
+                        maxLines: 4,
+                        minLines: 1,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: isDark
+                              ? AppColors.textPrimaryDark
+                              : AppColors.textPrimaryLight,
+                        ),
+                        decoration: const InputDecoration(
+                          hintText: 'Xabar yozing...',
+                          filled: false,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(vertical: 10.5),
+                        ),
+                        textInputAction: prefs.enterToSend
+                            ? TextInputAction.send
+                            : TextInputAction.newline,
+                        onChanged: (value) {
+                          if (value.trim().isNotEmpty) {
+                            widget.controller.notifyTyping(
+                              widget.conversation.id,
+                            );
+                          }
+                        },
+                        onSubmitted: prefs.enterToSend ? (_) => _send() : null,
+                      );
                     },
-                    onSubmitted: (_) => _send(),
                   ),
                 ),
               ),
@@ -1120,13 +1182,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         );
         if (pinned == null) return const SizedBox.shrink();
 
-        return Builder(
-          builder: (bannerCtx) => Material(
-            color: AppColors.cardSurface(isDark),
-            child: InkWell(
-              onTap: () =>
-                  _openMessageActions(pinned, anchorContext: bannerCtx),
-              child: Container(
+        return Material(
+          color: AppColors.cardSurface(isDark),
+          child: InkWell(
+            onTap: () {
+              HapticFeedback.selectionClick();
+              _scrollToMessage(pinned.id);
+            },
+            child: Container(
                 decoration: BoxDecoration(
                   border: Border(
                     bottom: BorderSide(
@@ -1188,7 +1251,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                 ),
               ),
             ),
-          ),
         );
       },
     );
@@ -1506,42 +1568,49 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
         ? widget.conversation.peer.name
         : 'Siz';
 
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.fromLTRB(9, 5, 8, 5),
-      decoration: BoxDecoration(
-        color: fill,
-        borderRadius: BorderRadius.circular(10),
-        border: Border(left: BorderSide(color: accent, width: 3)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: accent,
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        HapticFeedback.selectionClick();
+        _scrollToMessage(reply.id);
+      },
+      child: Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.fromLTRB(9, 5, 8, 5),
+        decoration: BoxDecoration(
+          color: fill,
+          borderRadius: BorderRadius.circular(10),
+          border: Border(left: BorderSide(color: accent, width: 3)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: accent,
+              ),
             ),
-          ),
-          Text(
-            reply.preview,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 11.5,
-              color: isMe
-                  ? Colors.white.withAlpha(220)
-                  : (isDark
-                        ? AppColors.textSecondaryDark
-                        : AppColors.textSecondaryLight),
+            Text(
+              reply.preview,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                color: isMe
+                    ? Colors.white.withAlpha(220)
+                    : (isDark
+                          ? AppColors.textSecondaryDark
+                          : AppColors.textSecondaryLight),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1750,28 +1819,42 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                     ? CrossAxisAlignment.end
                     : CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    constraints: BoxConstraints(maxWidth: maxWidth),
-                    padding: EdgeInsets.symmetric(
-                      horizontal: msg.isImage || msg.isVideo ? 4 : 14,
-                      vertical: msg.isImage || msg.isVideo ? 4 : 9.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: bg,
-                      borderRadius: BorderRadius.only(
-                        topLeft: const Radius.circular(18),
-                        topRight: const Radius.circular(18),
-                        bottomLeft: isMe
-                            ? const Radius.circular(18)
-                            : tailRadius,
-                        bottomRight: isMe
-                            ? tailRadius
-                            : const Radius.circular(18),
-                      ),
-                    ),
+                  ValueListenableBuilder<String?>(
+                    valueListenable: _highlightIdNotifier,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
+                        if (msg.isForwarded)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.shortcut_rounded,
+                                  size: 13,
+                                  color: isMe
+                                      ? Colors.white.withAlpha(220)
+                                      : AppColors.accent(isDark),
+                                ),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    'Yo‘naltirilgan · ${msg.forwardedFromName}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: isMe
+                                          ? Colors.white.withAlpha(220)
+                                          : AppColors.accent(isDark),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         if (msg.replyTo != null)
                           _buildReplyQuote(msg.replyTo!, isMe, isDark),
                         if (msg.isImage) _buildImageContent(msg, isDark),
@@ -1863,6 +1946,41 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                         ],
                       ],
                     ),
+                    builder: (context, highlightedId, bubbleChild) {
+                      final isHighlighted = highlightedId == msg.id;
+                      return Container(
+                        constraints: BoxConstraints(maxWidth: maxWidth),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: msg.isImage || msg.isVideo ? 4 : 14,
+                          vertical: msg.isImage || msg.isVideo ? 4 : 9.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isHighlighted
+                              ? Color.alphaBlend(
+                                  AppColors.accent(isDark).withAlpha(48),
+                                  bg,
+                                )
+                              : bg,
+                          border: isHighlighted
+                              ? Border.all(
+                                  color: AppColors.accent(isDark),
+                                  width: 1.6,
+                                )
+                              : null,
+                          borderRadius: BorderRadius.only(
+                            topLeft: const Radius.circular(18),
+                            topRight: const Radius.circular(18),
+                            bottomLeft: isMe
+                                ? const Radius.circular(18)
+                                : tailRadius,
+                            bottomRight: isMe
+                                ? tailRadius
+                                : const Radius.circular(18),
+                          ),
+                        ),
+                        child: bubbleChild,
+                      );
+                    },
                   ),
                   if (msg.hasReactions)
                     Padding(

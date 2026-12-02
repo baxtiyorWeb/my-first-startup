@@ -39,6 +39,7 @@ class CallsController extends ChangeNotifier {
   bool _speakerOn = false;
   bool _frontCamera = true;
   bool _ending = false;
+  bool _expirySyncInFlight = false;
   bool _disposed = false;
 
   Timer? _pollTimer;
@@ -91,12 +92,16 @@ class CallsController extends ChangeNotifier {
   }
 
   String get durationLabel {
-    final base = _call?.answeredAt ?? _connectedAt;
-    if (base == null) return '00:00';
-    final seconds = DateTime.now().difference(base).inSeconds.clamp(0, 359999);
+    final call = _call;
+    final limit = (call?.maxDurationSeconds ?? 60).clamp(1, 60);
+    final limitMin = (limit ~/ 60).toString().padLeft(2, '0');
+    final limitSec = (limit % 60).toString().padLeft(2, '0');
+    final base = call?.answeredAt ?? _connectedAt;
+    if (base == null) return '00:00 / $limitMin:$limitSec';
+    final seconds = DateTime.now().difference(base).inSeconds.clamp(0, limit);
     final minutes = (seconds ~/ 60).toString().padLeft(2, '0');
     final rest = (seconds % 60).toString().padLeft(2, '0');
-    return '$minutes:$rest';
+    return '$minutes:$rest / $limitMin:$limitSec';
   }
 
   String get statusLabel {
@@ -123,6 +128,9 @@ class CallsController extends ChangeNotifier {
   }
 
   String get _endedLabel {
+    if (_call?.endedReason == 'duration_limit') {
+      return 'Qo‘ng‘iroq vaqti (1 daqiqa) tugadi';
+    }
     switch (_call?.status) {
       case CallStatus.rejected:
         return _call?.isCaller == true
@@ -172,6 +180,68 @@ class CallsController extends ChangeNotifier {
       }
     } catch (_) {
       // Resume is best effort; a stale push must not disturb the app.
+    }
+  }
+
+  /// Handles SSE `call:update` events emitted by `/api/messages/stream` so
+  /// Web <-> Mobile and Mobile <-> Mobile calls react without polling delay.
+  Future<void> handleRealtimeCallEvent(Map<String, dynamic> data) async {
+    if (_activeUserId == null || _disposed) return;
+    final rawCall = data['call'];
+    if (rawCall is! Map) return;
+    final incoming = CallSession.fromJson(rawCall.cast<String, dynamic>());
+    if (incoming.id.isEmpty) return;
+
+    if (incoming.isTerminal) {
+      if (_call?.id == incoming.id) {
+        _stopPolling();
+        _stopDuration();
+        _cancelConnectTimeout();
+        _call = incoming;
+        _phase = CallPhase.ended;
+        await _disposeRoom();
+        _notify();
+      }
+      return;
+    }
+
+    if (incoming.isRinging && !incoming.isCaller) {
+      if (!hasSession) {
+        _showIncoming(incoming);
+      } else if (_call?.id == incoming.id) {
+        _call = incoming;
+        _notify();
+      }
+      return;
+    }
+
+    if (incoming.isActive && incoming.isCaller) {
+      if (_call?.id == incoming.id && _phase == CallPhase.outgoing) {
+        final repo = repository;
+        if (repo == null) return;
+        _stopPolling();
+        _call = incoming;
+        _phase = CallPhase.connecting;
+        _notify();
+        try {
+          final credentials = await repo.refreshToken(incoming.id);
+          await _connect(credentials);
+        } catch (error) {
+          _phase = CallPhase.failed;
+          _error = _message(error);
+          _notify();
+        }
+      }
+      return;
+    }
+
+    if (incoming.isActive && !incoming.isCaller) {
+      if (_call?.id == incoming.id && _phase == CallPhase.incoming) {
+        _stopPolling();
+        _call = incoming;
+        _phase = CallPhase.ended;
+        _notify();
+      }
     }
   }
 
@@ -560,8 +630,39 @@ class CallsController extends ChangeNotifier {
   void _startDuration() {
     _durationTimer?.cancel();
     _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (_phase == CallPhase.active) _notify();
+      final call = _call;
+      if (_phase == CallPhase.active) {
+        if (call != null && DateTime.now().isAfter(call.expiresAt)) {
+          unawaited(_syncExpiredCall(call.id));
+        }
+        _notify();
+      }
     });
+  }
+
+  Future<void> _syncExpiredCall(String callId) async {
+    final repo = repository;
+    if (repo == null || _expirySyncInFlight || _disposed) return;
+    _expirySyncInFlight = true;
+    try {
+      final latest = await repo.getCall(callId);
+      if (_call?.id != callId || _disposed) return;
+      _call = latest;
+      if (latest.isTerminal) {
+        _stopPolling();
+        _stopDuration();
+        _cancelConnectTimeout();
+        _phase = CallPhase.ended;
+        await _disposeRoom();
+        _notify();
+      } else if (DateTime.now().difference(latest.expiresAt).inSeconds >= 2) {
+        await repo.endCall(callId);
+      }
+    } catch (_) {
+      // Transient failures will retry on next tick or SSE update.
+    } finally {
+      _expirySyncInFlight = false;
+    }
   }
 
   void _stopDuration() {
@@ -611,6 +712,7 @@ class CallsController extends ChangeNotifier {
     _phase = CallPhase.idle;
     _error = null;
     _ending = false;
+    _expirySyncInFlight = false;
     _connectedAt = null;
     _stopPolling();
     _stopDuration();
@@ -620,6 +722,7 @@ class CallsController extends ChangeNotifier {
 
   void reset() {
     _ending = true;
+    _expirySyncInFlight = false;
     _stopPolling();
     _stopDuration();
     _cancelConnectTimeout();

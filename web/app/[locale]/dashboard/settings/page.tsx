@@ -42,7 +42,11 @@ import {
   Mail,
   Camera,
   Dice5,
+  Phone,
+  Volume2,
+  Keyboard,
 } from "lucide-react";
+import { useMessages } from "@/components/messages/messages-context";
 import { useTheme } from "@/components/theme/theme-context";
 import { generateRandomAvatar } from "@/lib/avatar";
 import { promptPushNotification, getPushPermissionStatus } from "@/components/notifications/onesignal-initializer";
@@ -75,10 +79,11 @@ function TwitterIcon({ size = 14 }: { size?: number }) {
   );
 }
 
-type SettingsTab = "account" | "privacy" | "security" | "notifications" | "system";
+type SettingsTab = "account" | "chat" | "privacy" | "security" | "notifications" | "system";
 
 export default function SettingsPage() {
   const { session, isLoaded, updateCurrentUser, logout } = useAuth();
+  const { chatSettings, updateChatSettings } = useMessages();
   const { theme: appTheme, setTheme: setAppTheme } = useTheme();
   const { t, locale, localePath, switchLocale, alphabet, setAlphabet } = useI18n();
   const router = useRouter();
@@ -616,6 +621,13 @@ export default function SettingsPage() {
       desc: t("settings.tabs.account.desc"),
       icon: User,
       badge: t("settings.tabs.account.badge"),
+    },
+    {
+      id: "chat",
+      title: "Chat sozlamalari",
+      desc: "Xabarlar, qo‘ng‘iroq ruxsatlari, o‘qilganlik va tovush",
+      icon: MessageSquare,
+      badge: "Chat",
     },
     {
       id: "privacy",
@@ -1804,6 +1816,201 @@ export default function SettingsPage() {
                   <span>{t("settings.tabs.notifications.saveNotifications")}</span>
                 )}
               </button>
+            </div>
+          </div>
+        );
+
+      case "chat":
+        return (
+          <div className="space-y-6">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <MessageSquare size={16} />
+                <span>Chat sozlamalari</span>
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                1-ga-1 suhbatlar, audio/video qo‘ng‘iroqlar va bildirishnomalar real vaqtda saqlanadi.
+              </p>
+            </div>
+
+            {/* Who can message */}
+            <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-3">
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block">
+                Kim menga shaxsiy xabar yoza oladi?
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(
+                  [
+                    { id: "everyone", label: "Barcha foydalanuvchilar" },
+                    { id: "followed", label: "Faqat obunalarim" },
+                    { id: "nobody", label: "Hech kim" },
+                  ] as const
+                ).map((opt) => {
+                  const selected = chatSettings.dmPermission === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updateChatSettings({ dmPermission: opt.id })}
+                      className={`p-2.5 rounded-lg border text-xs font-semibold cursor-pointer transition-all ${
+                        selected
+                          ? "border-[#0d9488] dark:border-[#2dd4bf] bg-[#e6faf7] dark:bg-[#0c272c] text-[#0d9488] dark:text-[#2dd4bf]"
+                          : "border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/50"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Who can call */}
+            <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-3">
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                <Phone size={14} />
+                <span>Kim menga audio/video qo‘ng‘iroq qila oladi? (Maks. 1 daqiqa)</span>
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(
+                  [
+                    { id: "everyone", label: "Barcha foydalanuvchilar" },
+                    { id: "followed", label: "Faqat obunalarim" },
+                    { id: "nobody", label: "Hech kim" },
+                  ] as const
+                ).map((opt) => {
+                  const selected = chatSettings.callsPermission === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updateChatSettings({ callsPermission: opt.id })}
+                      className={`p-2.5 rounded-lg border text-xs font-semibold cursor-pointer transition-all ${
+                        selected
+                          ? "border-[#0d9488] dark:border-[#2dd4bf] bg-[#e6faf7] dark:bg-[#0c272c] text-[#0d9488] dark:text-[#2dd4bf]"
+                          : "border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/50"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Privacy & Real-Time Indicators */}
+            <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-3 text-xs">
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block">
+                Maxfiylik va real-vaqt holati
+              </span>
+
+              <label className="flex items-center justify-between gap-3 cursor-pointer py-1">
+                <div>
+                  <span className="font-semibold text-slate-800 dark:text-slate-200 block">
+                    O‘qilganlik belgilari
+                  </span>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    O‘chirilganda suhbatdoshga o‘qilgani ko‘rinmaydi (va sizga ham)
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={chatSettings.readReceipts}
+                  onChange={(e) =>
+                    updateChatSettings({ readReceipts: e.target.checked })
+                  }
+                  className="h-4 w-4 rounded accent-[#0d9488] cursor-pointer shrink-0"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 cursor-pointer py-1">
+                <div>
+                  <span className="font-semibold text-slate-800 dark:text-slate-200 block">
+                    “Yozmoqda...” holati
+                  </span>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Xabar yozayotganingiz suhbatdoshga ko‘rinadi
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={chatSettings.typingIndicators}
+                  onChange={(e) =>
+                    updateChatSettings({ typingIndicators: e.target.checked })
+                  }
+                  className="h-4 w-4 rounded accent-[#0d9488] cursor-pointer shrink-0"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 cursor-pointer py-1">
+                <div>
+                  <span className="font-semibold text-slate-800 dark:text-slate-200 block">
+                    Onlayn holatni ko‘rsatish
+                  </span>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Boshqalarga oxirgi faollik va onlayn nuqtasini ko‘rsatish
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={chatSettings.showOnlineStatus}
+                  onChange={(e) =>
+                    updateChatSettings({ showOnlineStatus: e.target.checked })
+                  }
+                  className="h-4 w-4 rounded accent-[#0d9488] cursor-pointer shrink-0"
+                />
+              </label>
+            </div>
+
+            {/* Sound & Composer UX */}
+            <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-3 text-xs">
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block">
+                Qulaylik va interfeys
+              </span>
+
+              <label className="flex items-center justify-between gap-3 cursor-pointer py-1">
+                <div className="flex items-start gap-2">
+                  <Volume2 size={15} className="text-slate-500 mt-0.5 shrink-0" />
+                  <div>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 block">
+                      Yangi xabar tovushi
+                    </span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Boshqa oynada yangi xabar kelganda tovushli signal berish
+                    </span>
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={chatSettings.soundEnabled}
+                  onChange={(e) =>
+                    updateChatSettings({ soundEnabled: e.target.checked })
+                  }
+                  className="h-4 w-4 rounded accent-[#0d9488] cursor-pointer shrink-0"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 cursor-pointer py-1">
+                <div className="flex items-start gap-2">
+                  <Keyboard size={15} className="text-slate-500 mt-0.5 shrink-0" />
+                  <div>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 block">
+                      Enter tugmasi bilan yuborish
+                    </span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      O‘chirilganda Enter yangi qator ochadi
+                    </span>
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={chatSettings.enterToSend}
+                  onChange={(e) =>
+                    updateChatSettings({ enterToSend: e.target.checked })
+                  }
+                  className="h-4 w-4 rounded accent-[#0d9488] cursor-pointer shrink-0"
+                />
+              </label>
             </div>
           </div>
         );

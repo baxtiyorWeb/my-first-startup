@@ -568,7 +568,7 @@ export class MediaService {
       }
     } else if (existing.storagePath && !existing.storagePath.startsWith("stream:")) {
       // If Bunny Storage file
-      await deleteFromBunny(existing.storagePath).catch(() => {});
+      await deleteFromBunny(existing.storagePath).catch(() => { });
     }
 
     // Delete from DB
@@ -658,8 +658,8 @@ export class MediaService {
       const mime = isImg
         ? `image/${ext.toLowerCase() === "jpg" ? "jpeg" : ext.toLowerCase()}`
         : isVid
-        ? `video/${ext.toLowerCase()}`
-        : "application/octet-stream";
+          ? `video/${ext.toLowerCase()}`
+          : "application/octet-stream";
       const fileUrl = `${cdnUrl}/${f.path}`;
 
       const existing = await db

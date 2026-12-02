@@ -13,15 +13,46 @@ import { useAuth } from "@/components/auth/auth-context";
 import { apiClient } from "@/lib/api/client";
 import { toast } from "@/components/ui/toast";
 
+export interface ChatSettingsDTO {
+  dmPermission: "everyone" | "followed" | "nobody";
+  callsPermission: "everyone" | "followed" | "nobody";
+  readReceipts: boolean;
+  typingIndicators: boolean;
+  showOnlineStatus: boolean;
+  soundEnabled: boolean;
+  enterToSend: boolean;
+}
+
+const DEFAULT_CHAT_SETTINGS: ChatSettingsDTO = {
+  dmPermission: "everyone",
+  callsPermission: "everyone",
+  readReceipts: true,
+  typingIndicators: true,
+  showOnlineStatus: true,
+  soundEnabled: true,
+  enterToSend: true,
+};
+
 export interface ClientMessage {
   id: string;
   conversationId: string;
   senderId: string;
   content: string;
-  messageType: "text" | "image" | "system";
+  messageType: "text" | "image" | "video" | "audio" | "file" | "system";
   mediaUrls: string[];
   clientMessageId?: string | null;
   replyToId?: string | null;
+  replyTo?: {
+    id: string;
+    content: string;
+    senderId: string;
+    senderName?: string | null;
+    isDeleted?: boolean;
+  } | null;
+  forwardedFrom?: {
+    id?: string | null;
+    name: string;
+  } | null;
   createdAt: string;
   updatedAt: string;
   status?: "pending" | "sent" | "delivered" | "failed";
@@ -64,6 +95,9 @@ interface MessagesContextType {
   peerLastReadMessageId: string | null;
   totalUnreadCount: number;
   isConnected: boolean;
+  chatSettings: ChatSettingsDTO;
+  updateChatSettings: (patch: Partial<ChatSettingsDTO>) => Promise<ChatSettingsDTO | null>;
+  subscribeCallEvents: (cb: (payload: { call?: unknown }) => void) => () => void;
   loadMoreMessages: () => Promise<void>;
   sendMessage: (content: string, replyToId?: string) => Promise<boolean>;
   retryMessage: (clientMessageId: string) => Promise<void>;
@@ -93,6 +127,7 @@ export function MessagesProvider({ children }: { children: React.ReactNode }) {
 
   const [typingMap, setTypingMap] = useState<Record<string, boolean>>({});
   const [isConnected, setIsConnected] = useState(false);
+  const [chatSettings, setChatSettings] = useState<ChatSettingsDTO>(DEFAULT_CHAT_SETTINGS);
 
   const eventSourceRef = useRef<EventSource | null>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -100,6 +135,12 @@ export function MessagesProvider({ children }: { children: React.ReactNode }) {
   const lastSyncTimestampRef = useRef<string>(new Date().toISOString());
   const typingDebounceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const isTypingActiveRef = useRef(false);
+  const chatSettingsRef = useRef<ChatSettingsDTO>(DEFAULT_CHAT_SETTINGS);
+  const callListenersRef = useRef<Set<(payload: { call?: unknown }) => void>>(new Set());
+
+  useEffect(() => {
+    chatSettingsRef.current = chatSettings;
+  }, [chatSettings]);
 
   // Keep a ref to activeConversationId to prevent SSE reconnection on conversation change
   const activeConversationIdRef = useRef<string | null>(null);
@@ -107,8 +148,61 @@ export function MessagesProvider({ children }: { children: React.ReactNode }) {
     activeConversationIdRef.current = activeConversationId;
   }, [activeConversationId]);
 
+  // Fetch user's real chat settings when authenticated
+  useEffect(() => {
+    if (!currentUserId) {
+      setChatSettings(DEFAULT_CHAT_SETTINGS);
+      return;
+    }
+    apiClient<{ settings: ChatSettingsDTO }>("/api/settings/chat")
+      .then((res) => {
+        if (res.data?.settings) {
+          setChatSettings(res.data.settings);
+        }
+      })
+      .catch(() => {});
+  }, [currentUserId]);
+
+  const updateChatSettings = useCallback(
+    async (patch: Partial<ChatSettingsDTO>): Promise<ChatSettingsDTO | null> => {
+      const prev = chatSettingsRef.current;
+      const optimistic = { ...prev, ...patch };
+      setChatSettings(optimistic);
+      try {
+        const res = await apiClient<{ settings: ChatSettingsDTO }>(
+          "/api/settings/chat",
+          {
+            method: "PATCH",
+            body: JSON.stringify(patch),
+          }
+        );
+        if (res.data?.settings) {
+          setChatSettings(res.data.settings);
+          return res.data.settings;
+        }
+        return optimistic;
+      } catch (err: any) {
+        setChatSettings(prev);
+        toast.error(err?.message || "Chat sozlamasini saqlab bo‘lmadi");
+        return null;
+      }
+    },
+    []
+  );
+
+  const subscribeCallEvents = useCallback(
+    (cb: (payload: { call?: unknown }) => void) => {
+      callListenersRef.current.add(cb);
+      return () => {
+        callListenersRef.current.delete(cb);
+      };
+    },
+    []
+  );
+
   // Audio notification chime using Web Audio API
   const playNotificationChime = useCallback(() => {
+    if (!chatSettingsRef.current.soundEnabled) return;
     if (typeof window === "undefined") return;
     try {
       const AudioCtx =
@@ -371,6 +465,16 @@ export function MessagesProvider({ children }: { children: React.ReactNode }) {
               return c;
             })
           );
+        } catch {}
+      });
+
+      // 6. Real-time audio/video call signaling
+      es.addEventListener("call:update", (e: MessageEvent) => {
+        try {
+          const payload = JSON.parse(e.data);
+          for (const listener of callListenersRef.current) {
+            listener(payload);
+          }
         } catch {}
       });
 
@@ -776,6 +880,7 @@ export function MessagesProvider({ children }: { children: React.ReactNode }) {
       if (!activeConversationId) return;
 
       if (isTyping) {
+        if (!chatSettingsRef.current.typingIndicators) return;
         if (!isTypingActiveRef.current) {
           isTypingActiveRef.current = true;
           apiClient(`/api/messages/conversations/${activeConversationId}/typing`, {
@@ -850,6 +955,9 @@ export function MessagesProvider({ children }: { children: React.ReactNode }) {
     peerLastReadMessageId: activePeerRead.lastReadMessageId,
     totalUnreadCount,
     isConnected,
+    chatSettings,
+    updateChatSettings,
+    subscribeCallEvents,
     loadMoreMessages,
     sendMessage,
     retryMessage,

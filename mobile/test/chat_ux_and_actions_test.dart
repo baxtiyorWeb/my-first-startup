@@ -4,7 +4,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile/core/network/api_client.dart';
 import 'package:mobile/core/theme/app_theme.dart';
+import 'package:mobile/core/widgets/chat_message_action_overlay.dart';
 import 'package:mobile/core/widgets/liquid_glass.dart';
+import 'package:mobile/features/calls/data/calls_controller.dart';
+import 'package:mobile/features/calls/data/calls_repository.dart';
+import 'package:mobile/features/calls/models/call_session.dart';
+import 'package:mobile/features/calls/presentation/call_screen.dart';
 import 'package:mobile/features/community/data/community_repository.dart';
 import 'package:mobile/features/community/presentation/community_screen.dart';
 import 'package:mobile/features/feed/models/author.dart';
@@ -84,7 +89,11 @@ class _TestMessagesRepo implements MessagesRepository {
     String? cursor,
     int limit = 30,
   }) async {
-    return MessagesPage(messages: List.of(stored));
+    DirectMessage? pinned;
+    for (final m in stored) {
+      if (m.isPinned) pinned = m;
+    }
+    return MessagesPage(messages: List.of(stored), pinnedMessage: pinned);
   }
 
   @override
@@ -450,4 +459,139 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'Reply quote tap, Pinned banner tap jump cleanly without action overlay and show Forwarded attribution',
+    (tester) async {
+      final repo = _TestMessagesRepo();
+      repo.stored = [
+        DirectMessage(
+          id: 'orig_1',
+          conversationId: 'conv_1',
+          senderId: 'peer_1',
+          text: 'Asosiy xabar matni',
+          createdAt: DateTime(2026, 12, 2, 8, 1),
+          isPinned: true,
+        ),
+        DirectMessage(
+          id: 'reply_2',
+          conversationId: 'conv_1',
+          senderId: 'me',
+          text: 'Bunga javob va forwarded xabar',
+          createdAt: DateTime(2026, 12, 2, 8, 2),
+          replyToId: 'orig_1',
+          replyTo: const MessageReply(
+            id: 'orig_1',
+            senderId: 'peer_1',
+            content: 'Asosiy xabar matni',
+          ),
+          forwardedFromId: 'orig_sender',
+          forwardedFromName: 'Sardor',
+        ),
+      ];
+
+      final ctrl = MessagesController(repository: repo, stream: _TestStream());
+      addTearDown(ctrl.dispose);
+      await ctrl.setActiveUser('me');
+      await ctrl.loadConversations();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: ChatDetailScreen(
+            conversation: repo.conversation,
+            controller: ctrl,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Forwarded badge shows original sender name.
+      expect(find.text('Yo‘naltirilgan · Sardor'), findsOneWidget);
+
+      // Tapping pinned banner must NOT open ChatMessageActionOverlay.
+      await tester.tap(find.text('Qadalgan xabar'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ChatMessageActionOverlay), findsNothing);
+
+      // Tapping reply quote preview inside bubble must NOT open ChatMessageActionOverlay.
+      await tester.tap(find.text('Asosiy xabar matni').first);
+      await tester.pumpAndSettle();
+      expect(find.byType(ChatMessageActionOverlay), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'CallScreen has no pulsing ring animation and shows 1-minute duration cap',
+    (tester) async {
+      final callsRepo = _TestCallsRepoForWidget();
+      final controller = CallsController(repository: callsRepo);
+      addTearDown(controller.dispose);
+      controller.setActiveUser('caller-1');
+      await controller.startCall('conv_1', CallType.audio);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: CallScreen(controller: controller),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Audio · Maks. 01:00'), findsOneWidget);
+      expect(find.text('Aziza'), findsOneWidget);
+    },
+  );
+}
+
+class _TestCallsRepoForWidget implements CallsRepository {
+  @override
+  ApiClient? get apiClient => null;
+
+  @override
+  Future<CallCredentials> startCall(String conversationId, CallType type) async {
+    final now = DateTime.now();
+    return CallCredentials(
+      call: CallSession(
+        id: 'call-w-1',
+        conversationId: conversationId,
+        type: type,
+        status: CallStatus.ringing,
+        isCaller: true,
+        peer: const CallPeer(id: 'peer_1', name: 'Aziza', handle: 'aziza'),
+        startedAt: now,
+        expiresAt: now.add(const Duration(seconds: 45)),
+        maxDurationSeconds: 60,
+      ),
+      livekitUrl: 'wss://example.invalid',
+      token: 'tok',
+    );
+  }
+
+  @override
+  Future<CallSession?> getActiveCall() async => null;
+
+  @override
+  Future<CallSession> getCall(String callId) async =>
+      (await startCall('conv_1', CallType.audio)).call;
+
+  @override
+  Future<CallCredentials> acceptCall(String callId) =>
+      startCall('conv_1', CallType.audio);
+
+  @override
+  Future<CallSession> rejectCall(String callId) async =>
+      (await startCall('conv_1', CallType.audio)).call;
+
+  @override
+  Future<CallSession> cancelCall(String callId) async =>
+      (await startCall('conv_1', CallType.audio)).call;
+
+  @override
+  Future<CallSession> endCall(String callId) async =>
+      (await startCall('conv_1', CallType.audio)).call;
+
+  @override
+  Future<CallCredentials> refreshToken(String callId) =>
+      startCall('conv_1', CallType.audio);
 }

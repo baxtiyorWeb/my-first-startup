@@ -233,7 +233,7 @@ class _CallScreenState extends State<CallScreen> {
                 ),
                 const SizedBox(width: 5),
                 Text(
-                  call.isVideo ? 'Video' : 'Audio',
+                  call.isVideo ? 'Video · Maks. 01:00' : 'Audio · Maks. 01:00',
                   style: const TextStyle(
                     color: Colors.white70,
                     fontSize: 11,
@@ -249,12 +249,21 @@ class _CallScreenState extends State<CallScreen> {
   }
 
   Widget _buildIdentity(CallSession call, CallPhase phase) {
-    final ringing = phase == CallPhase.incoming || phase == CallPhase.outgoing;
+    final isRinging = phase == CallPhase.incoming || phase == CallPhase.outgoing;
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        _PulseRing(
-          active: ringing,
+        Container(
+          padding: const EdgeInsets.all(6),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: isRinging
+                  ? AppColors.primary.withAlpha(110)
+                  : Colors.white.withAlpha(32),
+              width: 1.5,
+            ),
+          ),
           child: AppAvatar(
             name: call.peer.name,
             imageUrl: call.peer.avatarUrl,
@@ -537,73 +546,4 @@ class _CallAction extends StatelessWidget {
   }
 }
 
-class _PulseRing extends StatefulWidget {
-  final bool active;
-  final Widget child;
 
-  const _PulseRing({required this.active, required this.child});
-
-  @override
-  State<_PulseRing> createState() => _PulseRingState();
-}
-
-class _PulseRingState extends State<_PulseRing>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _animation = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1800),
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.active) _animation.repeat();
-  }
-
-  @override
-  void didUpdateWidget(covariant _PulseRing oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.active && !oldWidget.active) {
-      _animation.repeat();
-    } else if (!widget.active && oldWidget.active) {
-      _animation.stop();
-      _animation.value = 0;
-    }
-  }
-
-  @override
-  void dispose() {
-    _animation.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _animation,
-      builder: (context, child) {
-        final value = widget.active ? _animation.value : 0.0;
-        return Stack(
-          alignment: Alignment.center,
-          children: [
-            Container(
-              width: 124 + 46 * value,
-              height: 124 + 46 * value,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: AppColors.primary.withAlpha(
-                    (90 * (1 - value)).round().clamp(0, 90),
-                  ),
-                  width: 1.4,
-                ),
-              ),
-            ),
-            child!,
-          ],
-        );
-      },
-      child: widget.child,
-    );
-  }
-}

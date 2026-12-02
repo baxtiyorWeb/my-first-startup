@@ -10,6 +10,7 @@ import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/keyboard_inset_padding.dart';
 import '../../../core/widgets/verified_badge.dart';
 import '../../calls/data/calls_controller.dart';
+import '../../settings/presentation/chat_settings_screen.dart';
 import '../data/messages_controller.dart';
 import '../models/conversation.dart';
 import 'chat_detail_screen.dart';
@@ -94,6 +95,22 @@ class _MessagesScreenState extends State<MessagesScreen> {
           onPressed: () => Navigator.of(context).maybePop(),
         ),
         title: const Text('Xabarlar'),
+        actions: [
+          IconButton(
+            tooltip: 'Chat sozlamalari',
+            icon: const Icon(Icons.tune_rounded, size: 21),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ChatSettingsScreen(
+                    apiClient: widget.controller.repository?.apiClient,
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(width: 4),
+        ],
       ),
       body: Column(
         children: [

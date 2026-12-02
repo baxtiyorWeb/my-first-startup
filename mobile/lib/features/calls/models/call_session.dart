@@ -65,6 +65,7 @@ class CallSession {
   final DateTime? answeredAt;
   final DateTime? endedAt;
   final int durationSeconds;
+  final int maxDurationSeconds;
   final DateTime expiresAt;
   final String? endedReason;
 
@@ -80,6 +81,7 @@ class CallSession {
     this.answeredAt,
     this.endedAt,
     this.durationSeconds = 0,
+    this.maxDurationSeconds = 60,
     this.endedReason,
   });
 
@@ -102,6 +104,8 @@ class CallSession {
       answeredAt: parseDate(json['answeredAt']),
       endedAt: parseDate(json['endedAt']),
       durationSeconds: (json['durationSeconds'] as num?)?.toInt() ?? 0,
+      maxDurationSeconds:
+          ((json['maxDurationSeconds'] as num?)?.toInt() ?? 60).clamp(1, 60),
       expiresAt:
           parseDate(json['expiresAt']) ??
           DateTime.now().add(const Duration(seconds: 45)),

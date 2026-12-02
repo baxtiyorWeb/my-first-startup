@@ -4,6 +4,7 @@ import 'dart:collection';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../feed/models/author.dart';
+import '../../settings/data/settings_repository.dart';
 import '../models/conversation.dart';
 import 'messages_repository.dart';
 import 'messages_stream_client.dart';
@@ -59,6 +60,7 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
   int _tempSeq = 0;
   bool _observerAttached = false;
   bool _disposed = false;
+  void Function(Map<String, dynamic> data)? onCallEvent;
 
   MessagesController({this.repository, this.stream}) {
     stream
@@ -94,6 +96,7 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
   /// Throttled outbound typing signal: at most one request every 2 seconds,
   /// plus an automatic stop after the user pauses.
   void notifyTyping(String conversationId) {
+    if (!ChatPreferencesStore.notifier.value.typingIndicators) return;
     final repo = repository;
     if (repo == null || conversationId.isEmpty) return;
 
@@ -324,6 +327,8 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
       final page = await repo.getMessages(conversationId);
       if (_disposed || epoch != _userEpoch) return;
       final prevReadAt = _peerLastReadAt[conversationId];
+      final prevPinnedId = _pinnedByConv[conversationId]?.id;
+      final nextPinnedId = page.pinnedMessage?.id;
       _peerLastReadAt[conversationId] = page.peerLastReadAt;
       _pinnedByConv[conversationId] = page.pinnedMessage;
       _hasMoreByConv[conversationId] = page.hasMore;
@@ -363,13 +368,18 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
 
       if (existing != null &&
           prevReadAt == page.peerLastReadAt &&
+          prevPinnedId == nextPinnedId &&
           _sameMessageList(existing, merged)) {
         return;
       }
 
       _messagesByConv[conversationId] = merged;
       _invalidateMessagesView(conversationId);
-      _emitFor(conversationId, messages: true);
+      _emitFor(
+        conversationId,
+        header: prevPinnedId != nextPinnedId,
+        messages: true,
+      );
     } catch (e) {
       if (_disposed || epoch != _userEpoch) return;
       _errorMessage = e.toString();
@@ -520,6 +530,9 @@ class MessagesController extends ChangeNotifier with WidgetsBindingObserver {
         break;
       case 'message:pin':
         _onMessagePin(data);
+        break;
+      case 'call:update':
+        onCallEvent?.call(data);
         break;
       case 'connection:ack':
         _onConnectedAck(data);

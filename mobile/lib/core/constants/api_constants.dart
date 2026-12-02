@@ -59,6 +59,7 @@ abstract class ApiConstants {
   static const String settingsBlocksEndpoint = '/settings/blocks';
   static const String settingsExportEndpoint = '/settings/export';
   static const String settingsNotificationsEndpoint = '/settings/notifications';
+  static const String settingsChatEndpoint = '/settings/chat';
   static const String notificationDevicesEndpoint = '/notifications/devices';
   static const String pricingEndpoint = '/pricing';
   static const String subscriptionCheckoutEndpoint = '/subscriptions/checkout';

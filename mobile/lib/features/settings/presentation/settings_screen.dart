@@ -13,6 +13,7 @@ import '../../../core/widgets/confirm_dialog.dart';
 import '../../auth/data/auth_controller.dart';
 import '../data/settings_repository.dart';
 import 'blocked_users_screen.dart';
+import 'chat_settings_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   final ThemeController themeController;
@@ -250,6 +251,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         isPrivate: isPrivate,
         showOnlineStatus: showOnlineStatus,
       );
+      if (showOnlineStatus != null) {
+        ChatPreferencesStore.notifier.value =
+            ChatPreferencesStore.notifier.value.copyWith(
+          showOnlineStatus: showOnlineStatus,
+        );
+      }
       if (mounted) {
         setState(() => _optimisticPrivacy.remove(key));
       } else {
@@ -512,6 +519,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   icon: Icons.shield_outlined,
                   title: 'Ikki bosqichli himoya (2FA)',
                   subtitle: 'Hozircha faol emas — tez orada qo\'shiladi',
+                ),
+                _linkTile(
+                  icon: Icons.chat_outlined,
+                  title: 'Chat sozlamalari',
+                  subtitle:
+                      'Xabar, qo‘ng‘iroq ruxsatlari, o‘qilganlik va tovush',
+                  isExternal: false,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => ChatSettingsScreen(
+                        repository: _repository,
+                        authController: widget.authController,
+                      ),
+                    ),
+                  ),
                 ),
                 _linkTile(
                   icon: Icons.block_rounded,
