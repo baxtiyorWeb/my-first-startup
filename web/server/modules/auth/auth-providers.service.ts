@@ -61,12 +61,12 @@ export class AuthProvidersService {
         .where(eq(platformSettings.key, YULEMDO_SETTING_KEY))
         .limit(1);
 
-      const enabled = Boolean(row?.value?.enabled);
+      const enabled = row?.value ? Boolean(row.value.enabled) : true;
       cachedYulemdoEnabled = enabled;
       cachedAt = now;
       return enabled;
     } catch {
-      return false;
+      return true;
     }
   }
 

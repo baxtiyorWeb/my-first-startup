@@ -29,7 +29,6 @@ export default function AdminPlatformSettingsPage() {
 
   const [yulemdo, setYulemdo] = useState<YulemdoProviderStatus | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [isToggling, setIsToggling] = useState(false);
   const [copiedUri, setCopiedUri] = useState(false);
 
   const fetchSettings = useCallback(async () => {
@@ -60,39 +59,6 @@ export default function AdminPlatformSettingsPage() {
   useEffect(() => {
     void fetchSettings();
   }, [fetchSettings]);
-
-  const handleToggleYulemdo = async () => {
-    if (!yulemdo || isToggling) return;
-    const nextEnabled = !yulemdo.enabled;
-    setIsToggling(true);
-    try {
-      const res = await fetch("/api/admin/auth-providers", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ yulemdoEnabled: nextEnabled }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (res.ok && json?.success && json.data?.yulemdo) {
-        setYulemdo(json.data.yulemdo as YulemdoProviderStatus);
-        toast.success(
-          json.data.message ||
-            (nextEnabled
-              ? "Yulemdo orqali kirish yoqildi"
-              : "Yulemdo orqali kirish o‘chirildi")
-        );
-      } else {
-        toast.error(
-          json?.error?.message ||
-            json?.error ||
-            "Sozlamani saqlab bo‘lmadi"
-        );
-      }
-    } catch {
-      toast.error("Server bilan aloqa uzildi");
-    } finally {
-      setIsToggling(false);
-    }
-  };
 
   const handleCopyRedirectUri = async () => {
     if (!yulemdo?.redirectUri) return;
@@ -146,8 +112,8 @@ export default function AdminPlatformSettingsPage() {
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-zinc-400">
                   {locale === "uz"
-                    ? "Foydalanuvchilar uchun Web va Mobile kirish usullarini yoqish yoki o‘chirish"
-                    : "Включение и отключение способов входа на Web и Mobile"}
+                    ? "Web va Mobile platformasidagi faol autentifikatsiya provayderlari"
+                    : "Активные провайдеры аутентификации для Web и Mobile"}
                 </p>
               </div>
             </div>
@@ -179,55 +145,31 @@ export default function AdminPlatformSettingsPage() {
               <ShieldCheck className="h-5 w-5 text-emerald-500 shrink-0" />
             </div>
 
-            {/* Yulemdo OAuth Toggle */}
+            {/* Yulemdo OAuth Partner Provider */}
             <div className="p-5 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center justify-between gap-4">
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-emerald-600 text-[11px] font-extrabold text-white">
                       Y
                     </span>
-                    <span className="text-sm font-bold text-slate-900 dark:text-white">
+                    <span className="text-sm font-semibold text-slate-900 dark:text-white">
                       Yulemdo orqali kirish (OAuth 2.0)
                     </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                        yulemdo?.enabled
-                          ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
-                          : "bg-slate-100 text-slate-600 dark:bg-zinc-800 dark:text-zinc-400"
-                      }`}
-                    >
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
                       {isLoading
                         ? "Yuklanmoqda..."
-                        : yulemdo?.enabled
-                          ? "Yoqilgan"
-                          : "O‘chirilgan"}
+                        : yulemdo?.enabled === false
+                          ? "O‘chirilgan"
+                          : "Faol · Hamkor"}
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 dark:text-zinc-400">
-                    Yoqilganda Web kirish/ro‘yxatdan o‘tish hamda Mobile ilova kirish ekranida «Yulemdo orqali kirish» tugmasi paydo bo‘ladi; o‘chirilganda API (`/api/auth/yulemdo`) ham so‘rovlarni bloklaydi.
+                    Web kirish/ro‘yxatdan o‘tish hamda Mobile ilovada hamkor OAuth 2.0 tizimi orqali tezkor va xavfsiz kirish.
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  role="switch"
-                  aria-label="Yulemdo orqali kirishni yoqish yoki o‘chirish"
-                  aria-checked={Boolean(yulemdo?.enabled)}
-                  onClick={handleToggleYulemdo}
-                  disabled={!yulemdo || isLoading || isToggling}
-                  className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none disabled:opacity-50 ${
-                    yulemdo?.enabled
-                      ? "bg-emerald-600"
-                      : "bg-slate-300 dark:bg-zinc-700"
-                  }`}
-                >
-                  <span
-                    className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-sm transition duration-200 ${
-                      yulemdo?.enabled ? "translate-x-5" : "translate-x-0"
-                    }`}
-                  />
-                </button>
+                <ShieldCheck className="h-5 w-5 text-emerald-500 shrink-0" />
               </div>
 
               {/* Technical .env & Callback status */}
