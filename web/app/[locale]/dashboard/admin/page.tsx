@@ -20,7 +20,6 @@ import {
   Sliders,
   ExternalLink,
   HardDrive,
-  KeyRound,
 } from "lucide-react";
 import { useAdmin } from "@/components/admin/admin-shell";
 import { AdminHeader } from "@/components/admin/admin-header";
@@ -53,29 +52,14 @@ export default function AdminOverviewPage() {
   const [stats, setStats] = useState<OverviewStats | null>(null);
   const [isStatsLoading, setIsStatsLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
-  const [yulemdoAuth, setYulemdoAuth] = useState<{
-    enabled: boolean;
-    configured: boolean;
-    hasClientId: boolean;
-    hasClientSecret: boolean;
-    redirectUri: string;
-  } | null>(null);
-  const [authToggleLoading, setAuthToggleLoading] = useState(false);
 
   const fetchOverview = useCallback(async () => {
     try {
       setIsStatsLoading(true);
-      const [overviewRes, providersRes] = await Promise.all([
-        fetch("/api/admin/overview"),
-        fetch("/api/admin/auth-providers", { cache: "no-store" }),
-      ]);
-      const json = await overviewRes.json();
+      const res = await fetch("/api/admin/overview");
+      const json = await res.json();
       if (json.success) {
         setStats(json.data);
-      }
-      const providersJson = await providersRes.json().catch(() => null);
-      if (providersJson?.success && providersJson.data?.yulemdo) {
-        setYulemdoAuth(providersJson.data.yulemdo);
       }
     } catch {
       toast.error(
@@ -87,35 +71,6 @@ export default function AdminOverviewPage() {
       setIsStatsLoading(false);
     }
   }, [locale]);
-
-  const handleToggleYulemdo = async () => {
-    if (!yulemdoAuth || authToggleLoading) return;
-    const nextEnabled = !yulemdoAuth.enabled;
-    setAuthToggleLoading(true);
-    try {
-      const res = await fetch("/api/admin/auth-providers", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ yulemdoEnabled: nextEnabled }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (json?.success && json?.data?.yulemdo) {
-        setYulemdoAuth(json.data.yulemdo);
-        toast.success(
-          json?.data?.message ||
-            (nextEnabled
-              ? "Yulemdo orqali kirish yoqildi"
-              : "Yulemdo orqali kirish o‘chirildi")
-        );
-      } else {
-        toast.error(json?.error?.message || json?.error || "Holatni o'zgartirib bo'lmadi");
-      }
-    } catch {
-      toast.error("Server bilan aloqa uzildi");
-    } finally {
-      setAuthToggleLoading(false);
-    }
-  };
 
   useEffect(() => {
     fetchOverview();
@@ -372,63 +327,6 @@ export default function AdminOverviewPage() {
               <span>Barcha sozlamalar</span>
             </Link>
           </div>
-        </div>
-
-        {/* Auth Providers Control: Real DB Toggle for Yulemdo OAuth */}
-        <div className="p-5 sm:p-6 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-white/10 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3.5">
-            <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 shrink-0">
-              <KeyRound className="h-5 w-5" />
-            </div>
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-                  Yulemdo orqali kirish (OAuth)
-                </h3>
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                    yulemdoAuth?.enabled
-                      ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
-                      : "bg-slate-100 text-slate-600 dark:bg-zinc-800 dark:text-zinc-400"
-                  }`}
-                >
-                  {yulemdoAuth?.enabled ? "Faol (Web + Mobile)" : "O‘chirilgan"}
-                </span>
-                {yulemdoAuth && !yulemdoAuth.configured && (
-                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-                    .env kalitlari kiritilmagan
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-slate-500 dark:text-zinc-400">
-                Yoqilganda Web va Mobile kirish sahifalarida «Yulemdo orqali kirish» tugmasi real vaqtda paydo bo‘ladi.
-              </p>
-              {yulemdoAuth?.redirectUri && (
-                <p className="text-[11px] font-mono text-slate-400 dark:text-zinc-500">
-                  Callback: {yulemdoAuth.redirectUri}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            role="switch"
-            aria-checked={Boolean(yulemdoAuth?.enabled)}
-            onClick={handleToggleYulemdo}
-            disabled={!yulemdoAuth || authToggleLoading}
-            className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none disabled:opacity-50 ${
-              yulemdoAuth?.enabled
-                ? "bg-emerald-600"
-                : "bg-slate-300 dark:bg-zinc-700"
-            }`}
-          >
-            <span
-              className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-sm transition duration-200 ${
-                yulemdoAuth?.enabled ? "translate-x-5" : "translate-x-0"
-              }`}
-            />
-          </button>
         </div>
 
         {/* Instant Triggers Grid */}

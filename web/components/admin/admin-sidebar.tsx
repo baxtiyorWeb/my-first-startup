@@ -20,6 +20,7 @@ import {
   UserMinus,
   CreditCard,
   MessageSquare,
+  Settings,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-context";
 import { useI18n } from "@/lib/i18n/context";
@@ -93,6 +94,16 @@ export function AdminSidebar({
       title: locale === "uz" ? "AI Bot Dvigateli" : locale === "ru" ? "AI Bot Движок" : "AI Bot Engine",
       href: "/dashboard/admin/engine",
       icon: Bot,
+    },
+    {
+      title:
+        locale === "uz"
+          ? "Platforma sozlamalari"
+          : locale === "ru"
+          ? "Настройки платформы"
+          : "Platform Settings",
+      href: "/dashboard/admin/settings",
+      icon: Settings,
     },
   ];
 
