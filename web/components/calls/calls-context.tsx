@@ -14,6 +14,8 @@ import { useAuth } from "@/components/auth/auth-context";
 import { useMessages } from "@/components/messages/messages-context";
 import { toast } from "@/components/ui/toast";
 
+export const CALLS_ENABLED = process.env.NEXT_PUBLIC_CALLS_ENABLED === "true";
+
 export type CallType = "audio" | "video";
 export type CallStatus =
   | "ringing"
@@ -304,7 +306,7 @@ export function CallsProvider({ children }: { children: React.ReactNode }) {
 
   // Subscribe to SSE call:update events (Web<->Mobile & Web<->Web).
   useEffect(() => {
-    if (!currentUserId) return;
+    if (!CALLS_ENABLED || !currentUserId) return;
     return subscribeCallEvents((payload) => {
       const incoming = payload?.call as CallDTO | undefined;
       if (!incoming?.id) return;
@@ -314,7 +316,7 @@ export function CallsProvider({ children }: { children: React.ReactNode }) {
 
   // Reconcile active call on mount/focus so missed pushes still appear.
   useEffect(() => {
-    if (!currentUserId) return;
+    if (!CALLS_ENABLED || !currentUserId) return;
     let cancelled = false;
     const syncActive = async () => {
       try {
@@ -368,6 +370,10 @@ export function CallsProvider({ children }: { children: React.ReactNode }) {
 
   const startCall = useCallback(
     async (conversationId: string, type: CallType) => {
+      if (!CALLS_ENABLED) {
+        toast.info("Audio va video qo‘ng‘iroqlar hozircha vaqtincha o‘chirilgan");
+        return;
+      }
       if (callRef.current && phaseRef.current !== "idle" && phaseRef.current !== "ended" && phaseRef.current !== "failed") {
         toast.error("Allaqachon faol qo‘ng‘iroq bor");
         return;

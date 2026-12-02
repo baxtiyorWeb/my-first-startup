@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/constants/api_constants.dart';
 import '../../../core/network/upload_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
@@ -408,6 +409,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
   }
 
   Future<void> _startCall(CallType type) async {
+    if (!ApiConstants.callsEnabled) return;
     final calls = widget.callsController;
     if (calls == null) return;
     final started = await calls.startCall(widget.conversation.id, type);
@@ -481,7 +483,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
             ),
             const SizedBox(width: 12),
           ] else ...[
-            if (widget.callsController != null) ...[
+            if (ApiConstants.callsEnabled && widget.callsController != null) ...[
               _AppBarPillIcon(
                 icon: Icons.call_outlined,
                 tooltip: 'Audio qo‘ng‘iroq',
@@ -507,7 +509,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen>
                   label: 'Suhbatda qidirish',
                   icon: Icons.search_rounded,
                 ),
-                if (widget.callsController != null) ...[
+                if (ApiConstants.callsEnabled &&
+                    widget.callsController != null) ...[
                   const LiquidGlassMenuOption(
                     value: 'audio_call',
                     label: 'Audio qo‘ng‘iroq',

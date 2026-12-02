@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import type { LocalVideoTrack, RemoteVideoTrack } from "livekit-client";
-import { useCalls } from "./calls-context";
+import { CALLS_ENABLED, useCalls } from "./calls-context";
 import { UserAvatar } from "@/components/ui/user-avatar";
 
 function VideoSurface({
@@ -73,7 +73,7 @@ export function WebCallOverlay() {
     dismiss,
   } = useCalls();
 
-  if (phase === "idle" || !call) return null;
+  if (!CALLS_ENABLED || phase === "idle" || !call) return null;
 
   const isVideoSurface =
     call.type === "video" &&

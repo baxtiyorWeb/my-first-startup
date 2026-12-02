@@ -116,7 +116,10 @@ class _GoGettersAppState extends State<GoGettersApp>
     _callsController = CallsController(
       repository: CallsRepositoryImpl(apiClient: _authController.apiClient),
     )..onCallUi = _openCallScreen;
-    _messagesController.onCallEvent = _callsController.handleRealtimeCallEvent;
+    if (ApiConstants.callsEnabled) {
+      _messagesController.onCallEvent =
+          _callsController.handleRealtimeCallEvent;
+    }
 
     _deepLinkService = DeepLinkService(onTarget: _enqueueDeepLink);
     _pushNotificationService = PushNotificationService(
@@ -136,7 +139,9 @@ class _GoGettersAppState extends State<GoGettersApp>
         onInactive: AppVideoPlayer.releaseActive,
         onPause: _handleAppBackground,
         onHide: _handleAppBackground,
-        onResume: () => _callsController.resumeActiveCall(),
+        onResume: ApiConstants.callsEnabled
+            ? () => _callsController.resumeActiveCall()
+            : null,
       );
     } catch (_) {
       // Safe fallback in headless unit test bindings
@@ -171,11 +176,15 @@ class _GoGettersAppState extends State<GoGettersApp>
           SettingsRepository(apiClient: _authController.apiClient),
         ).catchError((_) => ChatPreferencesStore.notifier.value),
       );
-      unawaited(_callsController.resumeActiveCall());
-      final pendingCall = _pendingCallPush;
-      _pendingCallPush = null;
-      if (pendingCall != null) {
-        unawaited(_callsController.handlePushData(pendingCall));
+      if (ApiConstants.callsEnabled) {
+        unawaited(_callsController.resumeActiveCall());
+        final pendingCall = _pendingCallPush;
+        _pendingCallPush = null;
+        if (pendingCall != null) {
+          unawaited(_callsController.handlePushData(pendingCall));
+        }
+      } else {
+        _pendingCallPush = null;
       }
       _notificationsController.load();
       _pushNotificationService.syncRegistration();
@@ -191,6 +200,7 @@ class _GoGettersAppState extends State<GoGettersApp>
   }
 
   void _handleCallPush(Map<String, dynamic> data) {
+    if (!ApiConstants.callsEnabled) return;
     if (!_authController.isAuthenticated) {
       // Cold-start push arrives before session restore completes.
       _pendingCallPush = data;
@@ -200,7 +210,7 @@ class _GoGettersAppState extends State<GoGettersApp>
   }
 
   void _openCallScreen(CallSession call) {
-    if (!mounted || _callRouteOpen) return;
+    if (!ApiConstants.callsEnabled || !mounted || _callRouteOpen) return;
     final navigator = _navigatorKey.currentState;
     if (navigator == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {

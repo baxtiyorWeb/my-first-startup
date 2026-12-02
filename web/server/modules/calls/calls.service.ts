@@ -356,10 +356,17 @@ export class CallsService {
     }
   }
 
+  static isEnabled(): boolean {
+    return process.env.NEXT_PUBLIC_CALLS_ENABLED === "true";
+  }
+
   static async startCall(
     userId: string,
     input: { conversationId?: string; type?: string }
   ): Promise<CallSessionDTO> {
+    if (!this.isEnabled()) {
+      throw AppError.forbidden("Audio va video qo‘ng‘iroqlar hozircha vaqtincha o‘chirilgan");
+    }
     const config = requireLiveKitConfig();
     const conversationId = input.conversationId?.trim();
     const type = input.type?.trim();
@@ -546,6 +553,7 @@ export class CallsService {
   }
 
   static async getActiveCall(userId: string): Promise<CallDTO | null> {
+    if (!this.isEnabled()) return null;
     await this.expireStaleCalls();
     const [call] = await db
       .select()

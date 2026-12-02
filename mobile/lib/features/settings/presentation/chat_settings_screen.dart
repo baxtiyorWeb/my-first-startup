@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../../core/constants/api_constants.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
@@ -140,15 +141,16 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
                   value: prefs.dmPermission,
                   onChanged: (v) => _updatePref('dmPermission', dmPermission: v),
                 ),
-                _ScopeSelectorTile(
-                  isDark: isDark,
-                  icon: Icons.call_outlined,
-                  title: 'Kim audio/video qo\'ng\'iroq qila oladi',
-                  subtitle: 'Qo\'ng\'iroqlar uchun maksimal limit: 1 daqiqa',
-                  value: prefs.callsPermission,
-                  onChanged: (v) =>
-                      _updatePref('callsPermission', callsPermission: v),
-                ),
+                if (ApiConstants.callsEnabled)
+                  _ScopeSelectorTile(
+                    isDark: isDark,
+                    icon: Icons.call_outlined,
+                    title: 'Kim audio/video qo\'ng\'iroq qila oladi',
+                    subtitle: 'Qo\'ng\'iroqlar uchun maksimal limit: 1 daqiqa',
+                    value: prefs.callsPermission,
+                    onChanged: (v) =>
+                        _updatePref('callsPermission', callsPermission: v),
+                  ),
               ]),
               const SizedBox(height: 20),
               _sectionTitle('Real-vaqt indikatorlari', isDark),

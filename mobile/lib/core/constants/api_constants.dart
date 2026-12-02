@@ -15,6 +15,13 @@ abstract class ApiConstants {
 
   static bool get isConfigured => _configuredBaseUrl != '';
 
+  /// Qo'ng'iroqlar hozircha vaqtincha o'chirilgan; yoqish uchun:
+  /// `--dart-define=ENABLE_CALLS=true` bilan build qiling.
+  static const bool callsEnabled = bool.fromEnvironment(
+    'ENABLE_CALLS',
+    defaultValue: false,
+  );
+
   /// Release build API manzilisiz chiqmasligi kerak: aks holda ilova
   /// foydalanuvchi qurilmasining o'ziga so'rov yuboradi.
   static void assertConfiguredForRelease() {

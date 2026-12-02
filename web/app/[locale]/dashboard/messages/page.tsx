@@ -27,7 +27,7 @@ import {
 import { useAuth } from "@/components/auth/auth-context";
 import { useI18n } from "@/lib/i18n/context";
 import { useMessages, type ClientMessage, type ConversationItem } from "@/components/messages/messages-context";
-import { useCalls } from "@/components/calls/calls-context";
+import { CALLS_ENABLED, useCalls } from "@/components/calls/calls-context";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { ReportModal } from "@/components/ui/report-modal";
 import { apiClient } from "@/lib/api/client";
@@ -538,24 +538,28 @@ export default function MessagesPage() {
 
               {/* Header Actions: Audio/Video Calls, Settings, Report, View Profile */}
               <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => startCall(activeConversation.id, "audio")}
-                  className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition-colors cursor-pointer"
-                  title="Audio qo'ng'iroq (maks. 1 daq)"
-                  aria-label="Audio qo'ng'iroq"
-                >
-                  <Phone size={15} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => startCall(activeConversation.id, "video")}
-                  className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition-colors cursor-pointer"
-                  title="Video qo'ng'iroq (maks. 1 daq)"
-                  aria-label="Video qo'ng'iroq"
-                >
-                  <Video size={16} />
-                </button>
+                {CALLS_ENABLED && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => startCall(activeConversation.id, "audio")}
+                      className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition-colors cursor-pointer"
+                      title="Audio qo'ng'iroq (maks. 1 daq)"
+                      aria-label="Audio qo'ng'iroq"
+                    >
+                      <Phone size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => startCall(activeConversation.id, "video")}
+                      className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition-colors cursor-pointer"
+                      title="Video qo'ng'iroq (maks. 1 daq)"
+                      aria-label="Video qo'ng'iroq"
+                    >
+                      <Video size={16} />
+                    </button>
+                  </>
+                )}
                 <Link
                   href={localePath("/dashboard/settings?tab=chat")}
                   className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"

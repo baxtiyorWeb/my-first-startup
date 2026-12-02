@@ -46,6 +46,7 @@ import {
   Volume2,
   Keyboard,
 } from "lucide-react";
+import { CALLS_ENABLED } from "@/components/calls/calls-context";
 import { useMessages } from "@/components/messages/messages-context";
 import { useTheme } from "@/components/theme/theme-context";
 import { generateRandomAvatar } from "@/lib/avatar";
@@ -1866,37 +1867,39 @@ export default function SettingsPage() {
             </div>
 
             {/* Who can call */}
-            <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-3">
-              <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                <Phone size={14} />
-                <span>Kim menga audio/video qo‘ng‘iroq qila oladi? (Maks. 1 daqiqa)</span>
-              </span>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                {(
-                  [
-                    { id: "everyone", label: "Barcha foydalanuvchilar" },
-                    { id: "followed", label: "Faqat obunalarim" },
-                    { id: "nobody", label: "Hech kim" },
-                  ] as const
-                ).map((opt) => {
-                  const selected = chatSettings.callsPermission === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => updateChatSettings({ callsPermission: opt.id })}
-                      className={`p-2.5 rounded-lg border text-xs font-semibold cursor-pointer transition-all ${
-                        selected
-                          ? "border-[#0d9488] dark:border-[#2dd4bf] bg-[#e6faf7] dark:bg-[#0c272c] text-[#0d9488] dark:text-[#2dd4bf]"
-                          : "border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/50"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
+            {CALLS_ENABLED && (
+              <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-3">
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                  <Phone size={14} />
+                  <span>Kim menga audio/video qo‘ng‘iroq qila oladi? (Maks. 1 daqiqa)</span>
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: "everyone", label: "Barcha foydalanuvchilar" },
+                      { id: "followed", label: "Faqat obunalarim" },
+                      { id: "nobody", label: "Hech kim" },
+                    ] as const
+                  ).map((opt) => {
+                    const selected = chatSettings.callsPermission === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => updateChatSettings({ callsPermission: opt.id })}
+                        className={`p-2.5 rounded-lg border text-xs font-semibold cursor-pointer transition-all ${
+                          selected
+                            ? "border-[#0d9488] dark:border-[#2dd4bf] bg-[#e6faf7] dark:bg-[#0c272c] text-[#0d9488] dark:text-[#2dd4bf]"
+                            : "border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/50"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Privacy & Real-Time Indicators */}
             <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-3 text-xs">
