@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 import '../media/video_thumbnail_service.dart';
+import 'app_media_image.dart';
 import 'video/active_video_manager.dart';
 import 'video/video_controls_overlay.dart';
 import 'video/video_poster_backdrop.dart';
@@ -48,6 +49,32 @@ class AppVideoPlayer extends StatefulWidget {
 
   static Future<void> releaseActive() => ActiveVideoManager.releaseAll();
 
+  static bool isHlsUrl(Uri uri) => uri.path.toLowerCase().endsWith('.m3u8');
+
+  static Map<String, String> buildPlaybackHeaders(Uri uri) =>
+      AppMediaImage.networkHeadersForUri(uri);
+
+  /// Derives Bunny Stream `thumbnail.jpg` from `.../playlist.m3u8?lib=...` when
+  /// the post has no explicit cover image.
+  static String? deriveBunnyPosterUrl(String rawUrl) {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null ||
+        !uri.hasScheme ||
+        AppMediaImage.networkHeadersForUri(uri).isEmpty) {
+      return null;
+    }
+    final path = uri.path;
+    if (!path.toLowerCase().endsWith('/playlist.m3u8')) return null;
+    final prefix = path.substring(0, path.length - '/playlist.m3u8'.length);
+    if (prefix.isEmpty) return null;
+    return Uri(
+      scheme: uri.scheme,
+      host: uri.host,
+      port: uri.hasPort ? uri.port : null,
+      path: '$prefix/thumbnail.jpg',
+    ).toString();
+  }
+
   @override
   State<AppVideoPlayer> createState() => _AppVideoPlayerState();
 }
@@ -76,6 +103,12 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
   Uint8List? _thumbnailBytes;
 
   bool get _effectiveMuted => widget.muted ?? _internalMuted;
+
+  String? get _effectivePosterUrl {
+    final explicit = widget.posterUrl?.trim();
+    if (explicit != null && explicit.isNotEmpty) return explicit;
+    return AppVideoPlayer.deriveBunnyPosterUrl(widget.url);
+  }
 
   @override
   void initState() {
@@ -119,11 +152,17 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
   }
 
   void _loadThumbnailIfNeeded() {
-    if (widget.posterUrl != null && widget.posterUrl!.isNotEmpty) {
+    final poster = _effectivePosterUrl;
+    if (poster != null && poster.isNotEmpty) {
       _thumbnailBytes = null;
       return;
     }
     final requestedUrl = widget.url.trim();
+    final parsed = Uri.tryParse(requestedUrl);
+    if (parsed != null && AppVideoPlayer.isHlsUrl(parsed)) {
+      _thumbnailBytes = null;
+      return;
+    }
     final cached = VideoThumbnailService.getCached(requestedUrl);
     if (cached != null) {
       _thumbnailBytes = cached;
@@ -217,7 +256,11 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
         return;
       }
 
-      controller = VideoPlayerController.networkUrl(parsed);
+      controller = VideoPlayerController.networkUrl(
+        parsed,
+        formatHint: AppVideoPlayer.isHlsUrl(parsed) ? VideoFormat.hls : null,
+        httpHeaders: AppVideoPlayer.buildPlaybackHeaders(parsed),
+      );
       _controller = controller;
       controller.addListener(_onPlayerTick);
 
@@ -447,12 +490,12 @@ class _AppVideoPlayerState extends State<AppVideoPlayer>
               ),
               if (!_hasRenderedFirstFrame)
                 VideoPosterBackdrop(
-                  posterUrl: widget.posterUrl,
+                  posterUrl: _effectivePosterUrl,
                   thumbnailBytes: _thumbnailBytes,
                 ),
             ] else
               VideoPosterBackdrop(
-                posterUrl: widget.posterUrl,
+                posterUrl: _effectivePosterUrl,
                 thumbnailBytes: _thumbnailBytes,
               ),
             VideoControlsOverlay(

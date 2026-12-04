@@ -8,6 +8,25 @@ import '../theme/app_colors.dart';
 class AppMediaImage extends StatelessWidget {
   static const int _defaultMaxDecodeDim = 1280;
 
+  static bool _isBunnyMediaHost(String host) {
+    final lower = host.toLowerCase();
+    return lower == 'b-cdn.net' ||
+        lower.endsWith('.b-cdn.net') ||
+        lower == 'bunnycdn.com' ||
+        lower.endsWith('.bunnycdn.com') ||
+        lower == 'mediadelivery.net' ||
+        lower.endsWith('.mediadelivery.net');
+  }
+
+  /// HTTP headers required by Bunny Stream / CDN Pull Zones when referrer
+  /// protection is enabled on `geters.uz`.
+  static Map<String, String> networkHeadersForUri(Uri? uri) {
+    if (uri == null || !_isBunnyMediaHost(uri.host)) {
+      return const <String, String>{};
+    }
+    return const <String, String>{'Referer': 'https://www.geters.uz/'};
+  }
+
   final String source;
   final BoxFit fit;
   final double? width;
@@ -132,8 +151,10 @@ class AppMediaImage extends StatelessWidget {
     required Widget fallback,
   }) {
     final (fitW, fitH) = _resolveFitBounds(logicalW, logicalH, dpr);
-    final ImageProvider baseProvider =
-        _isNetwork ? NetworkImage(source) : FileImage(File(source));
+    final headers = _isNetwork ? networkHeadersForUri(Uri.tryParse(source)) : const <String, String>{};
+    final ImageProvider baseProvider = _isNetwork
+        ? NetworkImage(source, headers: headers.isEmpty ? null : headers)
+        : FileImage(File(source));
     final resizedProvider = ResizeImage(
       baseProvider,
       width: fitW,
