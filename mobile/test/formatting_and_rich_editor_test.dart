@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile/core/rich_text/rich_text_document.dart';
@@ -351,6 +352,78 @@ void main() {
       expect(find.textContaining('Geters sayti'), findsOneWidget);
       expect(find.textContaining('https://example.org/docs'), findsOneWidget);
       expect(find.textContaining('[Geters sayti]'), findsNothing);
+    });
+
+    testWidgets('Feed preview & detail render headings, italics, empty code, and deep headings with zero leaked markers', (tester) async {
+      const sampleHtml =
+          "<h2>Assalomu Alaykum hammaga zo'rma</h2>\n<h3>nima gaplar</h3>\n<p><i>hamma zo'r</i></p>";
+      final doc = RichTextDocument.fromHtml(sampleHtml);
+      final compact = RichInlineTextHelper.toCompactMarkdownPreview(sampleHtml);
+      expect(compact.contains('#'), isFalse);
+      expect(compact.contains('`'), isFalse);
+      expect(
+        TextSpan(
+          children: RichInlineTextHelper.buildInlineSpans(
+            tokens: RichInlineTextHelper.tokenizeInline(compact),
+            baseStyle: const TextStyle(fontSize: 14.5),
+            isDark: true,
+            recognizersOut: <TapGestureRecognizer>[],
+          ),
+        ).toPlainText().contains('*'),
+        isFalse,
+      );
+
+      final recognizers = <TapGestureRecognizer>[];
+      addTearDown(() {
+        for (final r in recognizers) {
+          r.dispose();
+        }
+      });
+      final previewSpans = RichInlineTextHelper.buildDocumentPreviewSpans(
+        doc: doc,
+        baseStyle: const TextStyle(fontSize: 14.5),
+        isDark: true,
+        recognizersOut: recognizers,
+      );
+      final rootSpan = TextSpan(children: previewSpans);
+      final visible = rootSpan.toPlainText();
+      expect(visible, contains("Assalomu Alaykum hammaga zo'rma"));
+      expect(visible, contains('nima gaplar'));
+      expect(visible, contains("hamma zo'r"));
+      expect(visible.contains('#'), isFalse);
+      expect(visible.contains('>'), isFalse);
+      expect(visible.contains('`'), isFalse);
+      expect(visible.contains('*'), isFalse);
+
+      final h2Span = previewSpans.first as TextSpan;
+      expect(h2Span.style?.fontWeight, FontWeight.w800);
+      final italicSpan = previewSpans.last as TextSpan;
+      expect(italicSpan.style?.fontStyle, FontStyle.italic);
+
+      final emptyArtifactsDoc = RichTextDocument.fromHtml(
+        '<code></code><p>``</p><h4>Deep heading</h4>',
+      );
+      expect(emptyArtifactsDoc.toPlainText(), 'Deep heading');
+      expect(emptyArtifactsDoc.toHtml(), '<h3>Deep heading</h3>');
+      expect(
+        RichInlineTextHelper.toCompactMarkdownPreview('<code></code>\n<p>``</p>'),
+        '',
+      );
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: AppRichContentView(
+              content: sampleHtml,
+              isDark: true,
+            ),
+          ),
+        ),
+      );
+      expect(find.text("Assalomu Alaykum hammaga zo'rma"), findsOneWidget);
+      expect(find.text('nima gaplar'), findsOneWidget);
+      expect(find.text("hamma zo'r"), findsOneWidget);
+      expect(find.textContaining('##'), findsNothing);
     });
   });
 }

@@ -383,15 +383,17 @@ function parseInlineMarkdownToSpans(
   inheritedHref?: string
 ): RichTextSpan[] {
   if (!text) return [];
+  const sanitized = text.replace(/(?<!`)``(?!`)|\*\*\*\*|~~~~/g, "");
+  if (!sanitized) return [];
   const regex = new RegExp(INLINE_MD_OR_URL_PATTERN, "gi");
   const out: RichTextSpan[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
-  while ((match = regex.exec(text)) !== null) {
+  while ((match = regex.exec(sanitized)) !== null) {
     if (match.index > lastIndex) {
       out.push({
-        text: text.slice(lastIndex, match.index),
+        text: sanitized.slice(lastIndex, match.index),
         ...(inheritedMarks.length ? { marks: inheritedMarks } : {}),
         ...(inheritedHref ? { href: inheritedHref } : {}),
       });
@@ -475,9 +477,9 @@ function parseInlineMarkdownToSpans(
     lastIndex = regex.lastIndex;
   }
 
-  if (lastIndex < text.length) {
+  if (lastIndex < sanitized.length) {
     out.push({
-      text: text.slice(lastIndex),
+      text: sanitized.slice(lastIndex),
       ...(inheritedMarks.length ? { marks: inheritedMarks } : {}),
       ...(inheritedHref ? { href: inheritedHref } : {}),
     });
@@ -649,28 +651,16 @@ function parseMarkdownToBlocks(md: string): RichTextBlock[] {
       flushOrdered();
       continue;
     }
-    if (trimmed.startsWith("### ")) {
+    const headingMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
+    if (headingMatch) {
       flushPara();
       flushQuote();
       flushBullet();
       flushOrdered();
       blocks.push({
         type: "heading",
-        level: 3,
-        spans: parseInlineMarkdownToSpans(trimmed.slice(4).trim()),
-      });
-    } else if (trimmed.startsWith("## ") || trimmed.startsWith("# ")) {
-      flushPara();
-      flushQuote();
-      flushBullet();
-      flushOrdered();
-      const text = trimmed.startsWith("## ")
-        ? trimmed.slice(3).trim()
-        : trimmed.slice(2).trim();
-      blocks.push({
-        type: "heading",
-        level: 2,
-        spans: parseInlineMarkdownToSpans(text),
+        level: headingMatch[1].length >= 3 ? 3 : 2,
+        spans: parseInlineMarkdownToSpans(headingMatch[2].trim()),
       });
     } else if (trimmed.startsWith(">")) {
       flushPara();

@@ -187,6 +187,7 @@ class _PostDetailContentCardState extends State<PostDetailContentCard> {
           const SizedBox(height: 10),
           AppRichContentView(
             content: post.content,
+            contentDoc: post.contentDoc,
             isDark: isDark,
           ),
           if (post.isProject) _DetailProjectBanner(post: post, isDark: isDark),

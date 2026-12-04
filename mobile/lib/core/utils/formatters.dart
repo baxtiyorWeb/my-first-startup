@@ -42,7 +42,7 @@ abstract class ContentUtils {
   static final RegExp _hashtagRegex =
       RegExp(r'#[a-zA-Z0-9_\u0400-\u04FF\u0100-\u024F]+');
   static final RegExp _emptyFormattingTagRegex = RegExp(
-    r'<(?:b|strong|i|em|h[1-6]|span)[^>]*>(?:\s|<br\s*/?>|&nbsp;)*</(?:b|strong|i|em|h[1-6]|span)>',
+    r'<(?:b|strong|i|em|h[1-6]|span|code|s|del|mark|pre|blockquote)[^>]*>(?:\s|<br\s*/?>|&nbsp;)*</(?:b|strong|i|em|h[1-6]|span|code|s|del|mark|pre|blockquote)>',
     caseSensitive: false,
   );
   static final RegExp _emptyParagraphRegex = RegExp(
@@ -51,7 +51,8 @@ abstract class ContentUtils {
   );
   static final RegExp _headingMarkerRegex = RegExp(r'[*#_]');
   static final RegExp _isolatedMarkerLineRegex =
-      RegExp(r'^\s*[*#]{1,6}\s*$', multiLine: true);
+      RegExp(r'^\s*(?:[*#]{1,6}|`{1,2}|~{1,4})\s*$', multiLine: true);
+  static final RegExp _emptyBacktickPairRegex = RegExp(r'(?<!`)``(?!`)');
   static final RegExp _danglingBoldEndRegex =
       RegExp(r'(\s+)\*\*$', multiLine: true);
   static final RegExp _danglingBoldStartRegex =
@@ -115,8 +116,14 @@ abstract class ContentUtils {
     text = text.replaceAll(_emptyParagraphRegex, '\n\n');
 
     // 2. Convert pre/code
-    text = text.replaceAllMapped(_preCodeRegex, (m) => '\n```\n${m.group(1)?.trim() ?? ''}\n```\n');
-    text = text.replaceAllMapped(_codeRegex, (m) => '`${m.group(1)?.trim() ?? ''}`');
+    text = text.replaceAllMapped(_preCodeRegex, (m) {
+      final inner = (m.group(1) ?? '').trim();
+      return inner.isNotEmpty ? '\n```\n$inner\n```\n' : '';
+    });
+    text = text.replaceAllMapped(_codeRegex, (m) {
+      final inner = (m.group(1) ?? '').trim();
+      return inner.isNotEmpty ? '`$inner`' : '';
+    });
 
     // 3. Convert headings - strip any inner tags or asterisks inside headings
     text = text.replaceAllMapped(_h12Regex, (m) {
@@ -218,16 +225,22 @@ abstract class ContentUtils {
     return cleaned;
   }
 
-  /// Cleans leftover markdown residue like isolated `**` lines, dangling `**`, and double markers.
+  /// Cleans leftover markdown residue like isolated `**` lines, empty `` `` ``, dangling `**`, and double markers.
   static String cleanMarkdownArtifacts(String text) {
     if (!text.contains('*') &&
         !text.contains('#') &&
+        !text.contains('`') &&
+        !text.contains('~') &&
         !text.contains('\n\n\n')) {
       return text.trim();
     }
     var out = text;
-    // Remove lines that consist ONLY of stars or hashes or spaces (e.g. "**", "*", "###")
+    // Remove lines that consist ONLY of stars, hashes, 1-2 backticks, or tildes
     out = out.replaceAll(_isolatedMarkerLineRegex, '');
+
+    // Remove empty inline marker pairs without touching ``` code fences
+    out = out.replaceAll(_emptyBacktickPairRegex, '');
+    out = out.replaceAll('~~~~', '');
 
     // Remove dangling ** or * at the end of a line (e.g. "...savol o'tyapti **")
     out = out.replaceAll(_danglingBoldEndRegex, '');

@@ -363,7 +363,13 @@ class RichTextDocument {
       } else {
         final spans = _parseInlineHtml(inner);
         if (spans.isNotEmpty) {
-          blocks.add(RichTextBlock.paragraph(spans));
+          final isPlain = spans.every((s) => s.marks.isEmpty && s.href == null);
+          final plain = isPlain ? spans.map((s) => s.text).join().trim() : '';
+          if (isPlain && _legacyMdBlockTriggerRegex.hasMatch(plain)) {
+            blocks.addAll(_parseMarkdownToBlocks(plain));
+          } else {
+            blocks.add(RichTextBlock.paragraph(spans));
+          }
         } else if (_brRegex.hasMatch(inner) || inner.trim().isEmpty) {
           blocks.add(RichTextBlock.paragraph(const <RichTextSpan>[]));
         }
@@ -481,6 +487,11 @@ class RichTextDocument {
   static final RegExp _trailingPunctRegex = RegExp(r'[.,;:!?]+$');
   static final RegExp _bulletPrefixRegex = RegExp(r'^[•\-]\s+');
   static final RegExp _orderedPrefixRegex = RegExp(r'^\d+\.\s+');
+  static final RegExp _headingLineRegex = RegExp(r'^(#{1,6})\s+(.+)$');
+  static final RegExp _legacyMdBlockTriggerRegex =
+      RegExp(r'^(?:#{1,6}\s+|>\s+)', multiLine: true);
+  static final RegExp _emptyInlineMarkerRegex =
+      RegExp(r'(?<!`)``(?!`)|\*\*\*\*|~~~~');
 
   static bool _isInternalHref(String href) {
     if (href.startsWith('#') || (href.startsWith('/') && !href.startsWith('//'))) {
@@ -534,13 +545,15 @@ class RichTextDocument {
     String? inheritedHref,
   ]) {
     if (text.isEmpty) return const <RichTextSpan>[];
+    final sanitized = text.replaceAll(_emptyInlineMarkerRegex, '');
+    if (sanitized.isEmpty) return const <RichTextSpan>[];
     final out = <RichTextSpan>[];
     int lastIndex = 0;
 
-    for (final match in _inlineMdOrUrlRegex.allMatches(text)) {
+    for (final match in _inlineMdOrUrlRegex.allMatches(sanitized)) {
       if (match.start > lastIndex) {
         out.add(RichTextSpan(
-          text: text.substring(lastIndex, match.start),
+          text: sanitized.substring(lastIndex, match.start),
           marks: inheritedMarks,
           href: inheritedHref,
         ));
@@ -618,9 +631,9 @@ class RichTextDocument {
       lastIndex = match.end;
     }
 
-    if (lastIndex < text.length) {
+    if (lastIndex < sanitized.length) {
       out.add(RichTextSpan(
-        text: text.substring(lastIndex),
+        text: sanitized.substring(lastIndex),
         marks: inheritedMarks,
         href: inheritedHref,
       ));
@@ -777,21 +790,19 @@ class RichTextDocument {
         flushOrdered();
         continue;
       }
-      if (trimmed.startsWith('### ')) {
+      final headingMatch = _headingLineRegex.firstMatch(trimmed);
+      if (headingMatch != null) {
         flushPara();
         flushQuote();
         flushBullet();
         flushOrdered();
-        blocks.add(RichTextBlock.heading(3, _parseInlineMarkdown(trimmed.substring(4).trim())));
-      } else if (trimmed.startsWith('## ') || trimmed.startsWith('# ')) {
-        flushPara();
-        flushQuote();
-        flushBullet();
-        flushOrdered();
-        final text = trimmed.startsWith('## ')
-            ? trimmed.substring(3).trim()
-            : trimmed.substring(2).trim();
-        blocks.add(RichTextBlock.heading(2, _parseInlineMarkdown(text)));
+        final level = (headingMatch.group(1)!.length >= 3) ? 3 : 2;
+        blocks.add(
+          RichTextBlock.heading(
+            level,
+            _parseInlineMarkdown(headingMatch.group(2)!.trim()),
+          ),
+        );
       } else if (trimmed.startsWith('>')) {
         flushPara();
         flushBullet();

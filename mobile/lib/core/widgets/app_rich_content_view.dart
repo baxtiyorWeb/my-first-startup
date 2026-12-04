@@ -1,6 +1,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../rich_text/rich_text_document.dart';
 import '../theme/app_colors.dart';
 import '../utils/formatters.dart';
 
@@ -15,7 +16,9 @@ class RichInlineTextHelper {
     caseSensitive: false,
   );
   static final RegExp _feedLinePrefixRegex =
-      RegExp(r'^(?:#{1,6}\s+|>\s?|```.*)$', multiLine: true);
+      RegExp(r'^(?:#{1,6}\s+|>\s?|```.*$)', multiLine: true);
+  static final RegExp _emptyInlineMarkerRegex =
+      RegExp(r'(?<!`)``(?!`)|\*\*\*\*|~~~~');
 
   /// Prepares raw HTML/Markdown content for compact feed preview while retaining
   /// inline formatting (**bold**, *italic*, `code`, `[label](url)`, bare URLs).
@@ -27,7 +30,9 @@ class RichInlineTextHelper {
         .map((line) {
           final trimmed = line.trim();
           if (trimmed.startsWith('```')) return '';
-          return line.replaceFirst(_feedLinePrefixRegex, '');
+          return line
+              .replaceFirst(_feedLinePrefixRegex, '')
+              .replaceAll(_emptyInlineMarkerRegex, '');
         })
         .where((line) => line.trim().isNotEmpty || line.isEmpty)
         .join('\n')
@@ -202,18 +207,312 @@ class RichInlineTextHelper {
       }
     }).toList(growable: false);
   }
+
+  /// Renders canonical [RichTextSpan] nodes with combined inline marks (`bold`,
+  /// `italic`, `code`, `strike`, `highlight`) and clickable links.
+  static List<InlineSpan> buildDocumentInlineSpans({
+    required List<RichTextSpan> spans,
+    required TextStyle baseStyle,
+    required bool isDark,
+    required List<TapGestureRecognizer> recognizersOut,
+    bool useCodePillWidget = true,
+  }) {
+    if (spans.isEmpty) return const [];
+    final accent = AppColors.accent(isDark);
+    final codeSurface = AppColors.inputSurface(isDark);
+    final boldColor =
+        isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight;
+    final highlightColor = accent.withValues(alpha: isDark ? 0.28 : 0.20);
+
+    final out = <InlineSpan>[];
+    for (final span in spans) {
+      if (span.text.isEmpty) continue;
+      final isCode = span.marks.contains(RichInlineMark.code);
+      final isBold = span.marks.contains(RichInlineMark.bold);
+      final isItalic = span.marks.contains(RichInlineMark.italic);
+      final isStrike = span.marks.contains(RichInlineMark.strike);
+      final isHighlight = span.marks.contains(RichInlineMark.highlight);
+      final href = span.href;
+
+      if (isCode && useCodePillWidget && !span.text.contains('\n')) {
+        Widget pill = Container(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+          decoration: BoxDecoration(
+            color: codeSurface,
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: Text(
+            span.text,
+            style: TextStyle(
+              fontFamily: 'monospace',
+              fontSize: (baseStyle.fontSize ?? 15) * 0.9,
+              fontWeight: isBold ? FontWeight.w700 : null,
+              fontStyle: isItalic ? FontStyle.italic : null,
+              decoration: isStrike ? TextDecoration.lineThrough : null,
+              color: accent,
+            ),
+          ),
+        );
+        if (href != null && href.isNotEmpty) {
+          pill = GestureDetector(
+            onTap: () => openExternalUrl(href),
+            child: pill,
+          );
+        }
+        out.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: pill,
+          ),
+        );
+        continue;
+      }
+
+      var style = baseStyle;
+      if (isBold) {
+        style = style.copyWith(
+          fontWeight: FontWeight.w800,
+          color: baseStyle.color ?? boldColor,
+        );
+      }
+      if (isItalic) {
+        style = style.copyWith(fontStyle: FontStyle.italic);
+      }
+      if (isCode) {
+        style = style.copyWith(
+          fontFamily: 'monospace',
+          fontSize: (style.fontSize ?? 14.5) * 0.92,
+          color: accent,
+          backgroundColor: codeSurface,
+        );
+      }
+      if (isHighlight && !isCode) {
+        style = style.copyWith(backgroundColor: highlightColor);
+      }
+
+      TapGestureRecognizer? recognizer;
+      if (href != null && href.isNotEmpty) {
+        recognizer = TapGestureRecognizer()..onTap = () => openExternalUrl(href);
+        recognizersOut.add(recognizer);
+        final decorations = <TextDecoration>[TextDecoration.underline];
+        if (isStrike) decorations.add(TextDecoration.lineThrough);
+        style = style.copyWith(
+          color: accent,
+          decoration: TextDecoration.combine(decorations),
+          decorationColor: accent,
+          fontWeight: isBold ? FontWeight.w800 : FontWeight.w600,
+        );
+      } else if (isStrike) {
+        style = style.copyWith(decoration: TextDecoration.lineThrough);
+      }
+
+      out.add(
+        TextSpan(
+          text: span.text,
+          style: style,
+          recognizer: recognizer,
+        ),
+      );
+    }
+    return out;
+  }
+
+  /// Builds styled compact feed-preview spans directly from a canonical
+  /// [RichTextDocument], eliminating raw Markdown delimiters (`##`, `>`, etc.).
+  static List<InlineSpan> buildDocumentPreviewSpans({
+    required RichTextDocument doc,
+    required TextStyle baseStyle,
+    required bool isDark,
+    required List<TapGestureRecognizer> recognizersOut,
+  }) {
+    if (doc.blocks.isEmpty) return const [];
+    final out = <InlineSpan>[];
+    final primaryColor =
+        isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight;
+    final accent = AppColors.accent(isDark);
+    final codeSurface = AppColors.inputSurface(isDark);
+    final baseFontSize = baseStyle.fontSize ?? 14.5;
+
+    bool hasEmittedBlock = false;
+    void appendSeparatorIfNeeded() {
+      if (hasEmittedBlock) {
+        out.add(TextSpan(text: '\n\n', style: baseStyle));
+      }
+    }
+
+    for (final block in doc.blocks) {
+      switch (block.type) {
+        case RichBlockType.heading2:
+          final h2Style = baseStyle.copyWith(
+            fontSize: baseFontSize + 2,
+            fontWeight: FontWeight.w800,
+            color: primaryColor,
+          );
+          final spans = buildDocumentInlineSpans(
+            spans: block.spans,
+            baseStyle: h2Style,
+            isDark: isDark,
+            recognizersOut: recognizersOut,
+            useCodePillWidget: false,
+          );
+          if (spans.isNotEmpty) {
+            appendSeparatorIfNeeded();
+            out.addAll(spans);
+            hasEmittedBlock = true;
+          }
+        case RichBlockType.heading3:
+          final h3Style = baseStyle.copyWith(
+            fontSize: baseFontSize + 1,
+            fontWeight: FontWeight.w700,
+            color: primaryColor,
+          );
+          final spans = buildDocumentInlineSpans(
+            spans: block.spans,
+            baseStyle: h3Style,
+            isDark: isDark,
+            recognizersOut: recognizersOut,
+            useCodePillWidget: false,
+          );
+          if (spans.isNotEmpty) {
+            appendSeparatorIfNeeded();
+            out.addAll(spans);
+            hasEmittedBlock = true;
+          }
+        case RichBlockType.blockquote:
+          final quoteStyle = baseStyle.copyWith(
+            fontStyle: FontStyle.italic,
+            color: isDark
+                ? AppColors.textPrimaryDark
+                : AppColors.textSecondaryLight,
+          );
+          final spans = buildDocumentInlineSpans(
+            spans: block.spans,
+            baseStyle: quoteStyle,
+            isDark: isDark,
+            recognizersOut: recognizersOut,
+            useCodePillWidget: false,
+          );
+          if (spans.isNotEmpty) {
+            appendSeparatorIfNeeded();
+            out.add(
+              TextSpan(
+                text: '│ ',
+                style: quoteStyle.copyWith(
+                  color: accent,
+                  fontStyle: FontStyle.normal,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            );
+            out.addAll(spans);
+            hasEmittedBlock = true;
+          }
+        case RichBlockType.paragraph:
+          final spans = buildDocumentInlineSpans(
+            spans: block.spans,
+            baseStyle: baseStyle,
+            isDark: isDark,
+            recognizersOut: recognizersOut,
+            useCodePillWidget: false,
+          );
+          if (spans.isNotEmpty) {
+            appendSeparatorIfNeeded();
+            out.addAll(spans);
+            hasEmittedBlock = true;
+          }
+        case RichBlockType.bulletList:
+          final itemBlocks = <List<InlineSpan>>[];
+          for (final item in block.items) {
+            final itemSpans = buildDocumentInlineSpans(
+              spans: item,
+              baseStyle: baseStyle,
+              isDark: isDark,
+              recognizersOut: recognizersOut,
+              useCodePillWidget: false,
+            );
+            if (itemSpans.isNotEmpty) itemBlocks.add(itemSpans);
+          }
+          if (itemBlocks.isNotEmpty) {
+            appendSeparatorIfNeeded();
+            for (int i = 0; i < itemBlocks.length; i++) {
+              if (i > 0) out.add(TextSpan(text: '\n', style: baseStyle));
+              out.add(
+                TextSpan(
+                  text: '• ',
+                  style: baseStyle.copyWith(
+                    color: accent,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              );
+              out.addAll(itemBlocks[i]);
+            }
+            hasEmittedBlock = true;
+          }
+        case RichBlockType.orderedList:
+          final itemBlocks = <List<InlineSpan>>[];
+          for (final item in block.items) {
+            final itemSpans = buildDocumentInlineSpans(
+              spans: item,
+              baseStyle: baseStyle,
+              isDark: isDark,
+              recognizersOut: recognizersOut,
+              useCodePillWidget: false,
+            );
+            if (itemSpans.isNotEmpty) itemBlocks.add(itemSpans);
+          }
+          if (itemBlocks.isNotEmpty) {
+            appendSeparatorIfNeeded();
+            for (int i = 0; i < itemBlocks.length; i++) {
+              if (i > 0) out.add(TextSpan(text: '\n', style: baseStyle));
+              out.add(
+                TextSpan(
+                  text: '${i + 1}. ',
+                  style: baseStyle.copyWith(
+                    color: accent,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              );
+              out.addAll(itemBlocks[i]);
+            }
+            hasEmittedBlock = true;
+          }
+        case RichBlockType.codeBlock:
+          if (block.code.trim().isNotEmpty) {
+            appendSeparatorIfNeeded();
+            out.add(
+              TextSpan(
+                text: block.code,
+                style: baseStyle.copyWith(
+                  fontFamily: 'monospace',
+                  fontSize: baseFontSize * 0.9,
+                  color: accent,
+                  backgroundColor: codeSurface,
+                ),
+              ),
+            );
+            hasEmittedBlock = true;
+          }
+      }
+    }
+
+    return out;
+  }
 }
 
 /// Renders rich formatted post content (Headings, Bold, Italic, Quotes, Lists,
-/// Code blocks, and Links) supporting both semantic HTML and Markdown.
+/// Code blocks, and Links) from a canonical [RichTextDocument] or raw HTML/Markdown.
 class AppRichContentView extends StatefulWidget {
   final String content;
+  final RichTextDocument? contentDoc;
   final bool isDark;
   final TextStyle? baseStyle;
 
   const AppRichContentView({
     super.key,
     required this.content,
+    this.contentDoc,
     required this.isDark,
     this.baseStyle,
   });
@@ -223,11 +522,8 @@ class AppRichContentView extends StatefulWidget {
 }
 
 class _AppRichContentViewState extends State<AppRichContentView> {
-  static final RegExp _orderedListPrefixRegex = RegExp(r'^\d+\.\s+');
-  static final RegExp _listStripPrefixRegex = RegExp(r'^(?:[•\-]|(?:\d+\.))\s+');
-
   late String _trimmedRaw;
-  late List<_RichBlock> _blocks;
+  late List<RichTextBlock> _blocks;
   final List<TapGestureRecognizer> _recognizers = [];
   bool? _cachedIsDark;
   TextStyle? _cachedBaseStyle;
@@ -242,7 +538,8 @@ class _AppRichContentViewState extends State<AppRichContentView> {
   @override
   void didUpdateWidget(covariant AppRichContentView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.content != oldWidget.content) {
+    if (widget.content != oldWidget.content ||
+        widget.contentDoc != oldWidget.contentDoc) {
       _recomputeBlocks();
     } else if (widget.isDark != oldWidget.isDark ||
         widget.baseStyle != oldWidget.baseStyle) {
@@ -273,17 +570,20 @@ class _AppRichContentViewState extends State<AppRichContentView> {
   void _recomputeBlocks() {
     _invalidateRenderedCache();
     _trimmedRaw = widget.content.trim();
+    if (widget.contentDoc != null) {
+      _blocks = widget.contentDoc!.blocks;
+      return;
+    }
     if (_trimmedRaw.isEmpty) {
       _blocks = const [];
       return;
     }
-    final markdown = ContentUtils.htmlToMarkdown(_trimmedRaw);
-    _blocks = _parseBlocks(markdown);
+    _blocks = RichTextDocument.fromHtml(_trimmedRaw).blocks;
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_trimmedRaw.isEmpty || _blocks.isEmpty) {
+    if ((widget.contentDoc == null && _trimmedRaw.isEmpty) || _blocks.isEmpty) {
       return const SizedBox.shrink();
     }
 
@@ -304,7 +604,12 @@ class _AppRichContentViewState extends State<AppRichContentView> {
       _cachedBaseStyle = defaultStyle;
       _cachedBlockWidgets = _blocks
           .map((block) => _renderBlock(block, defaultStyle))
+          .whereType<Widget>()
           .toList(growable: false);
+    }
+
+    if (_cachedBlockWidgets!.isEmpty) {
+      return const SizedBox.shrink();
     }
 
     return SelectionArea(
@@ -316,172 +621,56 @@ class _AppRichContentViewState extends State<AppRichContentView> {
     );
   }
 
-  List<_RichBlock> _parseBlocks(String md) {
-    final lines = md.split('\n');
-    final blocks = <_RichBlock>[];
-
-    List<String> listBuffer = [];
-    bool listOrdered = false;
-    List<String> quoteBuffer = [];
-    List<String> codeBuffer = [];
-    bool inCodeBlock = false;
-
-    void flushList() {
-      if (listBuffer.isNotEmpty) {
-        blocks.add(
-          _RichBlock(
-            type: listOrdered ? _BlockType.orderedList : _BlockType.list,
-            lineTokens: listBuffer
-                .map(RichInlineTextHelper.tokenizeInline)
-                .toList(growable: false),
-          ),
-        );
-        listBuffer.clear();
-      }
-    }
-
-    void flushQuote() {
-      if (quoteBuffer.isNotEmpty) {
-        blocks.add(
-          _RichBlock(
-            type: _BlockType.quote,
-            tokens: RichInlineTextHelper.tokenizeInline(quoteBuffer.join('\n')),
-          ),
-        );
-        quoteBuffer.clear();
-      }
-    }
-
-    void flushCode() {
-      if (codeBuffer.isNotEmpty) {
-        blocks.add(
-          _RichBlock(
-            type: _BlockType.code,
-            text: codeBuffer.join('\n'),
-          ),
-        );
-        codeBuffer.clear();
-      }
-    }
-
-    for (int i = 0; i < lines.length; i++) {
-      final line = lines[i];
-      final trimmed = line.trim();
-
-      if (trimmed.startsWith('```')) {
-        if (inCodeBlock) {
-          flushCode();
-          inCodeBlock = false;
-        } else {
-          flushList();
-          flushQuote();
-          inCodeBlock = true;
-        }
-        continue;
-      }
-
-      if (inCodeBlock) {
-        codeBuffer.add(line);
-        continue;
-      }
-
-      if (trimmed.startsWith('## ')) {
-        flushList();
-        flushQuote();
-        blocks.add(
-          _RichBlock(
-            type: _BlockType.h2,
-            tokens: RichInlineTextHelper.tokenizeInline(
-              trimmed.substring(3).trim(),
-            ),
-          ),
-        );
-      } else if (trimmed.startsWith('### ')) {
-        flushList();
-        flushQuote();
-        blocks.add(
-          _RichBlock(
-            type: _BlockType.h3,
-            tokens: RichInlineTextHelper.tokenizeInline(
-              trimmed.substring(4).trim(),
-            ),
-          ),
-        );
-      } else if (trimmed.startsWith('> ') || trimmed.startsWith('>')) {
-        flushList();
-        final text =
-            trimmed.startsWith('> ') ? trimmed.substring(2) : trimmed.substring(1);
-        quoteBuffer.add(text.trim());
-      } else if (trimmed.startsWith('• ') || trimmed.startsWith('- ')) {
-        flushQuote();
-        if (listBuffer.isNotEmpty && listOrdered) flushList();
-        listOrdered = false;
-        final itemText = trimmed.replaceFirst(_listStripPrefixRegex, '');
-        listBuffer.add(itemText.trim());
-      } else if (_orderedListPrefixRegex.hasMatch(trimmed)) {
-        flushQuote();
-        if (listBuffer.isNotEmpty && !listOrdered) flushList();
-        listOrdered = true;
-        final itemText = trimmed.replaceFirst(_listStripPrefixRegex, '');
-        listBuffer.add(itemText.trim());
-      } else if (trimmed.isEmpty) {
-        flushList();
-        flushQuote();
-      } else {
-        flushList();
-        flushQuote();
-        blocks.add(
-          _RichBlock(
-            type: _BlockType.paragraph,
-            tokens: RichInlineTextHelper.tokenizeInline(trimmed),
-          ),
-        );
-      }
-    }
-
-    flushList();
-    flushQuote();
-    flushCode();
-
-    return blocks;
-  }
-
-  Widget _renderBlock(_RichBlock block, TextStyle baseStyle) {
+  Widget? _renderBlock(RichTextBlock block, TextStyle baseStyle) {
     switch (block.type) {
-      case _BlockType.h2:
+      case RichBlockType.heading2:
+        final headingStyle = TextStyle(
+          fontSize: 18.5,
+          fontWeight: FontWeight.w800,
+          height: 1.35,
+          letterSpacing: -0.3,
+          color: widget.isDark
+              ? AppColors.textPrimaryDark
+              : AppColors.textPrimaryLight,
+        );
+        final inline = _buildInlineSpans(block.spans, headingStyle);
+        if (inline.isEmpty) return null;
         return Padding(
           padding: const EdgeInsets.only(top: 18, bottom: 8),
           child: Text.rich(
-            TextSpan(children: _buildInlineSpans(block.tokens, baseStyle)),
-            style: TextStyle(
-              fontSize: 18.5,
-              fontWeight: FontWeight.w800,
-              height: 1.35,
-              letterSpacing: -0.3,
-              color: widget.isDark
-                  ? AppColors.textPrimaryDark
-                  : AppColors.textPrimaryLight,
-            ),
+            TextSpan(children: inline, style: headingStyle),
           ),
         );
 
-      case _BlockType.h3:
+      case RichBlockType.heading3:
+        final headingStyle = TextStyle(
+          fontSize: 16.5,
+          fontWeight: FontWeight.w700,
+          height: 1.4,
+          color: widget.isDark
+              ? AppColors.textPrimaryDark
+              : AppColors.textPrimaryLight,
+        );
+        final inline = _buildInlineSpans(block.spans, headingStyle);
+        if (inline.isEmpty) return null;
         return Padding(
           padding: const EdgeInsets.only(top: 14, bottom: 6),
           child: Text.rich(
-            TextSpan(children: _buildInlineSpans(block.tokens, baseStyle)),
-            style: TextStyle(
-              fontSize: 16.5,
-              fontWeight: FontWeight.w700,
-              height: 1.4,
-              color: widget.isDark
-                  ? AppColors.textPrimaryDark
-                  : AppColors.textPrimaryLight,
-            ),
+            TextSpan(children: inline, style: headingStyle),
           ),
         );
 
-      case _BlockType.quote:
+      case RichBlockType.blockquote:
+        final quoteStyle = TextStyle(
+          fontSize: 14.5,
+          fontStyle: FontStyle.italic,
+          height: 1.55,
+          color: widget.isDark
+              ? AppColors.textPrimaryDark
+              : AppColors.textPrimaryLight,
+        );
+        final inline = _buildInlineSpans(block.spans, quoteStyle);
+        if (inline.isEmpty) return null;
         return Container(
           margin: const EdgeInsets.symmetric(vertical: 10),
           padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
@@ -501,93 +690,94 @@ class _AppRichContentViewState extends State<AppRichContentView> {
             ),
           ),
           child: Text.rich(
-            TextSpan(children: _buildInlineSpans(block.tokens, baseStyle)),
-            style: TextStyle(
-              fontSize: 14.5,
-              fontStyle: FontStyle.italic,
-              height: 1.55,
-              color: widget.isDark
-                  ? AppColors.textPrimaryDark
-                  : AppColors.textPrimaryLight,
+            TextSpan(children: inline, style: quoteStyle),
+          ),
+        );
+
+      case RichBlockType.bulletList:
+        final itemRows = <Widget>[];
+        for (final itemSpans in block.items) {
+          final inline = _buildInlineSpans(itemSpans, baseStyle);
+          if (inline.isEmpty) continue;
+          itemRows.add(
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 7, right: 10),
+                    child: Container(
+                      width: 5.5,
+                      height: 5.5,
+                      decoration: BoxDecoration(
+                        color: AppColors.accent(widget.isDark),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(children: inline, style: baseStyle),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        );
-
-      case _BlockType.list:
+          );
+        }
+        if (itemRows.isEmpty) return null;
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: block.lineTokens.map((itemTokens) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 7, right: 10),
-                      child: Container(
-                        width: 5.5,
-                        height: 5.5,
-                        decoration: BoxDecoration(
-                          color: AppColors.accent(widget.isDark),
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: Text.rich(
-                        TextSpan(
-                          children: _buildInlineSpans(itemTokens, baseStyle),
-                        ),
-                        style: baseStyle,
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }).toList(growable: false),
+            children: itemRows,
           ),
         );
 
-      case _BlockType.orderedList:
+      case RichBlockType.orderedList:
+        final itemRows = <Widget>[];
+        int index = 1;
+        for (final itemSpans in block.items) {
+          final inline = _buildInlineSpans(itemSpans, baseStyle);
+          if (inline.isEmpty) continue;
+          itemRows.add(
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 24,
+                    child: Text(
+                      '${index++}.',
+                      style: baseStyle.copyWith(
+                        color: AppColors.accent(widget.isDark),
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(children: inline, style: baseStyle),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+        if (itemRows.isEmpty) return null;
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: List.generate(block.lineTokens.length, (idx) {
-              final itemTokens = block.lineTokens[idx];
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: 24,
-                      child: Text(
-                        '${idx + 1}.',
-                        style: baseStyle.copyWith(
-                          color: AppColors.accent(widget.isDark),
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: Text.rich(
-                        TextSpan(
-                          children: _buildInlineSpans(itemTokens, baseStyle),
-                        ),
-                        style: baseStyle,
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }),
+            children: itemRows,
           ),
         );
 
-      case _BlockType.code:
+      case RichBlockType.codeBlock:
+        if (block.code.trim().isEmpty) return null;
         return Container(
           width: double.infinity,
           margin: const EdgeInsets.symmetric(vertical: 10),
@@ -601,7 +791,7 @@ class _AppRichContentViewState extends State<AppRichContentView> {
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Text(
-              block.text ?? '',
+              block.code,
               style: TextStyle(
                 fontFamily: 'monospace',
                 fontSize: 13,
@@ -614,38 +804,29 @@ class _AppRichContentViewState extends State<AppRichContentView> {
           ),
         );
 
-      case _BlockType.paragraph:
+      case RichBlockType.paragraph:
+        final inline = _buildInlineSpans(block.spans, baseStyle);
+        if (inline.isEmpty) return null;
         return Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: Text.rich(
-            TextSpan(children: _buildInlineSpans(block.tokens, baseStyle)),
-            style: baseStyle,
+            TextSpan(children: inline, style: baseStyle),
           ),
         );
     }
   }
 
   List<InlineSpan> _buildInlineSpans(
-    List<RichInlineToken> tokens,
+    List<RichTextSpan> spans,
     TextStyle baseStyle,
   ) {
-    return RichInlineTextHelper.buildInlineSpans(
-      tokens: tokens,
+    return RichInlineTextHelper.buildDocumentInlineSpans(
+      spans: spans,
       baseStyle: baseStyle,
       isDark: widget.isDark,
       recognizersOut: _recognizers,
     );
   }
-}
-
-enum _BlockType {
-  h2,
-  h3,
-  paragraph,
-  quote,
-  list,
-  orderedList,
-  code,
 }
 
 enum RichInlineKind {
@@ -671,18 +852,4 @@ class RichInlineToken {
   const RichInlineToken.strike(String text) : this._(RichInlineKind.strike, text);
   const RichInlineToken.link(String title, String url)
       : this._(RichInlineKind.link, title, url);
-}
-
-class _RichBlock {
-  final _BlockType type;
-  final String? text;
-  final List<RichInlineToken> tokens;
-  final List<List<RichInlineToken>> lineTokens;
-
-  _RichBlock({
-    required this.type,
-    this.text,
-    this.tokens = const [],
-    this.lineTokens = const [],
-  });
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../../../core/rich_text/rich_text_document.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/formatters.dart';
@@ -39,10 +40,12 @@ class PostCard extends StatefulWidget {
 
 class _PostCardState extends State<PostCard> {
   String? _cachedContent;
+  RichTextDocument? _cachedContentDoc;
   List<String>? _cachedTags;
   int _cachedTagItemsLen = -1;
   String? _cachedTopic;
   String? _cachedStage;
+  RichTextDocument? _resolvedDoc;
   late String _cleanContent;
   late List<String> _fallbackTags;
 
@@ -51,9 +54,17 @@ class _PostCardState extends State<PostCard> {
       widget.post.author.handle == widget.authController.currentUser.handle;
 
   void _syncDerivedText(Post resolved) {
-    if (_cachedContent != resolved.content) {
+    if (_cachedContent != resolved.content ||
+        !identical(_cachedContentDoc, resolved.contentDoc)) {
       _cachedContent = resolved.content;
-      _cleanContent = ContentUtils.stripHtml(resolved.content);
+      _cachedContentDoc = resolved.contentDoc;
+      final doc = resolved.contentDoc ??
+          RichTextDocument.fromHtml(resolved.content);
+      _resolvedDoc = doc;
+      final plain = doc.toPlainText();
+      _cleanContent = plain.isNotEmpty
+          ? plain
+          : ContentUtils.stripHtml(resolved.content);
       _cachedTopic = null; // Force fallback tag check if content changed.
     }
     if (resolved.tagItems.isNotEmpty) {
@@ -126,6 +137,7 @@ class _PostCardState extends State<PostCard> {
                   ),
                 _ExpandablePostBody(
                   rawContent: resolved.content,
+                  contentDoc: _resolvedDoc,
                   cleanContent: cleanContent,
                   isDark: isDark,
                 ),
@@ -195,11 +207,13 @@ class _PostCardState extends State<PostCard> {
 /// text widget without touching PostAuthorHeader, PostMediaSection, or actions.
 class _ExpandablePostBody extends StatefulWidget {
   final String rawContent;
+  final RichTextDocument? contentDoc;
   final String cleanContent;
   final bool isDark;
 
   const _ExpandablePostBody({
     required this.rawContent,
+    this.contentDoc,
     required this.cleanContent,
     required this.isDark,
   });
@@ -212,6 +226,7 @@ class _ExpandablePostBodyState extends State<_ExpandablePostBody> {
   bool _isExpanded = false;
   final List<TapGestureRecognizer> _recognizers = [];
   String? _cachedRaw;
+  RichTextDocument? _cachedDoc;
   bool? _cachedDark;
   List<InlineSpan>? _cachedSpans;
 
@@ -232,6 +247,7 @@ class _ExpandablePostBodyState extends State<_ExpandablePostBody> {
   void didUpdateWidget(covariant _ExpandablePostBody oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.rawContent != widget.rawContent ||
+        !identical(oldWidget.contentDoc, widget.contentDoc) ||
         oldWidget.cleanContent != widget.cleanContent) {
       _isExpanded = false;
       _cachedSpans = null;
@@ -243,25 +259,27 @@ class _ExpandablePostBodyState extends State<_ExpandablePostBody> {
   List<InlineSpan> _resolveSpans(TextStyle baseStyle) {
     if (_cachedSpans != null &&
         _cachedRaw == widget.rawContent &&
+        identical(_cachedDoc, widget.contentDoc) &&
         _cachedDark == widget.isDark) {
       return _cachedSpans!;
     }
     _disposeRecognizers();
     _cachedRaw = widget.rawContent;
+    _cachedDoc = widget.contentDoc;
     _cachedDark = widget.isDark;
 
-    final previewMd =
-        RichInlineTextHelper.toCompactMarkdownPreview(widget.rawContent);
-    final tokens = RichInlineTextHelper.tokenizeInline(
-      previewMd.isNotEmpty ? previewMd : widget.cleanContent,
-    );
-    _cachedSpans = RichInlineTextHelper.buildInlineSpans(
-      tokens: tokens,
+    final doc = widget.contentDoc ?? RichTextDocument.fromHtml(widget.rawContent);
+    final spans = RichInlineTextHelper.buildDocumentPreviewSpans(
+      doc: doc,
       baseStyle: baseStyle,
       isDark: widget.isDark,
       recognizersOut: _recognizers,
-      useCodePillWidget: false,
     );
+    _cachedSpans = spans.isNotEmpty
+        ? spans
+        : (widget.cleanContent.isNotEmpty
+            ? <InlineSpan>[TextSpan(text: widget.cleanContent, style: baseStyle)]
+            : const <InlineSpan>[]);
     return _cachedSpans!;
   }
 
