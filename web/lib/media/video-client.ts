@@ -43,16 +43,98 @@ export function formatVideoDuration(durationSeconds: number | null | undefined):
   return `${mins}:${secs.toString().padStart(2, "0")}`;
 }
 
+function scanMp4BufferDuration(view: DataView): number | null {
+  const MAX_DEPTH = 12;
+  let scannedBoxes = 0;
+
+  const scanBox = (start: number, end: number, depth: number): number | null => {
+    if (depth > MAX_DEPTH || scannedBoxes >= 4000) return null;
+    let offset = start;
+    while (offset + 8 <= end) {
+      if (++scannedBoxes > 4000) return null;
+      let size = view.getUint32(offset, false);
+      const type = String.fromCharCode(
+        view.getUint8(offset + 4),
+        view.getUint8(offset + 5),
+        view.getUint8(offset + 6),
+        view.getUint8(offset + 7)
+      );
+      let headerSize = 8;
+
+      if (size === 1) {
+        if (offset + 16 > end) break;
+        const hi = view.getUint32(offset + 8, false);
+        const lo = view.getUint32(offset + 12, false);
+        size = hi * 0x100000000 + lo;
+        headerSize = 16;
+      } else if (size === 0) {
+        size = end - offset;
+      }
+
+      if (size < headerSize || offset + size > end) break;
+
+      if (type === "moov" || type === "trak" || type === "mdia") {
+        const nested = scanBox(offset + headerSize, offset + size, depth + 1);
+        if (nested !== null) return nested;
+      } else if (type === "mvhd") {
+        const payload = offset + headerSize;
+        if (payload + 20 > offset + size) return null;
+        const version = view.getUint8(payload);
+        if (version === 0 && payload + 20 <= end) {
+          const timescale = view.getUint32(payload + 12, false);
+          const duration = view.getUint32(payload + 16, false);
+          if (timescale > 0 && duration > 0) {
+            return Math.max(1, Math.round(duration / timescale));
+          }
+        } else if (version === 1 && payload + 32 <= end) {
+          const timescale = view.getUint32(payload + 20, false);
+          const hi = view.getUint32(payload + 24, false);
+          const lo = view.getUint32(payload + 28, false);
+          const duration = hi * 0x100000000 + lo;
+          if (timescale > 0 && duration > 0) {
+            return Math.max(1, Math.round(duration / timescale));
+          }
+        }
+        return null;
+      }
+      offset += size;
+    }
+    return null;
+  };
+
+  return scanBox(0, view.byteLength, 0);
+}
+
+async function probeMp4ContainerDuration(file: File): Promise<number | null> {
+  try {
+    const SLICE_BYTES = 2 * 1024 * 1024;
+    const headBuf = await file.slice(0, Math.min(file.size, SLICE_BYTES)).arrayBuffer();
+    const headDuration = scanMp4BufferDuration(new DataView(headBuf));
+    if (headDuration && headDuration > 0) return headDuration;
+
+    if (file.size > SLICE_BYTES) {
+      const tailStart = Math.max(0, file.size - SLICE_BYTES);
+      const tailBuf = await file.slice(tailStart, file.size).arrayBuffer();
+      const tailDuration = scanMp4BufferDuration(new DataView(tailBuf));
+      if (tailDuration && tailDuration > 0) return tailDuration;
+    }
+  } catch {
+    // Ignore non-MP4 files
+  }
+  return null;
+}
+
 /**
  * Extracts integer duration in seconds from a local File using an in-memory
- * HTML5 `<video preload="metadata">` element without uploading first.
+ * HTML5 `<video preload="metadata">` element, falling back to binary MP4 `mvhd`
+ * inspection so unsupported browser codecs still report accurate durations.
  */
-export function probeLocalVideoDuration(file: File): Promise<number | null> {
+export async function probeLocalVideoDuration(file: File): Promise<number | null> {
   if (typeof document === "undefined" || typeof URL === "undefined") {
-    return Promise.resolve(null);
+    return probeMp4ContainerDuration(file);
   }
 
-  return new Promise((resolve) => {
+  const html5Duration = await new Promise<number | null>((resolve) => {
     const objectUrl = URL.createObjectURL(file);
     const video = document.createElement("video");
     video.preload = "metadata";
@@ -93,4 +175,10 @@ export function probeLocalVideoDuration(file: File): Promise<number | null> {
     video.onerror = () => finish(null);
     video.src = objectUrl;
   });
+
+  if (html5Duration && html5Duration > 0) {
+    return html5Duration;
+  }
+
+  return probeMp4ContainerDuration(file);
 }

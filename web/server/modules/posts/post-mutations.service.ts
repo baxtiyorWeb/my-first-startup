@@ -2,7 +2,10 @@ import { eq, and, desc, isNull, sql } from "drizzle-orm";
 import { db } from "@/server/db";
 import { posts, users, postViews, slugRedirects, media } from "@/server/db/schema";
 import { AppError } from "@/server/common/errors";
-import { isShortVideoDuration } from "@/server/common/video-metadata";
+import {
+  fetchBunnyVideoDurationSeconds,
+  isShortVideoDuration,
+} from "@/server/common/video-metadata";
 import { sanitizeRichContent, stripHtmlToPlainText } from "@/server/common/sanitizer";
 import {
   htmlToDocument,
@@ -32,7 +35,12 @@ import {
 } from "./post.types";
 import { getPostById } from "./post-feed.service";
 
-async function resolveVideoDuration(videoUrl: string | null, initial: number | null) {
+async function resolveVideoDuration(
+  videoUrl: string | null,
+  bunnyVideoId: string | null,
+  initial: number | null
+): Promise<number | null> {
+  if (initial && initial > 0) return initial;
   if (!videoUrl) return initial;
   try {
     const [mediaRecord] = await db
@@ -44,7 +52,23 @@ async function resolveVideoDuration(videoUrl: string | null, initial: number | n
       return mediaRecord.durationSeconds;
     }
   } catch {
-    // Ignore lookup failure so post creation never fails
+    // Ignore DB lookup failure so post creation never fails
+  }
+
+  const remoteDuration = await fetchBunnyVideoDurationSeconds(
+    videoUrl,
+    bunnyVideoId
+  );
+  if (remoteDuration && remoteDuration > 0) {
+    try {
+      await db
+        .update(media)
+        .set({ durationSeconds: remoteDuration })
+        .where(eq(media.url, videoUrl));
+    } catch {
+      // Non-blocking sync
+    }
+    return remoteDuration;
   }
   return initial;
 }
@@ -94,7 +118,11 @@ export async function createPost(
 
   const slugSource = input.slug?.trim() || norm.sanitizedTitle || plainText.slice(0, 64) || "post";
   const uniqueSlug = await resolveUniqueSlug(slugSource);
-  const resolvedDurationSeconds = await resolveVideoDuration(norm.videoUrl, norm.videoDurationSeconds);
+  const resolvedDurationSeconds = await resolveVideoDuration(
+    norm.videoUrl,
+    norm.bunnyVideoId,
+    norm.videoDurationSeconds
+  );
   const isShort = Boolean(norm.videoUrl) && isShortVideoDuration(resolvedDurationSeconds);
 
   const inlineTags = (plainText.match(/#[a-zA-Z0-9_\u0400-\u04FF\u0100-\u024F'ʻʼ]+/g) ?? [])

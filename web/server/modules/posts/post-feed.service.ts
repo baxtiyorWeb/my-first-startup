@@ -7,12 +7,14 @@ import {
   bookmarks,
   follows,
   userBlocks,
+  media,
 } from "@/server/db/schema";
 import { AppError } from "@/server/common/errors";
-import { feedCache } from "@/server/common/server-cache";
+import { feedCache, invalidateFeedCaches } from "@/server/common/server-cache";
 import {
   SHORTS_MAX_DURATION_SECONDS,
   SHORTS_MIN_DURATION_SECONDS,
+  fetchBunnyVideoDurationSeconds,
 } from "@/server/common/video-metadata";
 import {
   buildActivePostTagFilterCondition,
@@ -271,6 +273,66 @@ export async function getFeed(
 }
 
 /**
+ * Self-heals published video posts whose `video_duration_seconds` remained NULL
+ * (e.g. Bunny Stream was still transcoding when `/api/upload/complete` finished).
+ */
+async function backfillPendingVideoDurations(): Promise<void> {
+  const cooldownKey = "shorts:duration_backfill_cooldown";
+  if (feedCache.get(cooldownKey)) return;
+  feedCache.set(cooldownKey, true, 20_000);
+
+  try {
+    const pending = await db
+      .select({
+        id: posts.id,
+        videoUrl: posts.videoUrl,
+        bunnyVideoId: posts.bunnyVideoId,
+      })
+      .from(posts)
+      .where(
+        and(
+          isNull(posts.deletedAt),
+          eq(posts.status, "published"),
+          sql`${posts.videoUrl} IS NOT NULL AND (${posts.videoDurationSeconds} IS NULL OR ${posts.videoDurationSeconds} <= 0)`
+        )
+      )
+      .orderBy(desc(posts.createdAt))
+      .limit(8);
+
+    if (pending.length === 0) return;
+
+    let updatedAny = false;
+    await Promise.all(
+      pending.map(async (row) => {
+        if (!row.videoUrl) return;
+        const resolved = await fetchBunnyVideoDurationSeconds(
+          row.videoUrl,
+          row.bunnyVideoId
+        );
+        if (!resolved || resolved <= 0) return;
+        updatedAny = true;
+        await db
+          .update(posts)
+          .set({ videoDurationSeconds: resolved })
+          .where(eq(posts.id, row.id))
+          .catch(() => {});
+        await db
+          .update(media)
+          .set({ durationSeconds: resolved })
+          .where(eq(media.url, row.videoUrl))
+          .catch(() => {});
+      })
+    );
+
+    if (updatedAny) {
+      invalidateFeedCaches();
+    }
+  } catch {
+    // Non-blocking background self-heal
+  }
+}
+
+/**
  * Cursor-paginated Shorts feed (videos between 30s and 180s) with viewer-scoped cache.
  */
 export async function getShortsFeed(params: {
@@ -280,6 +342,10 @@ export async function getShortsFeed(params: {
   filter?: string;
 }): Promise<{ posts: PostResponse[]; nextCursor: string | null }> {
   try {
+    if (!params.cursor) {
+      await backfillPendingVideoDurations();
+    }
+
     const queryLimit = Math.min(Math.max(params.limit ?? 20, 1), 50);
     const safeUserId = toSafeUserId(params.currentUserId);
     const viewerScope = safeUserId ? `u:${safeUserId}` : "guest";

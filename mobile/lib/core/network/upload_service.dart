@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 import 'package:image_picker/image_picker.dart';
@@ -395,6 +396,7 @@ class UploadServiceImpl implements UploadService {
     required String folder,
     String? authToken,
   }) async {
+    final durationSeconds = await _probeMp4DurationSeconds(filePath);
     RandomAccessFile? raf;
     final directClient = http.Client();
     try {
@@ -405,6 +407,8 @@ class UploadServiceImpl implements UploadService {
           'mimeType': validated.mimeType,
           'fileSizeBytes': validated.size,
           'folder': folder,
+          if (durationSeconds != null && durationSeconds > 0)
+            'durationSeconds': durationSeconds,
         },
         authToken: authToken,
       );
@@ -503,6 +507,8 @@ class UploadServiceImpl implements UploadService {
           'mimeType': validated.mimeType,
           'fileSizeBytes': validated.size,
           'folder': presignData['folder']?.toString() ?? folder,
+          if (durationSeconds != null && durationSeconds > 0)
+            'durationSeconds': durationSeconds,
         },
         authToken: authToken,
       );
@@ -602,5 +608,100 @@ class UploadServiceImpl implements UploadService {
         'Serverga fayl yuklashda xatolik yuz berdi. Internet aloqasini tekshiring.',
       );
     }
+  }
+
+  /// Extracts integer video duration in seconds from an MP4/MOV `mvhd` atom
+  /// using bounded head/tail file slices (O(1) RAM even on multi-GB videos).
+  static Future<int?> _probeMp4DurationSeconds(String filePath) async {
+    RandomAccessFile? raf;
+    try {
+      const int sliceBytes = 2 * 1024 * 1024;
+      final file = File(filePath);
+      if (!await file.exists()) return null;
+      final totalLen = await file.length();
+      if (totalLen < 32) return null;
+
+      raf = await file.open(mode: FileMode.read);
+      final headLen = totalLen < sliceBytes ? totalLen : sliceBytes;
+      final head = await raf.read(headLen);
+      final headDur = _scanMp4BytesDuration(head);
+      if (headDur != null && headDur > 0) return headDur;
+
+      if (totalLen > sliceBytes) {
+        final tailStart = totalLen - sliceBytes;
+        await raf.setPosition(tailStart);
+        final tail = await raf.read(sliceBytes);
+        final tailDur = _scanMp4BytesDuration(tail);
+        if (tailDur != null && tailDur > 0) return tailDur;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    } finally {
+      await raf?.close();
+    }
+  }
+
+  static int? _scanMp4BytesDuration(Uint8List bytes) {
+    if (bytes.length < 32) return null;
+    final view = ByteData.sublistView(bytes);
+    const maxDepth = 12;
+    const maxBoxes = 4000;
+    var scannedBoxes = 0;
+
+    int? scanBox(int start, int end, int depth) {
+      if (depth > maxDepth || scannedBoxes >= maxBoxes) return null;
+      var offset = start;
+      while (offset + 8 <= end) {
+        if (++scannedBoxes > maxBoxes) return null;
+        var size = view.getUint32(offset, Endian.big);
+        final type = ascii.decode(
+          bytes.sublist(offset + 4, offset + 8),
+          allowInvalid: true,
+        );
+        var headerSize = 8;
+
+        if (size == 1) {
+          if (offset + 16 > end) break;
+          final hi = view.getUint32(offset + 8, Endian.big);
+          final lo = view.getUint32(offset + 12, Endian.big);
+          size = hi * 0x100000000 + lo;
+          headerSize = 16;
+        } else if (size == 0) {
+          size = end - offset;
+        }
+
+        if (size < headerSize || offset + size > end) break;
+
+        if (type == 'moov' || type == 'trak' || type == 'mdia') {
+          final nested = scanBox(offset + headerSize, offset + size, depth + 1);
+          if (nested != null) return nested;
+        } else if (type == 'mvhd') {
+          final payload = offset + headerSize;
+          if (payload + 20 > offset + size) return null;
+          final version = bytes[payload];
+          if (version == 0 && payload + 20 <= end) {
+            final timescale = view.getUint32(payload + 12, Endian.big);
+            final duration = view.getUint32(payload + 16, Endian.big);
+            if (timescale > 0 && duration > 0) {
+              return (duration / timescale).round().clamp(1, 86400);
+            }
+          } else if (version == 1 && payload + 32 <= end) {
+            final timescale = view.getUint32(payload + 20, Endian.big);
+            final hi = view.getUint32(payload + 24, Endian.big);
+            final lo = view.getUint32(payload + 28, Endian.big);
+            final duration = hi * 0x100000000 + lo;
+            if (timescale > 0 && duration > 0) {
+              return (duration / timescale).round().clamp(1, 86400);
+            }
+          }
+          return null;
+        }
+        offset += size;
+      }
+      return null;
+    }
+
+    return scanBox(0, bytes.length, 0);
   }
 }

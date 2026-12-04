@@ -133,3 +133,98 @@ export function extractVideoDurationSeconds(buffer: Buffer, mimeType: string): n
   }
   return null;
 }
+
+const UUID_PATTERN = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/;
+
+export function extractBunnyVideoIdFromUrl(videoUrl: string | null | undefined): {
+  videoId: string | null;
+  libraryId: string | null;
+} {
+  if (!videoUrl) return { videoId: null, libraryId: null };
+  try {
+    const parsed = new URL(videoUrl);
+    const lib = parsed.searchParams.get("lib")?.trim() || null;
+    const match = parsed.pathname.match(UUID_PATTERN);
+    if (match) {
+      return { videoId: match[0], libraryId: lib };
+    }
+  } catch {
+    // Ignore non-URL strings
+  }
+  return { videoId: null, libraryId: null };
+}
+
+/**
+ * Resolves exact video duration in seconds from Bunny Stream API (`length`),
+ * falling back to summing `#EXTINF:` segments in the Bunny HLS variant manifest.
+ */
+export async function fetchBunnyVideoDurationSeconds(
+  videoUrl: string | null | undefined,
+  explicitBunnyVideoId?: string | null
+): Promise<number | null> {
+  const extracted = extractBunnyVideoIdFromUrl(videoUrl);
+  const videoId = explicitBunnyVideoId?.trim() || extracted.videoId;
+  const libraryId =
+    extracted.libraryId || (process.env.BUNNY_VIDEO_LIBRARY_ID || "").trim();
+  const apiKey = (process.env.BUNNY_VIDEO_API_KEY || "").trim();
+
+  if (videoId && libraryId && apiKey && apiKey !== "[SENSITIVE]") {
+    try {
+      const infoRes = await fetch(
+        `https://video.bunnycdn.com/library/${encodeURIComponent(libraryId)}/videos/${encodeURIComponent(videoId)}`,
+        {
+          headers: { AccessKey: apiKey, Accept: "application/json" },
+          signal: AbortSignal.timeout(5_000),
+        }
+      );
+      if (infoRes.ok) {
+        const info = (await infoRes.json().catch(() => ({}))) as { length?: number };
+        if (typeof info.length === "number" && Number.isFinite(info.length) && info.length > 0) {
+          return Math.max(1, Math.round(info.length));
+        }
+      }
+    } catch {
+      // Fall back to HLS manifest probe below
+    }
+  }
+
+  if (!videoUrl || !videoUrl.includes(".m3u8")) return null;
+  try {
+    const parsed = new URL(videoUrl);
+    if (!parsed.hostname.endsWith(".b-cdn.net")) return null;
+    const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://www.geters.uz").trim();
+    const masterRes = await fetch(parsed.toString(), {
+      headers: { Referer: `${siteUrl.replace(/\/$/, "")}/` },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!masterRes.ok) return null;
+    const masterText = await masterRes.text();
+    const variantLine = masterText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l && !l.startsWith("#") && l.includes(".m3u8"));
+    const targetText = variantLine
+      ? await (async () => {
+          const variantUrl = new URL(variantLine, parsed.toString()).toString();
+          const vRes = await fetch(variantUrl, {
+            headers: { Referer: `${siteUrl.replace(/\/$/, "")}/` },
+            signal: AbortSignal.timeout(5_000),
+          });
+          return vRes.ok ? vRes.text() : "";
+        })()
+      : masterText;
+
+    let total = 0;
+    for (const line of targetText.split(/\r?\n/)) {
+      const m = /^#EXTINF:([\d.]+)/.exec(line.trim());
+      if (m) total += Number(m[1]);
+    }
+    if (Number.isFinite(total) && total > 0) {
+      return Math.max(1, Math.round(total));
+    }
+  } catch {
+    // Non-blocking fallback
+  }
+
+  return null;
+}
