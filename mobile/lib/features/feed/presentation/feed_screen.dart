@@ -259,29 +259,7 @@ class _FeedScreenState extends State<FeedScreen> {
             parent: BouncingScrollPhysics(),
           ),
           slivers: [
-            // 1. Offline sync status banner (rebuilds only when queue count changes)
-            SliverToBoxAdapter(
-              child: ValueListenableBuilder<int>(
-                valueListenable: widget
-                    .feedController
-                    .actionController
-                    .pendingSyncCountListenable,
-                builder: (context, pendingSync, _) {
-                  if (pendingSync <= 0) return const SizedBox.shrink();
-                  return _PendingSyncBanner(
-                    count: pendingSync,
-                    isDark: isDark,
-                    onRetryTap: () => widget
-                        .feedController
-                        .actionController
-                        .syncEngine
-                        .syncNow(ignoreBackoff: true),
-                  );
-                },
-              ),
-            ),
-
-            // 2. Trending topics strip — vaqtincha izohga olingan (keyinroq yangi UI/UX bilan qaytariladi)
+            // 1. Trending topics strip — vaqtincha izohga olingan (keyinroq yangi UI/UX bilan qaytariladi)
             // SliverToBoxAdapter(
             //   child: RepaintBoundary(
             //     child: ListenableBuilder(
@@ -511,72 +489,6 @@ class _FeedScreenState extends State<FeedScreen> {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PendingSyncBanner extends StatelessWidget {
-  final int count;
-  final bool isDark;
-  final VoidCallback onRetryTap;
-
-  const _PendingSyncBanner({
-    required this.count,
-    required this.isDark,
-    required this.onRetryTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final accent = AppColors.accent(isDark);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      child: Material(
-        color: AppColors.accentSurface(isDark),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(
-            children: [
-              Icon(
-                Icons.cloud_sync_outlined,
-                size: 16,
-                color: accent,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '$count ta amal sinxronizatsiyani kutmoqda',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: accent,
-                  ),
-                ),
-              ),
-              InkWell(
-                onTap: onRetryTap,
-                borderRadius: BorderRadius.circular(6),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                  child: Text(
-                    'Sinxronlash',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: accent,
-                      decoration: TextDecoration.underline,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
         ),
       ),
     );

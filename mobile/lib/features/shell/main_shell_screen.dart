@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/navigation/deep_link_router.dart';
+import '../../core/services/app_update_service.dart';
 import '../../core/theme/theme_controller.dart';
+import '../../core/widgets/app_update_dialog.dart';
 import '../../core/widgets/app_video_player.dart';
 import '../auth/data/auth_controller.dart';
 import '../calls/data/calls_controller.dart';
@@ -92,6 +94,8 @@ class _MainShellScreenState extends State<MainShellScreen>
   ).animate(_tabTransitionCurve);
   int _currentIndex = 0;
   bool _isPushingRoute = false;
+  bool _hasCheckedUpdate = false;
+  Timer? _updateCheckTimer;
 
   @override
   void initState() {
@@ -103,6 +107,29 @@ class _MainShellScreenState extends State<MainShellScreen>
         if (mounted) _consumePendingDeepLink();
       });
     }
+    _updateCheckTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) {
+        unawaited(_checkForAppUpdate());
+      }
+    });
+  }
+
+  Future<void> _checkForAppUpdate() async {
+    if (_hasCheckedUpdate || !mounted) return;
+    _hasCheckedUpdate = true;
+    final decision = await AppUpdateService.checkForUpdate(
+      widget.authController.apiClient,
+    );
+    if (!mounted || decision == null) return;
+    await AppUpdateDialog.show(
+      context,
+      decision: decision,
+      onDismiss: () {
+        unawaited(
+          AppUpdateService.dismissBuild(decision.release.latestBuildNumber),
+        );
+      },
+    );
   }
 
   @override
@@ -148,6 +175,7 @@ class _MainShellScreenState extends State<MainShellScreen>
 
   @override
   void dispose() {
+    _updateCheckTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     widget.pendingDeepLink?.removeListener(_consumePendingDeepLink);
     _tabTransitionCurve.dispose();
