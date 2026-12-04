@@ -11,6 +11,10 @@ import {
 import { AppError } from "@/server/common/errors";
 import { feedCache } from "@/server/common/server-cache";
 import {
+  SHORTS_MAX_DURATION_SECONDS,
+  SHORTS_MIN_DURATION_SECONDS,
+} from "@/server/common/video-metadata";
+import {
   buildActivePostTagFilterCondition,
   loadActiveTagsForPosts,
 } from "@/server/modules/tags/tags.service";
@@ -267,7 +271,7 @@ export async function getFeed(
 }
 
 /**
- * Cursor-paginated Shorts feed (videos <= 60s) with viewer-scoped cache.
+ * Cursor-paginated Shorts feed (videos between 30s and 180s) with viewer-scoped cache.
  */
 export async function getShortsFeed(params: {
   cursor?: string;
@@ -290,7 +294,7 @@ export async function getShortsFeed(params: {
     const conditions = [
       isNull(posts.deletedAt),
       eq(posts.status, "published"),
-      sql`${posts.videoUrl} IS NOT NULL AND ${posts.videoDurationSeconds} IS NOT NULL AND ${posts.videoDurationSeconds} > 0 AND ${posts.videoDurationSeconds} <= 60`,
+      sql`${posts.videoUrl} IS NOT NULL AND ${posts.videoDurationSeconds} IS NOT NULL AND ${posts.videoDurationSeconds} >= ${SHORTS_MIN_DURATION_SECONDS} AND ${posts.videoDurationSeconds} <= ${SHORTS_MAX_DURATION_SECONDS}`,
     ];
 
     const cursorDate = parseCursorDate(params.cursor);

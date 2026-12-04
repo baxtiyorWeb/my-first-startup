@@ -21,6 +21,8 @@ import {
   Eraser,
   Globe,
   ImageIcon,
+  Film,
+  Video as VideoIcon,
   X,
   Loader2,
   Sparkles,
@@ -37,6 +39,9 @@ import {
 } from "@/lib/rich-text/document";
 import { useI18n } from "@/lib/i18n/context";
 import { compressContentImage } from "@/lib/image-compressor";
+import { ACCEPTED_VIDEO_ACCEPT } from "@/lib/media/video-client";
+import { useVideoAttachment } from "@/components/feed/use-video-attachment";
+import { VideoAttachmentPreview } from "@/components/feed/video-attachment-preview";
 import { generateSeoSlug, CONTENT_CATEGORIES } from "@/lib/seo/slugify";
 import type { ContentKind } from "@/types/social";
 
@@ -55,9 +60,15 @@ function StudioEditorWorkspace() {
   const { t, localePath } = useI18n();
   const editorRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
+  const video = useVideoAttachment("videos");
+  const hydrateVideo = video.hydrateVideo;
 
   const initialKind: ContentKind =
-    kindParam === "news" || kindParam === "article" || kindParam === "thought"
+    kindParam === "news" ||
+    kindParam === "article" ||
+    kindParam === "thought" ||
+    kindParam === "video"
       ? kindParam
       : "article";
   const [contentKind, setContentKind] = useState<ContentKind>(initialKind);
@@ -133,6 +144,7 @@ function StudioEditorWorkspace() {
         setCoverImageAlt(post.coverImageAlt || "");
         setStatus(post.status === "draft" ? "draft" : "published");
         setMediaUrls(post.mediaUrls || []);
+        hydrateVideo(post.videoUrl, post.videoDurationSeconds);
         const canonicalHtml = post.contentDoc
           ? renderDocumentToHtml(post.contentDoc)
           : renderDocumentToHtml(htmlToDocument(post.content || ""));
@@ -143,7 +155,7 @@ function StudioEditorWorkspace() {
       })
       .catch(() => toast.error("Tahrirlanadigan material topilmadi"))
       .finally(() => setIsLoadingEdit(false));
-  }, [editId]);
+  }, [editId, hydrateVideo]);
 
   // Synchronize loaded initial content into editor when DOM mounts
   useEffect(() => {
@@ -632,14 +644,29 @@ function StudioEditorWorkspace() {
     }
   };
 
+  const handleVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      await video.selectVideoFile(file);
+    } finally {
+      if (videoInputRef.current) videoInputRef.current.value = "";
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const plainText = editorRef.current?.innerText.trim() || "";
     let htmlContent = editorRef.current?.innerHTML.trim() || "";
 
-    if (!plainText) {
-      toast.error("Iltimos, material matnini kiriting");
+    if (!plainText && mediaUrls.length === 0 && !video.videoUrl) {
+      toast.error("Iltimos, material matnini kiriting yoki media biriktiring");
       editorRef.current?.focus();
+      return;
+    }
+
+    if (video.isUploading) {
+      toast.info("Video yuklanishi tugashini kuting");
       return;
     }
 
@@ -674,6 +701,9 @@ function StudioEditorWorkspace() {
         seoDescription: seoDescription.trim() || undefined,
         focusKeyword: focusKeyword.trim() || undefined,
         mediaUrls: mediaUrls.length > 0 ? mediaUrls : undefined,
+        videoUrl: video.videoUrl ?? (editId ? null : undefined),
+        videoDurationSeconds:
+          video.videoDurationSeconds ?? (editId ? null : undefined),
       };
 
       const saved = editId
@@ -1084,6 +1114,47 @@ function StudioEditorWorkspace() {
               />
             </div>
 
+            {/* Video Attachment */}
+            <div className="p-4 bg-white dark:bg-[#000000] rounded-[16px] border border-slate-200/90 dark:border-[#2f3336] space-y-3 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Film className="w-4 h-4 text-[#2dd4bf]" />
+                  <span className="text-xs font-bold text-slate-800 dark:text-white">
+                    Video biriktirish (MP4, MOV, WebM)
+                  </span>
+                </div>
+                <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                  30s–3 daq → Shorts &amp; Post · &lt;30s yoki &gt;3 daq → Post
+                </span>
+              </div>
+
+              {!video.hasVideo && (
+                <button
+                  type="button"
+                  onClick={() => videoInputRef.current?.click()}
+                  className="w-full py-6 rounded-xl border border-dashed border-slate-300 dark:border-[#3e4144] hover:border-[#2dd4bf] bg-slate-50 dark:bg-[#16181c] flex flex-col items-center justify-center gap-1.5 text-slate-500 hover:text-[#2dd4bf] transition-colors cursor-pointer"
+                >
+                  <VideoIcon className="w-5 h-5" />
+                  <span className="text-xs font-semibold">
+                    Video yuklash (Direct TUS)
+                  </span>
+                </button>
+              )}
+
+              <VideoAttachmentPreview
+                video={video}
+                onRemove={video.clearVideo}
+              />
+
+              <input
+                ref={videoInputRef}
+                type="file"
+                accept={ACCEPTED_VIDEO_ACCEPT}
+                className="hidden"
+                onChange={handleVideoUpload}
+              />
+            </div>
+
             {/* Submit Bar */}
             <div className="flex items-center justify-between gap-3 pt-2">
               <button
@@ -1095,7 +1166,12 @@ function StudioEditorWorkspace() {
               </button>
               <button
                 type="submit"
-                disabled={isSubmitting || (wordCount === 0 && mediaUrls.length === 0)}
+                disabled={
+                  isSubmitting ||
+                  isUploadingImage ||
+                  video.isUploading ||
+                  (wordCount === 0 && mediaUrls.length === 0 && !video.videoUrl)
+                }
                 className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#2dd4bf] hover:bg-blue-600 text-white text-xs sm:text-sm font-bold shadow-sm disabled:opacity-40 cursor-pointer transition-colors"
               >
                 {isSubmitting ? (

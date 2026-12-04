@@ -348,7 +348,7 @@ class _ShortsScreenState extends State<ShortsScreen> with RouteAware {
                   child: EmptyStateWidget(
                     icon: Icons.smart_display_outlined,
                     title: 'Hozircha Shorts yo\'q',
-                    description: '60 soniyagacha bo\'lgan videolar shu yerda chiqadi.',
+                    description: '30 soniyadan 3 daqiqagacha bo\'lgan videolar shu yerda chiqadi.',
                     actionText: 'Qayta yuklash',
                     onAction: () => widget.feedController.loadShorts(
                       filter: _mapFilter(_selectedFilterNotifier.value),

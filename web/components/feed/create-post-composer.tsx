@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import {
   PenSquare,
   Image as ImageIcon,
+  Video as VideoIcon,
   X,
   Loader2,
   Send,
@@ -15,6 +16,9 @@ import { UserAvatar } from "@/components/ui/user-avatar";
 import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
 import { compressContentImage } from "@/lib/image-compressor";
+import { ACCEPTED_VIDEO_ACCEPT } from "@/lib/media/video-client";
+import { useVideoAttachment } from "./use-video-attachment";
+import { VideoAttachmentPreview } from "./video-attachment-preview";
 import type { Post } from "@/types/social";
 
 interface CreatePostComposerProps {
@@ -33,7 +37,9 @@ export function CreatePostComposer({ onPostCreated }: CreatePostComposerProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const video = useVideoAttachment("videos");
 
   const authorInitials = useMemo(() => {
     const name = session.user?.name || "B";
@@ -64,6 +70,26 @@ export function CreatePostComposer({ onPostCreated }: CreatePostComposerProps) {
       return;
     }
     fileInputRef.current?.click();
+  };
+
+  const handleVideoButtonClick = () => {
+    if (!session.isAuthenticated) {
+      toast.info(t("auth.loginRequired") || "Video yuklash uchun tizimga kiring");
+      router.push(localePath("/auth/login?redirect=/dashboard"));
+      return;
+    }
+    videoInputRef.current?.click();
+  };
+
+  const handleVideoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsExpanded(true);
+    try {
+      await video.selectVideoFile(file);
+    } finally {
+      if (videoInputRef.current) videoInputRef.current.value = "";
+    }
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -118,12 +144,17 @@ export function CreatePostComposer({ onPostCreated }: CreatePostComposerProps) {
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const trimmed = content.trim();
-    if (!trimmed && mediaUrls.length === 0) {
-      toast.error("Iltimos, post matnini kiriting yoki rasm biriktiring");
+    if (!trimmed && mediaUrls.length === 0 && !video.videoUrl) {
+      toast.error("Iltimos, post matnini kiriting, rasm yoki video biriktiring");
       return;
     }
-    if (mediaUrls.length === 0 && trimmed.length < 5) {
+    if (mediaUrls.length === 0 && !video.videoUrl && trimmed.length < 5) {
       toast.error("Post matni kamida 5 ta belgidan iborat bo‘lishi kerak");
+      return;
+    }
+
+    if (video.isUploading) {
+      toast.info("Video yuklanishi tugashini kuting");
       return;
     }
 
@@ -138,11 +169,14 @@ export function CreatePostComposer({ onPostCreated }: CreatePostComposerProps) {
         content: trimmed,
         postType: "thought",
         mediaUrls: mediaUrls.length > 0 ? mediaUrls : undefined,
+        videoUrl: video.videoUrl || undefined,
+        videoDurationSeconds: video.videoDurationSeconds ?? undefined,
       });
 
       toast.success("Postingiz muvaffaqiyatli ulashildi!");
       setContent("");
       setMediaUrls([]);
+      video.clearVideo();
       setIsExpanded(false);
       onPostCreated?.(newPost);
     } catch (err: unknown) {
@@ -166,6 +200,13 @@ export function CreatePostComposer({ onPostCreated }: CreatePostComposerProps) {
         multiple
         className="hidden"
         onChange={handleFileChange}
+      />
+      <input
+        ref={videoInputRef}
+        type="file"
+        accept={ACCEPTED_VIDEO_ACCEPT}
+        className="hidden"
+        onChange={handleVideoChange}
       />
 
       {/* Top Row: User Avatar + Input Area */}
@@ -245,6 +286,13 @@ export function CreatePostComposer({ onPostCreated }: CreatePostComposerProps) {
                 </div>
               )}
 
+              {/* Uploaded Video Attachment Preview */}
+              <VideoAttachmentPreview
+                video={video}
+                onRemove={video.clearVideo}
+                compact
+              />
+
               {/* Uploading indicator */}
               {isUploading && (
                 <div className="flex items-center gap-2 mt-2 text-xs text-blue-500">
@@ -279,6 +327,17 @@ export function CreatePostComposer({ onPostCreated }: CreatePostComposerProps) {
             <ImageIcon size={16} className="text-slate-500 dark:text-[#8b98a5]" />
             <span>Rasm</span>
           </button>
+
+          {/* Video option */}
+          <button
+            type="button"
+            disabled={video.isUploading}
+            onClick={handleVideoButtonClick}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[10px] text-slate-600 dark:text-[#e7e9ea] hover:bg-slate-100 dark:hover:bg-[#16181c] transition-colors cursor-pointer text-[12px] font-medium shrink-0 disabled:opacity-50"
+          >
+            <VideoIcon size={16} className="text-slate-500 dark:text-[#8b98a5]" />
+            <span>Video</span>
+          </button>
         </div>
 
         {/* Action Buttons: Cancel (when expanded) & Primary Submit */}
@@ -290,6 +349,7 @@ export function CreatePostComposer({ onPostCreated }: CreatePostComposerProps) {
                 setIsExpanded(false);
                 setContent("");
                 setMediaUrls([]);
+                video.clearVideo();
               }}
               className="px-3 py-1.5 rounded-[11px] text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 transition-colors cursor-pointer"
             >
@@ -299,7 +359,12 @@ export function CreatePostComposer({ onPostCreated }: CreatePostComposerProps) {
 
           <button
             type="button"
-            disabled={isSubmitting || isUploading || (isExpanded && !content.trim() && mediaUrls.length === 0)}
+            disabled={
+              isSubmitting ||
+              isUploading ||
+              video.isUploading ||
+              (isExpanded && !content.trim() && mediaUrls.length === 0 && !video.videoUrl)
+            }
             onClick={() => {
               if (!isExpanded) {
                 handleInputClick();

@@ -145,7 +145,7 @@ export default function ShortsClientView() {
             Shorts
           </h1>
           <p className="text-sm text-slate-500 dark:text-zinc-400">
-            60 soniyagacha bo&apos;lgan qisqa texnologik videolar
+            30 soniyadan 3 daqiqagacha bo&apos;lgan qisqa texnologik videolar
           </p>
         </div>
 
@@ -192,7 +192,7 @@ export default function ShortsClientView() {
             Hozircha Shorts videolar yo&apos;q
           </h2>
           <p className="mt-1 max-w-sm text-sm text-slate-500 dark:text-zinc-400">
-            60 soniyadan oshmagan video yuklang — u avtomatik ravishda ham lentada, ham Shorts bo&apos;limida chiqadi.
+            30 soniyadan 3 daqiqagacha bo&apos;lgan video yuklang — u avtomatik ravishda ham lentada, ham Shorts bo&apos;limida chiqadi.
           </p>
           <Link
             href={localePath("/dashboard/create")}

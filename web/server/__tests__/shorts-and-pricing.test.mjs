@@ -1,16 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-
-// Pure logic mirrors/imports for isolated unit verification without touching production DB
-function isShortVideoDuration(durationSeconds) {
-  return (
-    typeof durationSeconds === "number" &&
-    Number.isFinite(durationSeconds) &&
-    durationSeconds > 0 &&
-    durationSeconds <= 60
-  );
-}
+import {
+  SHORTS_MIN_DURATION_SECONDS,
+  SHORTS_MAX_DURATION_SECONDS,
+  isShortVideoDuration,
+  parseMp4DurationSeconds,
+} from "../common/video-metadata.ts";
 
 function buildSyntheticMp4WithDuration(timescale, duration) {
   // Minimal moov -> mvhd (version 0) box
@@ -33,61 +29,53 @@ function buildSyntheticMp4WithDuration(timescale, duration) {
   return buf;
 }
 
-function parseMp4DurationSeconds(buffer) {
-  if (buffer.length < 32) return null;
-  const scanBox = (start, end) => {
-    let offset = start;
-    while (offset + 8 <= end) {
-      let size = buffer.readUInt32BE(offset);
-      const type = buffer.toString("ascii", offset + 4, offset + 8);
-      if (size < 8 || offset + size > end) break;
-      if (type === "moov" || type === "trak" || type === "mdia") {
-        const nested = scanBox(offset + 8, offset + size);
-        if (nested !== null) return nested;
-      } else if (type === "mvhd") {
-        const payload = offset + 8;
-        const version = buffer.readUInt8(payload);
-        if (version === 0) {
-          const timescale = buffer.readUInt32BE(payload + 12);
-          const duration = buffer.readUInt32BE(payload + 16);
-          if (timescale > 0 && duration > 0) return Math.max(1, Math.round(duration / timescale));
-        }
-        return null;
-      }
-      offset += size;
-    }
-    return null;
-  };
-  return scanBox(0, buffer.length);
-}
+test("Shorts boundary classification: 30s..180s qualifies; <30s and >180s remain post-only", () => {
+  assert.equal(SHORTS_MIN_DURATION_SECONDS, 30);
+  assert.equal(SHORTS_MAX_DURATION_SECONDS, 180);
 
-test("Shorts boundary classification: <= 60s qualifies, > 60s does not", () => {
-  assert.equal(isShortVideoDuration(1), true);
-  assert.equal(isShortVideoDuration(45), true);
-  assert.equal(isShortVideoDuration(60), true); // Exact 60s boundary!
-  assert.equal(isShortVideoDuration(61), false);
-  assert.equal(isShortVideoDuration(180), false);
+  // Under 30s -> stays in post only
   assert.equal(isShortVideoDuration(0), false);
+  assert.equal(isShortVideoDuration(1), false);
+  assert.equal(isShortVideoDuration(29), false);
+
+  // Inclusive 30s..180s range -> qualifies for Shorts
+  assert.equal(isShortVideoDuration(30), true);
+  assert.equal(isShortVideoDuration(45), true);
+  assert.equal(isShortVideoDuration(60), true);
+  assert.equal(isShortVideoDuration(120), true);
+  assert.equal(isShortVideoDuration(180), true);
+
+  // Over 180s (3 min) -> stays in post only
+  assert.equal(isShortVideoDuration(181), false);
+  assert.equal(isShortVideoDuration(300), false);
+
+  // Invalid values
   assert.equal(isShortVideoDuration(-5), false);
   assert.equal(isShortVideoDuration(null), false);
   assert.equal(isShortVideoDuration(undefined), false);
+  assert.equal(isShortVideoDuration(Number.NaN), false);
 });
 
-test("MP4 mvhd parser extracts exact duration and classifies 60s vs 61s", () => {
-  const short30 = buildSyntheticMp4WithDuration(1000, 30000);
-  const exact60 = buildSyntheticMp4WithDuration(1000, 60000);
-  const long61 = buildSyntheticMp4WithDuration(1000, 61000);
+test("MP4 mvhd parser extracts exact duration and classifies 29s, 30s, 180s, and 181s", () => {
+  const short29 = buildSyntheticMp4WithDuration(1000, 29000);
+  const exact30 = buildSyntheticMp4WithDuration(1000, 30000);
+  const exact180 = buildSyntheticMp4WithDuration(1000, 180000);
+  const long181 = buildSyntheticMp4WithDuration(1000, 181000);
 
-  const d30 = parseMp4DurationSeconds(short30);
-  const d60 = parseMp4DurationSeconds(exact60);
-  const d61 = parseMp4DurationSeconds(long61);
+  const d29 = parseMp4DurationSeconds(short29);
+  const d30 = parseMp4DurationSeconds(exact30);
+  const d180 = parseMp4DurationSeconds(exact180);
+  const d181 = parseMp4DurationSeconds(long181);
 
+  assert.equal(d29, 29);
   assert.equal(d30, 30);
-  assert.equal(d60, 60);
-  assert.equal(d61, 61);
+  assert.equal(d180, 180);
+  assert.equal(d181, 181);
+
+  assert.equal(isShortVideoDuration(d29), false);
   assert.equal(isShortVideoDuration(d30), true);
-  assert.equal(isShortVideoDuration(d60), true);
-  assert.equal(isShortVideoDuration(d61), false);
+  assert.equal(isShortVideoDuration(d180), true);
+  assert.equal(isShortVideoDuration(d181), false);
   assert.equal(parseMp4DurationSeconds(Buffer.from("corrupted")), null);
 });
 

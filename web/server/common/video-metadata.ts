@@ -1,16 +1,17 @@
-export const SHORTS_MAX_DURATION_SECONDS = 60;
+export const SHORTS_MIN_DURATION_SECONDS = 30;
+export const SHORTS_MAX_DURATION_SECONDS = 180;
 
 /**
  * Canonical Shorts classification rule:
- * - duration <= 60s -> true (appears in both normal feed and Shorts feed)
- * - duration > 60s  -> false (appears only in normal feed)
- * - missing/invalid -> false
+ * - 30s <= duration <= 180s (3 min) -> true (appears in both normal feed and Shorts feed)
+ * - duration < 30s or > 180s       -> false (remains in regular post feed only)
+ * - missing/invalid                 -> false
  */
 export function isShortVideoDuration(durationSeconds: number | null | undefined): boolean {
   return (
     typeof durationSeconds === "number" &&
     Number.isFinite(durationSeconds) &&
-    durationSeconds > 0 &&
+    durationSeconds >= SHORTS_MIN_DURATION_SECONDS &&
     durationSeconds <= SHORTS_MAX_DURATION_SECONDS
   );
 }
