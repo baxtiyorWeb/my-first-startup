@@ -19,13 +19,16 @@ class VideoSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     if (fillContainer) {
       final size = controller.value.size;
-      return SizedBox.expand(
-        child: FittedBox(
-          fit: BoxFit.cover,
-          child: SizedBox(
-            width: size.width > 0 ? size.width : 9,
-            height: size.height > 0 ? size.height : 16,
-            child: VideoPlayer(controller),
+      return ColoredBox(
+        color: const Color(0xFF000000),
+        child: SizedBox.expand(
+          child: FittedBox(
+            fit: BoxFit.contain,
+            child: SizedBox(
+              width: size.width > 0 ? size.width : 9,
+              height: size.height > 0 ? size.height : 16,
+              child: VideoPlayer(controller),
+            ),
           ),
         ),
       );
@@ -85,32 +88,38 @@ class VideoPosterBackdrop extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (posterUrl != null && posterUrl!.isNotEmpty) {
-      return AppMediaImage(source: posterUrl!, fit: BoxFit.cover);
+      return ColoredBox(
+        color: const Color(0xFF000000),
+        child: AppMediaImage(source: posterUrl!, fit: BoxFit.contain),
+      );
     }
     if (thumbnailBytes != null) {
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          Image.memory(
-            thumbnailBytes!,
-            cacheWidth: 720,
-            fit: BoxFit.cover,
-            gaplessPlayback: true,
-          ),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Colors.black.withAlpha(35),
-                  Colors.transparent,
-                  Colors.black.withAlpha(90),
-                ],
+      return ColoredBox(
+        color: const Color(0xFF000000),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Image.memory(
+              thumbnailBytes!,
+              cacheWidth: 720,
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+            ),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.black.withAlpha(35),
+                    Colors.transparent,
+                    Colors.black.withAlpha(90),
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       );
     }
     return const DecoratedBox(

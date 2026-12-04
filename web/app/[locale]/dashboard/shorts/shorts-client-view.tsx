@@ -214,6 +214,15 @@ export default function ShortsClientView() {
                   allow="autoplay; encrypted-media"
                   allowFullScreen
                 />
+              ) : api.upload.resolveBunnyEmbedUrl(currentPost.videoUrl) ? (
+                <iframe
+                  key={currentPost.id}
+                  src={`${api.upload.resolveBunnyEmbedUrl(currentPost.videoUrl)}?autoplay=true&loop=true&muted=${isMuted ? "true" : "false"}`}
+                  title={currentPost.title || "Geters Short"}
+                  className="h-full w-full border-0"
+                  allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture"
+                  allowFullScreen
+                />
               ) : (
                 <video
                   ref={videoRef}
@@ -226,7 +235,7 @@ export default function ShortsClientView() {
                   onClick={togglePlay}
                   onPlay={() => setIsPaused(false)}
                   onPause={() => setIsPaused(true)}
-                  className="h-full w-full cursor-pointer object-cover"
+                  className="h-full w-full cursor-pointer object-contain"
                 />
               )
             ) : null}
