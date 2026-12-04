@@ -18,7 +18,7 @@ const contentSecurityPolicy = [
   `style-src ${styleSrc}`,
   "img-src 'self' data: blob: https://*.b-cdn.net https://images.unsplash.com https://i.ytimg.com https://img.youtube.com https://lh3.googleusercontent.com https://*.onesignal.com https://cdn.onesignal.com",
   "media-src 'self' blob: https://*.b-cdn.net",
-  "connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.b-cdn.net https://onesignal.com https://*.onesignal.com https://yulemdo.uz https://api.yulemdo.uz https://video.bunnycdn.com",
+  "connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.b-cdn.net https://onesignal.com https://*.onesignal.com https://yulemdo.uz https://api.yulemdo.uz https://video.bunnycdn.com https://*.bunnycdn.com",
   "font-src 'self' data:",
   "frame-src 'self' https://iframe.mediadelivery.net https://www.youtube.com https://www.youtube-nocookie.com",
   "object-src 'none'",

@@ -5,7 +5,7 @@ import { type AuthUserPayload } from "@/server/common/auth-guard";
 import { AppError } from "@/server/common/errors";
 
 export const STANDARD_MAX_UPLOAD_BYTES = 60 * 1024 * 1024; // 60 MB
-export const DIRECT_VIDEO_THRESHOLD_BYTES = 4 * 1024 * 1024; // Bypass 4.5MB serverless limit
+export const DIRECT_VIDEO_THRESHOLD_BYTES = 2 * 1024 * 1024; // Bypass 4.5MB serverless limit safely
 const UPLOAD_POLICY_SETTING_KEY = "upload_policy";
 const CACHE_TTL_MS = 15_000;
 
@@ -41,10 +41,16 @@ function normalizeEmail(raw: string | null | undefined): string {
 
 export class UploadPolicyService {
   static hasBunnyStreamConfig(): boolean {
+    const libraryId = (process.env.BUNNY_VIDEO_LIBRARY_ID || "").trim();
+    const apiKey = (process.env.BUNNY_VIDEO_API_KEY || "").trim();
+    const cdnHost = (process.env.BUNNY_CDN_HOSTNAME || "").trim();
     return Boolean(
-      (process.env.BUNNY_VIDEO_LIBRARY_ID || "").trim() &&
-        (process.env.BUNNY_VIDEO_API_KEY || "").trim() &&
-        (process.env.BUNNY_CDN_HOSTNAME || "").trim()
+      libraryId &&
+        libraryId !== "[SENSITIVE]" &&
+        apiKey &&
+        apiKey !== "[SENSITIVE]" &&
+        cdnHost &&
+        cdnHost !== "[SENSITIVE]"
     );
   }
 

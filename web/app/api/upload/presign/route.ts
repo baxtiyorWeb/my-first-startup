@@ -47,13 +47,18 @@ export async function POST(req: NextRequest) {
     }
 
     const { fileName, mimeType, fileSizeBytes, folder } = parsed.data;
+    const rawMime = mimeType.toLowerCase();
+    const normalizedMime = rawMime === "video/x-m4v" ? "video/mp4" : rawMime;
     const policy = await UploadPolicyService.assertCanUpload(authUser, fileSizeBytes);
 
-    if (!ALLOWED_VIDEO_MIMES.has(mimeType) || !policy.supportsDirectVideoUpload) {
+    if (!ALLOWED_VIDEO_MIMES.has(normalizedMime) || !policy.supportsDirectVideoUpload) {
       return successResponse({
         strategy: "proxy",
         endpoint: "/api/upload",
         policy,
+        presignError: !ALLOWED_VIDEO_MIMES.has(normalizedMime)
+          ? "Video formati Direct TUS uchun mos emas"
+          : "Bunny Stream konfiguratsiyasi (BUNNY_VIDEO_*) serverda to‘liq sozlanmagan",
       });
     }
 
@@ -91,6 +96,7 @@ export async function POST(req: NextRequest) {
         strategy: "proxy",
         endpoint: "/api/upload",
         policy,
+        presignError: `Bunny Stream video yaratib bo‘lmadi (HTTP ${createRes.status})`,
       });
     }
 

@@ -1,6 +1,7 @@
 import { ApiError } from "./client";
 
 export const STANDARD_MAX_UPLOAD_BYTES = 60 * 1024 * 1024; // 60 MB
+const DIRECT_PROXY_SAFE_CAP_BYTES = 3.5 * 1024 * 1024; // Safest ceiling below Vercel 4.5MB limit
 const TUS_CHUNK_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB chunks for resilient Direct TUS uploads
 
 export interface UploadPolicy {
@@ -34,7 +35,7 @@ const DEFAULT_POLICY: UploadPolicy = {
   isUnlimited: false,
   maxFileSizeBytes: STANDARD_MAX_UPLOAD_BYTES,
   maxFileSizeLabel: "60 MB",
-  directVideoThresholdBytes: 4 * 1024 * 1024,
+  directVideoThresholdBytes: 2 * 1024 * 1024,
   supportsDirectVideoUpload: false,
 };
 
@@ -154,6 +155,37 @@ interface PresignTusResponse {
   };
   videoId?: string;
   folder?: string;
+  presignError?: string;
+}
+
+function resolveVideoMimeType(file: File): string {
+  const raw = (file.type || "").toLowerCase();
+  if (raw === "video/x-m4v") return "video/mp4";
+  if (raw === "video/mp4" || raw === "video/quicktime" || raw === "video/webm") {
+    return raw;
+  }
+  const name = (file.name || "").toLowerCase();
+  if (name.endsWith(".mov")) return "video/quicktime";
+  if (name.endsWith(".webm")) return "video/webm";
+  if (name.endsWith(".mp4") || name.endsWith(".m4v")) return "video/mp4";
+  return raw;
+}
+
+function buildProxyUploadError(status: number, json: any): ApiError {
+  const serverMessage = json?.error?.message;
+  if (status === 413 && !serverMessage) {
+    return new ApiError(
+      "Server proksisi 4.5 MB dan katta faylni qabul qilmadi (HTTP 413). Direct Bunny Stream sozlamalarini (BUNNY_VIDEO_*) tekshiring.",
+      "PAYLOAD_TOO_LARGE",
+      413
+    );
+  }
+  return new ApiError(
+    serverMessage || "Faylni yuklashda xatolik yuz berdi",
+    json?.error?.code || "UPLOAD_FAILED",
+    status || 500,
+    json?.error?.details
+  );
 }
 
 async function uploadChunkWithRetry(
@@ -314,14 +346,7 @@ function uploadViaProxyXhr(
         options?.onProgress?.(100);
         resolve(json.data as UploadResult);
       } else {
-        reject(
-          new ApiError(
-            json?.error?.message || "Faylni yuklashda xatolik yuz berdi",
-            json?.error?.code || "UPLOAD_FAILED",
-            xhr.status || 500,
-            json?.error?.details
-          )
-        );
+        reject(buildProxyUploadError(xhr.status, json));
       }
     };
 
@@ -339,13 +364,16 @@ export async function uploadFile(
   options?: UploadFileOptions
 ): Promise<UploadResult> {
   const policy = await validateSelectedFile(file);
+  const resolvedVideoMime = resolveVideoMimeType(file);
+  const isVideo = resolvedVideoMime.startsWith("video/");
 
-  // Direct-to-Bunny TUS upload for large videos (bypasses Vercel 4.5MB serverless limit)
+  // Direct-to-Bunny TUS upload for videos above threshold (bypasses Vercel 4.5MB serverless limit)
   if (
-    file.type.startsWith("video/") &&
+    isVideo &&
     file.size > policy.directVideoThresholdBytes &&
     policy.supportsDirectVideoUpload
   ) {
+    let shouldAllowProxyFallback = file.size <= DIRECT_PROXY_SAFE_CAP_BYTES;
     try {
       const presignRes = await fetch("/api/upload/presign", {
         method: "POST",
@@ -353,7 +381,7 @@ export async function uploadFile(
         credentials: "include",
         body: JSON.stringify({
           fileName: file.name || "video.mp4",
-          mimeType: file.type || "video/mp4",
+          mimeType: resolvedVideoMime || "video/mp4",
           fileSizeBytes: file.size,
           folder,
           durationSeconds: options?.durationSeconds,
@@ -374,13 +402,37 @@ export async function uploadFile(
         presignData.headers &&
         presignData.videoId
       ) {
-        return await uploadViaDirectBunnyTus(file, folder, presignData, options);
+        shouldAllowProxyFallback = false;
+        return await uploadViaDirectBunnyTus(
+          file,
+          folder,
+          presignData,
+          options
+        );
+      }
+      if (!shouldAllowProxyFallback) {
+        throw new ApiError(
+          presignData?.presignError ||
+            "Katta videoni to‘g‘ridan-to‘g‘ri Bunny Stream ga yuklab bo‘lmadi",
+          "DIRECT_UPLOAD_UNAVAILABLE",
+          502
+        );
       }
     } catch (err) {
-      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
-        throw err;
+      if (
+        !shouldAllowProxyFallback ||
+        (err instanceof ApiError && err.status >= 400 && err.status < 500)
+      ) {
+        throw err instanceof ApiError
+          ? err
+          : new ApiError(
+              err instanceof Error
+                ? err.message
+                : "Videoni to‘g‘ridan-to‘g‘ri yuklashda xatolik yuz berdi",
+              "UPLOAD_FAILED",
+              502
+            );
       }
-      // Transient presign issue falls back to streaming /api/upload
     }
   }
 
@@ -404,12 +456,7 @@ export async function uploadFile(
   const json = await response.json().catch(() => null);
 
   if (!response.ok || !json?.success) {
-    throw new ApiError(
-      json?.error?.message || "Faylni yuklashda xatolik yuz berdi",
-      json?.error?.code || "UPLOAD_FAILED",
-      response.status,
-      json?.error?.details
-    );
+    throw buildProxyUploadError(response.status, json);
   }
 
   return json.data as UploadResult;
