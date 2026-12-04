@@ -372,13 +372,15 @@ class FormattedTextEditingController extends TextEditingController {
 
     if (oldText != newText) {
       _reconcileTextChange(oldText, newText, newValue.selection);
-      _recordSnapshot();
     } else if (newValue.selection != value.selection) {
       _pendingMarks.clear();
     }
 
     _invalidateSpanCache();
     super.value = newValue;
+    if (oldText != newText) {
+      _recordSnapshot();
+    }
   }
 
   void _resetAttrsFromPlainText(String t) {
