@@ -64,3 +64,5 @@ next-env.d.ts
 # Android build artifacts
 *.apk
 *.aab
+
+*scripts
