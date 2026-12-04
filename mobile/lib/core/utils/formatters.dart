@@ -67,7 +67,11 @@ abstract class ContentUtils {
       RegExp(r'(?<!\*)\*([^\*]+?)\*(?!\*)');
   static final RegExp _inlineCodeRegex = RegExp(r'`([^`]+?)`');
   static final RegExp _inlineLinkRegex =
-      RegExp(r'\[([^\]]+)\]\((https?://[^\)]+)\)');
+      RegExp(r'\[([^\[\]]+)\]\(([^\s\)]+)\)');
+  static final RegExp _bareUrlCandidateRegex = RegExp(
+    r'^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?:[/:?#][^\s]*)?$',
+  );
+  static final RegExp _trailingPunctRegex = RegExp(r'[.,;:!?]+$');
   static final RegExp _htmlEntityRegex =
       RegExp(r'&(?:nbsp|quot|#39|apos|lt|gt|amp);');
   static const Map<String, String> _htmlEntityMap = {
@@ -296,9 +300,55 @@ abstract class ContentUtils {
     // Links [text](url)
     out = out.replaceAllMapped(
       _inlineLinkRegex,
-      (m) => '<a href="${m.group(2)}" target="_blank" rel="noopener noreferrer">${m.group(1)}</a>',
+      (m) {
+        final label = (m.group(1) ?? '').trim();
+        final rawUrl = (m.group(2) ?? '').trim();
+        final normalized = normalizeExternalUrl(rawUrl);
+        if (normalized == null) {
+          return label;
+        }
+        return '<a href="${_escapeHtml(normalized)}" target="_blank" rel="noopener noreferrer">$label</a>';
+      },
     );
     return out;
+  }
+
+  /// Normalizes user-entered or pasted external URLs (`geters.uz` -> `https://geters.uz`)
+  /// and rejects placeholders (`https://`) or unsafe schemes (`javascript:`).
+  static String? normalizeExternalUrl(String raw) {
+    var cleaned = raw.trim();
+    if (cleaned.isEmpty) return null;
+
+    cleaned = cleaned.replaceFirst(_trailingPunctRegex, '');
+    if (!cleaned.contains('(')) {
+      cleaned = cleaned.replaceFirst(RegExp(r'\)+$'), '');
+    }
+    cleaned = cleaned.trim();
+    if (cleaned.isEmpty) return null;
+
+    if (cleaned.contains('://')) {
+      final uri = Uri.tryParse(cleaned);
+      if (uri == null) return null;
+      final scheme = uri.scheme.toLowerCase();
+      if ((scheme != 'http' && scheme != 'https') || uri.host.trim().isEmpty) {
+        return null;
+      }
+      if (!uri.host.contains('.') && uri.host != 'localhost') {
+        return null;
+      }
+      return uri.toString();
+    }
+
+    if (cleaned.contains(':') || !_bareUrlCandidateRegex.hasMatch(cleaned)) {
+      return null;
+    }
+
+    final withScheme = 'https://$cleaned';
+    final uri = Uri.tryParse(withScheme);
+    if (uri == null || uri.host.trim().isEmpty || !uri.host.contains('.')) {
+      return null;
+    }
+    return uri.toString();
   }
 
   static String _escapeHtml(String text) {

@@ -403,9 +403,15 @@ class FormattedTextEditingController extends TextEditingController {
     );
   }
 
+  static final RegExp _outerMdLinkRegex =
+      RegExp(r'^\[([^\[\]]*)\]\(([^\)\n]*)\)$');
+
   void insertLink({String defaultLabel = 'Havola', String defaultUrl = 'https://'}) {
     final sel = selection;
     final curText = text;
+    final hasRealUrl = defaultUrl != 'https://' &&
+        defaultUrl != 'http://' &&
+        defaultUrl.trim().isNotEmpty;
 
     if (!sel.isValid || sel.isCollapsed) {
       final cursorPos = sel.isValid ? sel.start : curText.length;
@@ -413,26 +419,35 @@ class FormattedTextEditingController extends TextEditingController {
       final newText = curText.replaceRange(cursorPos, cursorPos, snippet);
       value = TextEditingValue(
         text: newText,
-        selection: TextSelection(
-          baseOffset: cursorPos + 1,
-          extentOffset: cursorPos + 1 + defaultLabel.length,
-        ),
+        selection: hasRealUrl
+            ? TextSelection.collapsed(offset: cursorPos + snippet.length)
+            : TextSelection(
+                baseOffset: cursorPos + 1,
+                extentOffset: cursorPos + 1 + defaultLabel.length,
+              ),
       );
       return;
     }
 
     final start = sel.start;
     final end = sel.end;
-    final selectedText = curText.substring(start, end);
+    var selectedText = curText.substring(start, end);
+    final existingLinkMatch = _outerMdLinkRegex.firstMatch(selectedText.trim());
+    if (existingLinkMatch != null) {
+      final innerLabel = (existingLinkMatch.group(1) ?? '').trim();
+      selectedText = innerLabel.isNotEmpty ? innerLabel : defaultLabel;
+    }
     final snippet = '[$selectedText]($defaultUrl)';
     final newText = curText.replaceRange(start, end, snippet);
     final urlStart = start + selectedText.length + 3;
     value = TextEditingValue(
       text: newText,
-      selection: TextSelection(
-        baseOffset: urlStart,
-        extentOffset: urlStart + defaultUrl.length,
-      ),
+      selection: hasRealUrl
+          ? TextSelection.collapsed(offset: start + snippet.length)
+          : TextSelection(
+              baseOffset: urlStart,
+              extentOffset: urlStart + defaultUrl.length,
+            ),
     );
   }
 }

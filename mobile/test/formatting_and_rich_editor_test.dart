@@ -186,5 +186,69 @@ void main() {
       expect(ContentUtils.stripHtml('<p>Salom <b>Geters</b></p>'), 'Salom Geters');
       expect(ContentUtils.stripHtml('<p>Salom <b>Geters</b></p>'), 'Salom Geters');
     });
+
+    test('ContentUtils converts valid/schemeless links and strips broken placeholders', () {
+      expect(
+        ContentUtils.markdownToHtml('Tashrif: [Geters](https://geters.uz)'),
+        '<p>Tashrif: <a href="https://geters.uz" target="_blank" rel="noopener noreferrer">Geters</a></p>',
+      );
+      expect(
+        ContentUtils.markdownToHtml('Sayt: [Geters](geters.uz)'),
+        '<p>Sayt: <a href="https://geters.uz" target="_blank" rel="noopener noreferrer">Geters</a></p>',
+      );
+      expect(
+        ContentUtils.markdownToHtml('Test: [Havola](https://)'),
+        '<p>Test: Havola</p>',
+      );
+    });
+
+    testWidgets('CreatePostFormatToolbar link button opens dialog and inserts normalized link', (tester) async {
+      final controller = FormattedTextEditingController(text: 'Batafsil: ');
+      addTearDown(controller.dispose);
+      controller.selection = TextSelection.collapsed(offset: controller.text.length);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CreatePostFormatToolbar(
+              controller: controller,
+              isDark: false,
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byIcon(Icons.link_rounded));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Havola qo‘shish'), findsOneWidget);
+
+      final fields = find.byType(TextField);
+      await tester.enterText(fields.at(0), 'Geters');
+      await tester.enterText(fields.at(1), 'geters.uz');
+      await tester.tap(find.text('Qo‘shish'));
+      await tester.pumpAndSettle();
+
+      expect(controller.text, 'Batafsil: [Geters](https://geters.uz)');
+    });
+
+    testWidgets('AppRichContentView renders markdown and bare links cleanly', (tester) async {
+      const content = '<p><a href="https://geters.uz">Geters sayti</a> va https://example.org/docs</p>';
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: AppRichContentView(
+              content: content,
+              isDark: false,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.textContaining('Geters sayti'), findsOneWidget);
+      expect(find.textContaining('https://example.org/docs'), findsOneWidget);
+      expect(find.textContaining('[Geters sayti]'), findsNothing);
+    });
   });
 }

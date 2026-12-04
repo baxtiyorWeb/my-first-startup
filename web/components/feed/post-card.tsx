@@ -537,16 +537,32 @@ export function PostCard({
                     !isContentExpanded ? "line-clamp-3 overflow-hidden" : ""
                   }
                 >
-                  <Link
-                    href={postDetailHref}
-                    className="block group"
+                  <div
+                    role="link"
+                    tabIndex={0}
+                    onClick={(e) => {
+                      const target = e.target as HTMLElement | null;
+                      if (target?.closest("a")) {
+                        e.stopPropagation();
+                        return;
+                      }
+                      router.push(postDetailHref);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        const target = e.target as HTMLElement | null;
+                        if (target?.closest("a")) return;
+                        router.push(postDetailHref);
+                      }
+                    }}
+                    className="block group cursor-pointer"
                   >
                     <RichContent
                       content={currentContent}
                       searchQuery={activeSearchQuery}
                       className="text-[12px] sm:text-[13px] leading-[20px] text-slate-600 dark:text-[#cfd9de] group-hover:text-slate-900 dark:group-hover:text-[#e7e9ea] transition-colors"
                     />
-                  </Link>
+                  </div>
                 </div>
 
                 {/* Read more toggle if long content (calculated on clean text, not raw tags) */}

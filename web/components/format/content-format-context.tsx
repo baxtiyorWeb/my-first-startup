@@ -55,6 +55,161 @@ export interface ContentFormatContextValue {
 }
 
 const HAS_HTML_REGEX = /<[a-z][\s\S]*>/i;
+const HAS_LINKABLE_TEXT_REGEX =
+  /\[[^\[\]\n]+\]\([^\s\)\n]+\)|(?:https?:\/\/|www\.)[^\s<>\[\]]+/i;
+const BARE_URL_CANDIDATE_REGEX =
+  /^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?:[/:?#][^\s]*)?$/;
+const TRAILING_PUNCT_REGEX = /[.,;:!?]+$/;
+const INLINE_LINK_TOKEN_REGEX =
+  /\[([^\[\]\n]+)\]\(([^\s\)\n]+)\)|((?:https?:\/\/|www\.)[^\s<>\[\]]+)/gi;
+
+function escapeHtmlText(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Normalizes user-entered or pasted external URLs (`geters.uz` -> `https://geters.uz`)
+ * and rejects placeholders (`https://`) or unsafe schemes (`javascript:`, `data:`).
+ */
+export function normalizeExternalUrl(raw: string): string | null {
+  let cleaned = (raw || "").trim().replace(TRAILING_PUNCT_REGEX, "");
+  if (!cleaned.includes("(")) {
+    cleaned = cleaned.replace(/\)+$/, "");
+  }
+  cleaned = cleaned.trim();
+  if (!cleaned) return null;
+
+  if (cleaned.includes("://")) {
+    try {
+      const parsed = new URL(cleaned);
+      const scheme = parsed.protocol.toLowerCase();
+      if (scheme !== "http:" && scheme !== "https:") return null;
+      const host = parsed.hostname.trim();
+      if (!host || (!host.includes(".") && host !== "localhost")) return null;
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  }
+
+  if (cleaned.includes(":") || !BARE_URL_CANDIDATE_REGEX.test(cleaned)) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(`https://${cleaned}`);
+    const host = parsed.hostname.trim();
+    if (!host || !host.includes(".")) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function linkifyPlainTextToFragment(
+  doc: Document,
+  text: string
+): DocumentFragment | null {
+  INLINE_LINK_TOKEN_REGEX.lastIndex = 0;
+  if (!INLINE_LINK_TOKEN_REGEX.test(text)) return null;
+  INLINE_LINK_TOKEN_REGEX.lastIndex = 0;
+
+  const fragment = doc.createDocumentFragment();
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = INLINE_LINK_TOKEN_REGEX.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      fragment.appendChild(
+        doc.createTextNode(text.slice(lastIndex, match.index))
+      );
+    }
+
+    if (match[1] !== undefined && match[2] !== undefined) {
+      const label = match[1].trim();
+      const normalized = normalizeExternalUrl(match[2]);
+      if (normalized && label) {
+        const a = doc.createElement("a");
+        a.setAttribute("href", normalized);
+        a.setAttribute("target", "_blank");
+        a.setAttribute("rel", "noopener noreferrer nofollow");
+        a.textContent = label;
+        fragment.appendChild(a);
+      } else {
+        fragment.appendChild(doc.createTextNode(label || match[0]));
+      }
+    } else if (match[3] !== undefined) {
+      let bare = match[3];
+      let trailing = "";
+      const punctMatch = bare.match(TRAILING_PUNCT_REGEX);
+      if (punctMatch) {
+        trailing = punctMatch[0];
+        bare = bare.slice(0, bare.length - trailing.length);
+      }
+      if (bare.endsWith(")") && !bare.includes("(")) {
+        trailing = `)${trailing}`;
+        bare = bare.slice(0, -1);
+      }
+      const normalized = normalizeExternalUrl(bare);
+      if (normalized) {
+        const a = doc.createElement("a");
+        a.setAttribute("href", normalized);
+        a.setAttribute("target", "_blank");
+        a.setAttribute("rel", "noopener noreferrer nofollow");
+        a.textContent = bare;
+        fragment.appendChild(a);
+      } else {
+        fragment.appendChild(doc.createTextNode(bare));
+      }
+      if (trailing) {
+        fragment.appendChild(doc.createTextNode(trailing));
+      }
+    }
+
+    lastIndex = INLINE_LINK_TOKEN_REGEX.lastIndex;
+  }
+
+  if (lastIndex < text.length) {
+    fragment.appendChild(doc.createTextNode(text.slice(lastIndex)));
+  }
+  return fragment;
+}
+
+function linkifySsrTextSegment(segment: string): string {
+  return segment.replace(
+    INLINE_LINK_TOKEN_REGEX,
+    (full, mdLabel?: string, mdUrl?: string, bareUrl?: string) => {
+      if (mdLabel !== undefined && mdUrl !== undefined) {
+        const label = mdLabel.trim();
+        const normalized = normalizeExternalUrl(mdUrl);
+        if (!normalized) return escapeHtmlText(label || full);
+        return `<a href="${escapeHtmlText(normalized)}" target="_blank" rel="noopener noreferrer nofollow">${escapeHtmlText(label || normalized)}</a>`;
+      }
+      if (bareUrl !== undefined) {
+        let bare = bareUrl;
+        let trailing = "";
+        const punctMatch = bare.match(TRAILING_PUNCT_REGEX);
+        if (punctMatch) {
+          trailing = punctMatch[0];
+          bare = bare.slice(0, bare.length - trailing.length);
+        }
+        if (bare.endsWith(")") && !bare.includes("(")) {
+          trailing = `)${trailing}`;
+          bare = bare.slice(0, -1);
+        }
+        const normalized = normalizeExternalUrl(bare);
+        if (!normalized) return full;
+        return `<a href="${escapeHtmlText(normalized)}" target="_blank" rel="noopener noreferrer nofollow">${escapeHtmlText(bare)}</a>${trailing}`;
+      }
+      return full;
+    }
+  );
+}
 
 /**
  * Client-side DOM Sanitizer for rich HTML
@@ -63,13 +218,31 @@ function sanitizeHtmlSafe(html: string, searchQuery?: string): string {
   if (!html) return "";
   if (typeof window === "undefined") {
     // Robust server-side regex strip of dangerous tags, unquoted/quoted event handlers, and javascript: schemes
-    return html
+    const cleaned = html
       .replace(
         /<\/?(script|iframe|object|embed|svg|style|link|meta|base|form|input|button)\b[^>]*>/gi,
         ""
       )
       .replace(/\s+on[a-z0-9_-]+(\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/gi, "")
       .replace(/href\s*=\s*(['"])\s*javascript:[^'"]*\1/gi, 'href="#"');
+
+    // Convert Markdown/bare links only in text segments outside HTML tags & <a>/<code>/<pre>
+    let insideProtectedTag = 0;
+    return cleaned
+      .split(/(<[^>]+>)/g)
+      .map((part) => {
+        if (!part) return "";
+        if (part.startsWith("<")) {
+          if (/^<(a|code|pre)\b/i.test(part) && !part.endsWith("/>")) {
+            insideProtectedTag++;
+          } else if (/^<\/(a|code|pre)\b/i.test(part) && insideProtectedTag > 0) {
+            insideProtectedTag--;
+          }
+          return part;
+        }
+        return insideProtectedTag > 0 ? part : linkifySsrTextSegment(part);
+      })
+      .join("");
   }
 
   try {
@@ -156,6 +329,31 @@ function sanitizeHtmlSafe(html: string, searchQuery?: string): string {
     };
 
     cleanNode(doc.body);
+
+    // Linkify Markdown `[label](url)` and bare URLs in text nodes outside <a>/<code>/<pre>
+    if (HAS_LINKABLE_TEXT_REGEX.test(doc.body.textContent || "")) {
+      const linkWalker = doc.createTreeWalker(
+        doc.body,
+        NodeFilter.SHOW_TEXT,
+        null
+      );
+      const candidateTextNodes: Text[] = [];
+      while (linkWalker.nextNode()) {
+        const tn = linkWalker.currentNode as Text;
+        const parentEl = tn.parentElement;
+        if (parentEl && parentEl.closest("a, code, pre")) continue;
+        if (tn.nodeValue && HAS_LINKABLE_TEXT_REGEX.test(tn.nodeValue)) {
+          candidateTextNodes.push(tn);
+        }
+      }
+      for (const tn of candidateTextNodes) {
+        if (!tn.nodeValue) continue;
+        const frag = linkifyPlainTextToFragment(doc, tn.nodeValue);
+        if (frag) {
+          tn.parentNode?.replaceChild(frag, tn);
+        }
+      }
+    }
 
     // Apply search query highlight if present
     if (searchQuery && searchQuery.trim()) {
@@ -248,8 +446,9 @@ export function ContentFormatProvider({
     (content: string, options?: FormatOptions) => {
       if (!content) return null;
       const isHtml = HAS_HTML_REGEX.test(content);
+      const hasLinksInPlain = !isHtml && HAS_LINKABLE_TEXT_REGEX.test(content);
 
-      if (!isHtml) {
+      if (!isHtml && !hasLinksInPlain) {
         return (
           <p
             className={`whitespace-pre-wrap break-words leading-relaxed ${options?.className || ""}`}
@@ -259,7 +458,10 @@ export function ContentFormatProvider({
         );
       }
 
-      const sanitized = sanitizeHtmlSafe(content, options?.searchQuery);
+      const normalizedInput = isHtml
+        ? content
+        : `<p>${escapeHtmlText(content).replace(/\r?\n/g, "<br />")}</p>`;
+      const sanitized = sanitizeHtmlSafe(normalizedInput, options?.searchQuery);
 
       return (
         <div
@@ -316,13 +518,17 @@ export function useContentFormat(): ContentFormatContextValue {
   return {
     format: (content: string, options?: FormatOptions) => {
       const isHtml = HAS_HTML_REGEX.test(content);
-      if (!isHtml) {
+      const hasLinksInPlain = !isHtml && HAS_LINKABLE_TEXT_REGEX.test(content);
+      if (!isHtml && !hasLinksInPlain) {
         return <HighlightText text={content} query={options?.searchQuery} />;
       }
-      const sanitized = sanitizeHtmlSafe(content, options?.searchQuery);
+      const normalizedInput = isHtml
+        ? content
+        : `<p>${escapeHtmlText(content).replace(/\r?\n/g, "<br />")}</p>`;
+      const sanitized = sanitizeHtmlSafe(normalizedInput, options?.searchQuery);
       return (
         <div
-          className={`rich-content ${options?.className || ""}`}
+          className={`rich-content [&_a]:text-blue-600 [&_a]:dark:text-[#2dd4bf] [&_a]:underline [&_a]:underline-offset-2 hover:[&_a]:opacity-80 ${options?.className || ""}`}
           dangerouslySetInnerHTML={{ __html: sanitized }}
         />
       );

@@ -1,7 +1,9 @@
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/formatters.dart';
+import '../../../../core/widgets/app_rich_content_view.dart';
 import '../../../auth/data/auth_controller.dart';
 import '../../data/feed_controller.dart';
 import '../../models/author.dart';
@@ -123,6 +125,7 @@ class _PostCardState extends State<PostCard> {
                     ),
                   ),
                 _ExpandablePostBody(
+                  rawContent: resolved.content,
                   cleanContent: cleanContent,
                   isDark: isDark,
                 ),
@@ -191,10 +194,12 @@ class _PostCardState extends State<PostCard> {
 /// Isolated stateful text body so toggling "Ko'proq o'qish" rebuilds only the
 /// text widget without touching PostAuthorHeader, PostMediaSection, or actions.
 class _ExpandablePostBody extends StatefulWidget {
+  final String rawContent;
   final String cleanContent;
   final bool isDark;
 
   const _ExpandablePostBody({
+    required this.rawContent,
     required this.cleanContent,
     required this.isDark,
   });
@@ -205,37 +210,84 @@ class _ExpandablePostBody extends StatefulWidget {
 
 class _ExpandablePostBodyState extends State<_ExpandablePostBody> {
   bool _isExpanded = false;
+  final List<TapGestureRecognizer> _recognizers = [];
+  String? _cachedRaw;
+  bool? _cachedDark;
+  List<InlineSpan>? _cachedSpans;
+
+  @override
+  void dispose() {
+    _disposeRecognizers();
+    super.dispose();
+  }
+
+  void _disposeRecognizers() {
+    for (final recognizer in _recognizers) {
+      recognizer.dispose();
+    }
+    _recognizers.clear();
+  }
 
   @override
   void didUpdateWidget(covariant _ExpandablePostBody oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.cleanContent != widget.cleanContent && _isExpanded) {
+    if (oldWidget.rawContent != widget.rawContent ||
+        oldWidget.cleanContent != widget.cleanContent) {
       _isExpanded = false;
+      _cachedSpans = null;
+    } else if (oldWidget.isDark != widget.isDark) {
+      _cachedSpans = null;
     }
+  }
+
+  List<InlineSpan> _resolveSpans(TextStyle baseStyle) {
+    if (_cachedSpans != null &&
+        _cachedRaw == widget.rawContent &&
+        _cachedDark == widget.isDark) {
+      return _cachedSpans!;
+    }
+    _disposeRecognizers();
+    _cachedRaw = widget.rawContent;
+    _cachedDark = widget.isDark;
+
+    final previewMd =
+        RichInlineTextHelper.toCompactMarkdownPreview(widget.rawContent);
+    final tokens = RichInlineTextHelper.tokenizeInline(
+      previewMd.isNotEmpty ? previewMd : widget.cleanContent,
+    );
+    _cachedSpans = RichInlineTextHelper.buildInlineSpans(
+      tokens: tokens,
+      baseStyle: baseStyle,
+      isDark: widget.isDark,
+      recognizersOut: _recognizers,
+      useCodePillWidget: false,
+    );
+    return _cachedSpans!;
   }
 
   @override
   Widget build(BuildContext context) {
     final isLongContent = widget.cleanContent.length > 200;
+    final baseStyle = TextStyle(
+      fontSize: 14.5,
+      height: 1.48,
+      color: widget.isDark
+          ? AppColors.textSecondaryDark
+          : AppColors.textPrimaryLight,
+    );
+    final spans = _resolveSpans(baseStyle);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            widget.cleanContent,
+          Text.rich(
+            TextSpan(children: spans, style: baseStyle),
             maxLines: _isExpanded ? null : (isLongContent ? 4 : null),
             overflow: _isExpanded
                 ? null
                 : (isLongContent ? TextOverflow.ellipsis : null),
-            style: TextStyle(
-              fontSize: 14.5,
-              height: 1.48,
-              color: widget.isDark
-                  ? AppColors.textSecondaryDark
-                  : AppColors.textPrimaryLight,
-            ),
           ),
           if (isLongContent)
             GestureDetector(
