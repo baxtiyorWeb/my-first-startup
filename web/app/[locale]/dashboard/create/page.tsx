@@ -28,6 +28,13 @@ import {
 } from "lucide-react";
 import { toast } from "@/components/ui/toast";
 import { api, ApiError } from "@/lib/api";
+import { contentFormat } from "@/components/format/content-format-context";
+import {
+  htmlToDocument,
+  renderDocumentToHtml,
+  normalizeSafeHref,
+  isInternalHref,
+} from "@/lib/rich-text/document";
 import { useI18n } from "@/lib/i18n/context";
 import { compressContentImage } from "@/lib/image-compressor";
 import { generateSeoSlug, CONTENT_CATEGORIES } from "@/lib/seo/slugify";
@@ -83,6 +90,8 @@ function StudioEditorWorkspace() {
 
   const historyRef = useRef<string[]>([]);
   const historyIndexRef = useRef<number>(-1);
+  const historyDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [editingAnchor, setEditingAnchor] = useState(false);
 
   const [floatingToolbar, setFloatingToolbar] = useState<FloatingToolbarState>({
     visible: false,
@@ -124,7 +133,12 @@ function StudioEditorWorkspace() {
         setCoverImageAlt(post.coverImageAlt || "");
         setStatus(post.status === "draft" ? "draft" : "published");
         setMediaUrls(post.mediaUrls || []);
-        setInitialContentHtml(post.content || "");
+        const canonicalHtml = post.contentDoc
+          ? renderDocumentToHtml(post.contentDoc)
+          : renderDocumentToHtml(htmlToDocument(post.content || ""));
+        setInitialContentHtml(
+          contentFormat.sanitizeHtml(canonicalHtml || post.content || "")
+        );
         contentLoadedRef.current = false;
       })
       .catch(() => toast.error("Tahrirlanadigan material topilmadi"))
@@ -209,6 +223,10 @@ function StudioEditorWorkspace() {
 
   const saveHistory = useCallback(() => {
     if (!editorRef.current) return;
+    if (historyDebounceRef.current) {
+      clearTimeout(historyDebounceRef.current);
+      historyDebounceRef.current = null;
+    }
     const currentHtml = editorRef.current.innerHTML;
     const prevHtml = historyRef.current[historyIndexRef.current];
     if (currentHtml === prevHtml) return;
@@ -218,6 +236,19 @@ function StudioEditorWorkspace() {
     if (newHistory.length > 50) newHistory.shift();
     historyRef.current = newHistory;
     historyIndexRef.current = newHistory.length - 1;
+  }, []);
+
+  const scheduleHistorySave = useCallback(() => {
+    if (historyDebounceRef.current) clearTimeout(historyDebounceRef.current);
+    historyDebounceRef.current = setTimeout(() => {
+      saveHistory();
+    }, 300);
+  }, [saveHistory]);
+
+  useEffect(() => {
+    return () => {
+      if (historyDebounceRef.current) clearTimeout(historyDebounceRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -301,12 +332,52 @@ function StudioEditorWorkspace() {
     }
   }, [updateEditorStats, checkSelection]);
 
+  const findAncestorTag = (
+    node: Node | null,
+    root: HTMLElement,
+    tags: string[]
+  ): HTMLElement | null => {
+    let cur = node;
+    while (cur && cur !== root) {
+      if (
+        cur instanceof HTMLElement &&
+        tags.includes(cur.tagName.toLowerCase())
+      ) {
+        return cur;
+      }
+      cur = cur.parentNode;
+    }
+    return null;
+  };
+
+  const placeCaretAfterNode = (el: Node) => {
+    const sel = window.getSelection();
+    if (!sel) return;
+    const range = document.createRange();
+    range.setStartAfter(el);
+    range.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  };
+
+  const unwrapElementPreservingChildren = (el: HTMLElement) => {
+    const parent = el.parentNode;
+    if (!parent) return;
+    let lastChild: Node | null = el.lastChild;
+    while (el.firstChild) {
+      parent.insertBefore(el.firstChild, el);
+    }
+    parent.removeChild(el);
+    if (lastChild) placeCaretAfterNode(lastChild);
+  };
+
   const openLinkModal = useCallback(() => {
     if (typeof window === "undefined" || !editorRef.current) return;
     const selection = window.getSelection();
     let initialText = "";
     let initialUrl = "";
     let rangeToSave: Range | null = null;
+    let foundAnchor = false;
 
     if (selection && selection.rangeCount > 0 && editorRef.current.contains(selection.anchorNode)) {
       rangeToSave = selection.getRangeAt(0).cloneRange();
@@ -314,6 +385,7 @@ function StudioEditorWorkspace() {
       let node: Node | null = selection.anchorNode;
       while (node && node !== editorRef.current) {
         if (node instanceof HTMLAnchorElement) {
+          foundAnchor = true;
           initialUrl = node.getAttribute("href") || "";
           if (!initialText) initialText = node.textContent || "";
           break;
@@ -323,20 +395,24 @@ function StudioEditorWorkspace() {
     }
 
     setSavedRange(rangeToSave);
+    setEditingAnchor(foundAnchor);
     setLinkModalText(initialText);
-    setLinkModalUrl(initialUrl || "/uz/hub/");
+    setLinkModalUrl(initialUrl);
     setIsLinkModalOpen(true);
   }, []);
 
   const executeCommand = (command: string, value?: string) => {
     if (!editorRef.current) return;
-    editorRef.current.focus();
-    saveHistory();
-    const current = getActiveFormats();
+    const root = editorRef.current;
+    root.focus();
 
     if (command === "undo") return executeUndo();
     if (command === "redo") return executeRedo();
     if (command === "link") return openLinkModal();
+
+    saveHistory();
+    const current = getActiveFormats();
+    const sel = window.getSelection();
 
     if (command === "bold") {
       document.execCommand("bold", false);
@@ -347,38 +423,83 @@ function StudioEditorWorkspace() {
     } else if (command === "formatBlock" && (value === "<h3>" || value === "H3")) {
       document.execCommand("formatBlock", false, current.h3 ? "<p>" : "<h3>");
     } else if (command === "formatBlock" && (value === "<blockquote>" || value === "BLOCKQUOTE")) {
-      document.execCommand("formatBlock", false, current.quote ? "<p>" : "<blockquote>");
-    } else if (command === "codeblock") {
-      document.execCommand(
-        "insertHTML",
-        false,
-        "<pre><code>// Kod misolini shu yerga yozing\nconst example = true;</code></pre><p><br /></p>"
-      );
-    } else if (command === "code") {
-      const sel = window.getSelection();
-      if (sel && sel.rangeCount > 0) {
-        const text = sel.toString();
-        if (text) {
-          const el = document.createElement("code");
-          el.textContent = text;
-          const r = sel.getRangeAt(0);
-          r.deleteContents();
-          r.insertNode(el);
-        } else {
-          document.execCommand("insertHTML", false, "<code>kod</code>&nbsp;");
-        }
+      const existingQuote = sel
+        ? findAncestorTag(sel.anchorNode, root, ["blockquote"])
+        : null;
+      if (existingQuote) {
+        const p = document.createElement("p");
+        while (existingQuote.firstChild) p.appendChild(existingQuote.firstChild);
+        if (!p.textContent?.trim()) p.appendChild(document.createElement("br"));
+        existingQuote.parentNode?.replaceChild(p, existingQuote);
+        placeCaretAfterNode(p.lastChild || p);
+      } else {
+        document.execCommand("formatBlock", false, "<blockquote>");
       }
-    } else if (command === "highlight") {
-      const sel = window.getSelection();
-      if (sel && sel.rangeCount > 0 && sel.toString()) {
-        const mark = document.createElement("mark");
-        mark.textContent = sel.toString();
+    } else if (command === "codeblock") {
+      const selected = sel?.toString().trim() || "// Kod misolini shu yerga yozing";
+      const pre = document.createElement("pre");
+      const code = document.createElement("code");
+      code.textContent = selected;
+      pre.appendChild(code);
+      const afterP = document.createElement("p");
+      afterP.appendChild(document.createElement("br"));
+      if (sel && sel.rangeCount > 0) {
         const r = sel.getRangeAt(0);
         r.deleteContents();
-        r.insertNode(mark);
+        r.insertNode(afterP);
+        r.insertNode(pre);
+        const caretRange = document.createRange();
+        caretRange.selectNodeContents(code);
+        caretRange.collapse(false);
+        sel.removeAllRanges();
+        sel.addRange(caretRange);
+      }
+    } else if (command === "code") {
+      const existingCode = sel
+        ? findAncestorTag(sel.anchorNode, root, ["code"])
+        : null;
+      if (existingCode && existingCode.parentElement?.tagName.toLowerCase() !== "pre") {
+        unwrapElementPreservingChildren(existingCode);
+      } else if (sel && sel.rangeCount > 0) {
+        const text = sel.toString();
+        const el = document.createElement("code");
+        el.textContent = text || "kod";
+        const r = sel.getRangeAt(0);
+        r.deleteContents();
+        r.insertNode(el);
+        placeCaretAfterNode(el);
+      }
+    } else if (command === "highlight") {
+      const existingMark = sel
+        ? findAncestorTag(sel.anchorNode, root, ["mark"])
+        : null;
+      if (existingMark) {
+        unwrapElementPreservingChildren(existingMark);
+      } else if (sel && sel.rangeCount > 0) {
+        const text = sel.toString();
+        if (text) {
+          const mark = document.createElement("mark");
+          mark.textContent = text;
+          const r = sel.getRangeAt(0);
+          r.deleteContents();
+          r.insertNode(mark);
+          placeCaretAfterNode(mark);
+        }
       }
     } else if (command === "clearFormat") {
       document.execCommand("removeFormat", false);
+      if (sel) {
+        const codeEl = findAncestorTag(sel.anchorNode, root, ["code", "mark"]);
+        if (codeEl && codeEl.parentElement?.tagName.toLowerCase() !== "pre") {
+          unwrapElementPreservingChildren(codeEl);
+        }
+        const quoteEl = findAncestorTag(sel.anchorNode, root, ["blockquote"]);
+        if (quoteEl) {
+          const p = document.createElement("p");
+          while (quoteEl.firstChild) p.appendChild(quoteEl.firstChild);
+          quoteEl.parentNode?.replaceChild(p, quoteEl);
+        }
+      }
       document.execCommand("formatBlock", false, "<p>");
     } else {
       document.execCommand(command, false, value);
@@ -389,16 +510,35 @@ function StudioEditorWorkspace() {
     checkSelection();
   };
 
+  const handleRemoveLink = () => {
+    if (!editorRef.current) return;
+    editorRef.current.focus();
+    if (savedRange && window.getSelection()) {
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(savedRange);
+    }
+    const sel = window.getSelection();
+    const anchor = sel
+      ? findAncestorTag(sel.anchorNode, editorRef.current, ["a"])
+      : null;
+    if (anchor) {
+      saveHistory();
+      unwrapElementPreservingChildren(anchor);
+      saveHistory();
+      updateEditorStats();
+    }
+    setIsLinkModalOpen(false);
+    toast.success("Havola olib tashlandi");
+  };
+
   const handleApplyLink = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editorRef.current) return;
-    let targetUrl = linkModalUrl.trim();
-    if (!targetUrl) {
-      toast.error("Iltimos, havola manzilini kiriting");
+    const normalizedUrl = normalizeSafeHref(linkModalUrl);
+    if (!normalizedUrl) {
+      toast.error("To‘g‘ri havola kiriting (masalan: https://geters.uz yoki /uz/hub/)");
       return;
-    }
-    if (!/^https?:\/\//i.test(targetUrl) && !targetUrl.startsWith("/")) {
-      targetUrl = `https://${targetUrl}`;
     }
 
     editorRef.current.focus();
@@ -408,23 +548,42 @@ function StudioEditorWorkspace() {
       sel?.addRange(savedRange);
     }
 
-    const displayText = linkModalText.trim() || targetUrl;
-    const isInternal = targetUrl.startsWith("/") || targetUrl.includes("geters.uz");
+    saveHistory();
+    const displayText = linkModalText.trim() || normalizedUrl;
+    const isInternal = isInternalHref(normalizedUrl);
     const sel = window.getSelection();
+    const existingAnchor = sel
+      ? findAncestorTag(sel.anchorNode, editorRef.current, ["a"])
+      : null;
 
-    if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
-      document.execCommand("createLink", false, targetUrl);
-    } else {
-      const targetAttr = isInternal ? "" : ' target="_blank" rel="noopener noreferrer"';
-      document.execCommand(
-        "insertHTML",
-        false,
-        `<a href="${targetUrl}"${targetAttr}>${displayText}</a>&nbsp;`
-      );
+    if (existingAnchor) {
+      existingAnchor.setAttribute("href", normalizedUrl);
+      existingAnchor.textContent = displayText;
+      if (isInternal) {
+        existingAnchor.removeAttribute("target");
+        existingAnchor.removeAttribute("rel");
+      } else {
+        existingAnchor.setAttribute("target", "_blank");
+        existingAnchor.setAttribute("rel", "noopener noreferrer nofollow");
+      }
+      placeCaretAfterNode(existingAnchor);
+    } else if (sel && sel.rangeCount > 0) {
+      const anchor = document.createElement("a");
+      anchor.setAttribute("href", normalizedUrl);
+      if (!isInternal) {
+        anchor.setAttribute("target", "_blank");
+        anchor.setAttribute("rel", "noopener noreferrer nofollow");
+      }
+      anchor.textContent = displayText;
+      const range = sel.getRangeAt(0);
+      range.deleteContents();
+      range.insertNode(anchor);
+      placeCaretAfterNode(anchor);
     }
 
     saveHistory();
     updateEditorStats();
+    checkSelection();
     setIsLinkModalOpen(false);
     toast.success("Havola qo‘shildi");
   };
@@ -491,15 +650,19 @@ function StudioEditorWorkspace() {
 
     htmlContent = htmlContent
       .replace(/<div><br\s*\/?><\/div>/gi, "<p><br /></p>")
-      .replace(/<div>(.*?)<\/div>/gi, "<p>$1</p>")
+      .replace(/<div>([\s\S]*?)<\/div>/gi, "<p>$1</p>")
       .replace(/<p><\/p>/gi, "<p><br /></p>");
+
+    const canonicalDoc = htmlToDocument(htmlContent || plainText);
+    const canonicalHtml = renderDocumentToHtml(canonicalDoc) || htmlContent || plainText;
 
     setIsSubmitting(true);
     try {
       const payload = {
         title: title.trim() || undefined,
         slug: slug.trim() || undefined,
-        content: htmlContent || plainText,
+        content: canonicalHtml,
+        contentDoc: canonicalDoc,
         postType: "thought" as const,
         contentKind,
         status,
@@ -549,6 +712,13 @@ function StudioEditorWorkspace() {
         : "text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-[#202327]"
     }`;
 
+  const floatBtn = (active: boolean) =>
+    `p-1.5 rounded-lg transition-colors cursor-pointer ${
+      active
+        ? "bg-[#2dd4bf] text-slate-950 font-bold"
+        : "text-slate-200 hover:text-white hover:bg-white/15"
+    }`;
+
   return (
     <div className="w-full max-w-6xl mx-auto space-y-5 pb-12 text-slate-800 dark:text-slate-200">
       {/* Top Studio Header */}
@@ -583,25 +753,25 @@ function StudioEditorWorkspace() {
           style={{ position: "fixed", top: `${floatingToolbar.top}px`, left: `${floatingToolbar.left}px`, zIndex: 60 }}
           className="flex items-center gap-0.5 p-1 rounded-xl bg-[#000000] text-white shadow-xl border border-[#2f3336]"
         >
-          <button type="button" onMouseDown={(e) => { e.preventDefault(); executeCommand("bold"); }} className={toolBtn(activeFormats.bold)}>
+          <button type="button" onMouseDown={(e) => { e.preventDefault(); executeCommand("bold"); }} className={floatBtn(activeFormats.bold)}>
             <Bold className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onMouseDown={(e) => { e.preventDefault(); executeCommand("italic"); }} className={toolBtn(activeFormats.italic)}>
+          <button type="button" onMouseDown={(e) => { e.preventDefault(); executeCommand("italic"); }} className={floatBtn(activeFormats.italic)}>
             <Italic className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onMouseDown={(e) => { e.preventDefault(); executeCommand("formatBlock", "<h2>"); }} className={`px-1.5 py-1 text-[11px] rounded-lg cursor-pointer ${activeFormats.h2 ? "bg-[#2dd4bf] text-white" : "text-slate-200 hover:bg-[#202327]"}`}>
+          <button type="button" onMouseDown={(e) => { e.preventDefault(); executeCommand("formatBlock", "<h2>"); }} className={`px-1.5 py-1 text-[11px] rounded-lg cursor-pointer ${activeFormats.h2 ? "bg-[#2dd4bf] text-slate-950 font-bold" : "text-slate-200 hover:bg-white/15"}`}>
             H2
           </button>
-          <button type="button" onMouseDown={(e) => { e.preventDefault(); executeCommand("formatBlock", "<h3>"); }} className={`px-1.5 py-1 text-[11px] rounded-lg cursor-pointer ${activeFormats.h3 ? "bg-[#2dd4bf] text-white" : "text-slate-200 hover:bg-[#202327]"}`}>
+          <button type="button" onMouseDown={(e) => { e.preventDefault(); executeCommand("formatBlock", "<h3>"); }} className={`px-1.5 py-1 text-[11px] rounded-lg cursor-pointer ${activeFormats.h3 ? "bg-[#2dd4bf] text-slate-950 font-bold" : "text-slate-200 hover:bg-white/15"}`}>
             H3
           </button>
-          <button type="button" onMouseDown={(e) => { e.preventDefault(); executeCommand("highlight"); }} className={toolBtn(activeFormats.highlight)}>
+          <button type="button" onMouseDown={(e) => { e.preventDefault(); executeCommand("highlight"); }} className={floatBtn(activeFormats.highlight)}>
             <Highlighter className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onMouseDown={(e) => { e.preventDefault(); executeCommand("code"); }} className={toolBtn(activeFormats.code)}>
+          <button type="button" onMouseDown={(e) => { e.preventDefault(); executeCommand("code"); }} className={floatBtn(activeFormats.code)}>
             <Code className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onMouseDown={(e) => { e.preventDefault(); executeCommand("link"); }} className={toolBtn(activeFormats.link)}>
+          <button type="button" onMouseDown={(e) => { e.preventDefault(); executeCommand("link"); }} className={floatBtn(activeFormats.link)}>
             <Link2 className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -648,13 +818,26 @@ function StudioEditorWorkspace() {
                   />
                 </div>
               </div>
-              <div className="flex justify-end gap-2">
-                <button type="button" onClick={() => setIsLinkModalOpen(false)} className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2f3336] text-xs cursor-pointer">
-                  Bekor qilish
-                </button>
-                <button type="submit" className="px-3.5 py-1.5 rounded-lg bg-[#2dd4bf] hover:bg-blue-600 text-white text-xs font-bold cursor-pointer">
-                  Saqlash
-                </button>
+              <div className="flex items-center justify-between gap-2">
+                {editingAnchor ? (
+                  <button
+                    type="button"
+                    onClick={handleRemoveLink}
+                    className="px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold cursor-pointer"
+                  >
+                    Olib tashlash
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => setIsLinkModalOpen(false)} className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2f3336] text-xs cursor-pointer">
+                    Bekor qilish
+                  </button>
+                  <button type="submit" className="px-3.5 py-1.5 rounded-lg bg-[#2dd4bf] hover:bg-teal-500 text-slate-950 text-xs font-bold cursor-pointer">
+                    Saqlash
+                  </button>
+                </div>
               </div>
             </form>
           </div>
@@ -808,7 +991,28 @@ function StudioEditorWorkspace() {
                 }}
                 onInput={() => {
                   updateEditorStats();
-                  saveHistory();
+                  scheduleHistorySave();
+                }}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+                    e.preventDefault();
+                    openLinkModal();
+                  } else if (
+                    (e.ctrlKey || e.metaKey) &&
+                    !e.shiftKey &&
+                    e.key.toLowerCase() === "z"
+                  ) {
+                    e.preventDefault();
+                    executeUndo();
+                  } else if (
+                    ((e.ctrlKey || e.metaKey) &&
+                      e.shiftKey &&
+                      e.key.toLowerCase() === "z") ||
+                    ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y")
+                  ) {
+                    e.preventDefault();
+                    executeRedo();
+                  }
                 }}
                 onKeyUp={checkSelection}
                 onMouseUp={checkSelection}

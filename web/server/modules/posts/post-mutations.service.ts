@@ -4,6 +4,11 @@ import { posts, users, postViews, slugRedirects, media } from "@/server/db/schem
 import { AppError } from "@/server/common/errors";
 import { isShortVideoDuration } from "@/server/common/video-metadata";
 import { sanitizeRichContent, stripHtmlToPlainText } from "@/server/common/sanitizer";
+import {
+  htmlToDocument,
+  renderDocumentToHtml,
+  type RichTextDocumentV1,
+} from "@/lib/rich-text/document";
 import { notifyFollowersNewPost } from "@/server/modules/notifications/notifications.service";
 import { generateSeoSlug } from "@/lib/seo/slugify";
 import {
@@ -44,18 +49,42 @@ async function resolveVideoDuration(videoUrl: string | null, initial: number | n
   return initial;
 }
 
+function resolveCanonicalPostContent(
+  rawContent: string | undefined,
+  rawDoc: RichTextDocumentV1 | null | undefined,
+  opts: { rejectEmptyAfterSanitize?: boolean } = {}
+): {
+  sanitizedContent: string;
+  canonicalDoc: RichTextDocumentV1;
+  plainText: string;
+} {
+  const sourceHtml = rawDoc
+    ? renderDocumentToHtml(rawDoc)
+    : rawContent || "";
+  const sanitizedContent = sanitizeRichContent(sourceHtml);
+  const plainText = stripHtmlToPlainText(sanitizedContent);
+
+  if (opts.rejectEmptyAfterSanitize && !plainText.trim()) {
+    throw AppError.validation(
+      "Xavfsizlik tekshiruvidan so‘ng post matni bo‘sh qolishi mumkin emas"
+    );
+  }
+
+  const canonicalDoc = rawDoc ?? htmlToDocument(sanitizedContent);
+  return { sanitizedContent, canonicalDoc, plainText };
+}
+
 export async function createPost(
   userId: string,
   input: PostEditorialInput
 ): Promise<PostResponse> {
-  const plainText = stripHtmlToPlainText(input.content || "");
+  const { sanitizedContent, canonicalDoc, plainText } =
+    resolveCanonicalPostContent(input.content, input.contentDoc);
   const norm = normalizeEditorialFields(input, plainText);
   const hasMedia = norm.sanitizedMediaUrls.length > 0 || Boolean(norm.videoUrl);
   if (!hasMedia && plainText.length < 5) {
     throw AppError.validation("Post matni kamida 5 ta belgidan iborat bo‘lishi kerak");
   }
-
-  const sanitizedContent = sanitizeRichContent(input.content || "");
   const words = plainText.split(/\s+/).filter(Boolean).length;
   const readingTimeMinutes = Math.max(1, Math.ceil(words / 180));
   const sanitizedProjectUrl = input.projectUrl ? input.projectUrl.trim().slice(0, 500) : null;
@@ -83,6 +112,7 @@ export async function createPost(
           slug: uniqueSlug,
           title: norm.sanitizedTitle,
           content: sanitizedContent,
+          contentDoc: canonicalDoc as unknown as Record<string, unknown>,
           postType,
           contentKind: norm.contentKind,
           status: norm.status,
@@ -171,6 +201,7 @@ export async function createPost(
       slug: inserted.slug,
       title: inserted.title,
       content: inserted.content,
+      contentDoc: canonicalDoc,
       postType: inserted.postType || "thought",
       contentKind: inserted.contentKind,
       status: inserted.status,
@@ -259,7 +290,7 @@ export async function deletePost(postId: string, userId: string): Promise<void> 
 export async function updatePost(
   postId: string,
   userId: string,
-  data: Partial<PostEditorialInput> & { content: string }
+  data: Partial<PostEditorialInput>
 ): Promise<PostResponse> {
   if (!UUID_REGEX.test(postId)) {
     throw AppError.notFound("Tahrirlanmoqchi bo‘lgan post topilmadi");
@@ -287,12 +318,14 @@ export async function updatePost(
     }
 
     const trimmedContent = typeof data.content === "string" ? data.content.trim() : "";
-    if (!trimmedContent) {
+    if (!trimmedContent && !data.contentDoc) {
       throw AppError.badRequest("Post matni bo‘sh bo‘lishi mumkin emas");
     }
 
-    const sanitizedContent = sanitizeRichContent(trimmedContent);
-    const plainText = stripHtmlToPlainText(sanitizedContent);
+    const { sanitizedContent, canonicalDoc, plainText } =
+      resolveCanonicalPostContent(trimmedContent, data.contentDoc, {
+        rejectEmptyAfterSanitize: true,
+      });
     const wordCount = plainText.split(/\s+/).filter(Boolean).length;
     const readingTimeMinutes = Math.max(1, Math.ceil(wordCount / 180));
 
@@ -357,6 +390,7 @@ export async function updatePost(
           slug: finalSlug,
           title: data.title !== undefined ? norm.sanitizedTitle : undefined,
           content: sanitizedContent,
+          contentDoc: canonicalDoc as unknown as Record<string, unknown>,
           postType:
             data.postType !== undefined
               ? data.postType === "project"

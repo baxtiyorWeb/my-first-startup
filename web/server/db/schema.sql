@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS "posts" (
     "slug" VARCHAR(340),
     "title" VARCHAR(300),
     "content" TEXT NOT NULL,
+    "content_doc" JSONB,
     "post_type" VARCHAR(30) NOT NULL DEFAULT 'thought', -- 'thought' | 'project'
     "content_kind" VARCHAR(24) NOT NULL DEFAULT 'article', -- 'article' | 'video' | 'news' | 'thought'
     "status" VARCHAR(20) NOT NULL DEFAULT 'published',     -- 'draft' | 'published' | 'archived'

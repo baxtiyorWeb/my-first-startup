@@ -720,6 +720,7 @@ class FeedController extends ChangeNotifier {
   Future<Post> createPost({
     required Author author,
     required String content,
+    Map<String, dynamic>? contentDoc,
     String? title,
     String postType = 'thought',
     String? contentKind,
@@ -736,6 +737,7 @@ class FeedController extends ChangeNotifier {
     final created = await _repository.createPost(
       author: author,
       content: content,
+      contentDoc: contentDoc,
       title: title,
       postType: postType,
       contentKind: contentKind,
@@ -766,6 +768,7 @@ class FeedController extends ChangeNotifier {
     String postId, {
     String? title,
     required String content,
+    Map<String, dynamic>? contentDoc,
     List<String>? tags,
     List<String>? tagIds,
     List<String>? mediaUrls,
@@ -774,6 +777,7 @@ class FeedController extends ChangeNotifier {
       postId,
       title: title,
       content: content,
+      contentDoc: contentDoc,
       tags: tags,
       tagIds: tagIds,
       mediaUrls: mediaUrls,

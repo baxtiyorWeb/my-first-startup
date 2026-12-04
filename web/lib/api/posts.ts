@@ -1,4 +1,5 @@
 import { apiClient } from "./client";
+import type { RichTextDocumentV1 } from "@/lib/rich-text/document";
 import type {
   Post,
   PostType,
@@ -25,6 +26,7 @@ export interface PostResponse {
   };
   title?: string | null;
   content: string;
+  contentDoc?: RichTextDocumentV1 | null;
   postType?: PostType;
   contentKind?: ContentKind;
   status?: ContentStatus;
@@ -86,6 +88,7 @@ export function mapPostResponseToPost(p: PostResponse): Post {
     },
     title: p.title || undefined,
     content: p.content,
+    ...(p.contentDoc ? { contentDoc: p.contentDoc } : {}),
     postType: p.postType || "thought",
     contentKind: p.contentKind || "thought",
     status: p.status || "published",
@@ -159,6 +162,7 @@ export interface CreatePostPayload {
   title?: string | null;
   slug?: string;
   content: string;
+  contentDoc?: RichTextDocumentV1 | null;
   postType?: PostType;
   contentKind?: ContentKind;
   status?: ContentStatus;

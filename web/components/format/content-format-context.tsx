@@ -263,6 +263,8 @@ function sanitizeHtmlSafe(html: string, searchQuery?: string): string {
       "b",
       "em",
       "i",
+      "s",
+      "del",
       "ul",
       "ol",
       "li",
@@ -278,6 +280,9 @@ function sanitizeHtmlSafe(html: string, searchQuery?: string): string {
       "td",
       "hr",
     ]);
+
+    const safeClassRegex =
+      /^(?:language-[a-z0-9_-]{1,32}|hljs(?:-[a-z0-9_-]{1,32})?|bg-amber-[a-z0-9\/_-]{1,32})$/i;
 
     const cleanNode = (node: Node) => {
       const children = Array.from(node.childNodes);
@@ -309,15 +314,59 @@ function sanitizeHtmlSafe(html: string, searchQuery?: string): string {
               tagName === "a" &&
               (attrName === "href" || attrName === "title")
             ) {
-              const val = attr.value.toLowerCase().trim();
-              if (val.startsWith("javascript:") || val.startsWith("data:")) {
-                el.removeAttribute(attr.name);
-              } else {
-                el.setAttribute("target", "_blank");
-                el.setAttribute("rel", "noopener noreferrer nofollow");
+              if (attrName === "href") {
+                const safeHref = normalizeExternalUrl(attr.value) ||
+                  (/^(\/(?!\/)[^\s]*|#[a-zA-Z0-9_-]{1,120}|mailto:[^\s@]+@[^\s@]+\.[^\s@]+)$/.test(
+                    attr.value.trim()
+                  )
+                    ? attr.value.trim()
+                    : null);
+                if (!safeHref) {
+                  el.removeAttribute(attr.name);
+                } else {
+                  el.setAttribute("href", safeHref);
+                  const isInternal =
+                    safeHref.startsWith("#") ||
+                    (safeHref.startsWith("/") && !safeHref.startsWith("//")) ||
+                    /^(?:https?:\/\/)?(?:www\.)?geters\.uz(?:\/|$)/i.test(safeHref);
+                  if (isInternal) {
+                    el.removeAttribute("target");
+                    el.removeAttribute("rel");
+                  } else {
+                    el.setAttribute("target", "_blank");
+                    el.setAttribute("rel", "noopener noreferrer nofollow");
+                  }
+                }
               }
-            } else if (attrName === "class") {
-              // allow class
+            } else if (
+              tagName === "img" &&
+              (attrName === "src" ||
+                attrName === "alt" ||
+                attrName === "title" ||
+                attrName === "width" ||
+                attrName === "height" ||
+                attrName === "loading")
+            ) {
+              if (attrName === "src") {
+                const safeSrc = normalizeExternalUrl(attr.value);
+                if (!safeSrc) {
+                  el.removeAttribute(attr.name);
+                } else {
+                  el.setAttribute("src", safeSrc);
+                }
+              }
+            } else if (
+              attrName === "class" &&
+              (tagName === "mark" || tagName === "pre" || tagName === "code")
+            ) {
+              const safeClasses = attr.value
+                .split(/\s+/)
+                .filter((c) => safeClassRegex.test(c));
+              if (safeClasses.length > 0) {
+                el.setAttribute("class", safeClasses.join(" "));
+              } else {
+                el.removeAttribute("class");
+              }
             } else {
               el.removeAttribute(attr.name);
             }
@@ -399,7 +448,7 @@ function sanitizeHtmlSafe(html: string, searchQuery?: string): string {
 
     return doc.body.innerHTML;
   } catch {
-    return html;
+    return escapeHtmlText(html);
   }
 }
 
@@ -469,9 +518,13 @@ export function ContentFormatProvider({
             [&_b]:font-bold [&_b]:text-slate-900 [&_b]:dark:text-slate-100
             [&_strong]:font-bold [&_strong]:text-slate-900 [&_strong]:dark:text-slate-100
             [&_i]:italic [&_em]:italic
+            [&_s]:line-through [&_del]:line-through
             [&_h2]:text-base [&_h2]:sm:text-lg [&_h2]:font-bold [&_h2]:text-slate-950 [&_h2]:dark:text-slate-50 [&_h2]:mt-2.5 [&_h2]:mb-1.5
+            [&_h3]:text-sm [&_h3]:sm:text-base [&_h3]:font-semibold [&_h3]:text-slate-900 [&_h3]:dark:text-slate-100 [&_h3]:mt-2 [&_h3]:mb-1
             [&_blockquote]:border-l-2 [&_blockquote]:border-slate-300 [&_blockquote]:dark:border-slate-700 [&_blockquote]:pl-3.5 [&_blockquote]:my-2 [&_blockquote]:italic [&_blockquote]:text-slate-600 [&_blockquote]:dark:text-slate-400 [&_blockquote]:bg-slate-50/60 [&_blockquote]:dark:bg-slate-800/30 [&_blockquote]:py-1 [&_blockquote]:rounded-r
+            [&_pre]:font-mono [&_pre]:text-[12px] [&_pre]:bg-slate-900 [&_pre]:dark:bg-black [&_pre]:text-slate-100 [&_pre]:border [&_pre]:border-slate-800 [&_pre]:rounded-lg [&_pre]:px-3.5 [&_pre]:py-2.5 [&_pre]:my-2 [&_pre]:overflow-x-auto
             [&_code]:font-mono [&_code]:text-[12px] [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded [&_code]:bg-slate-100 [&_code]:dark:bg-slate-800 [&_code]:text-slate-800 [&_code]:dark:text-slate-200 [&_code]:border [&_code]:border-slate-200/80 [&_code]:dark:border-slate-700
+            [&_pre_code]:bg-transparent [&_pre_code]:dark:bg-transparent [&_pre_code]:border-0 [&_pre_code]:p-0 [&_pre_code]:text-inherit
             [&_mark]:bg-amber-100 [&_mark]:dark:bg-amber-950/60 [&_mark]:text-amber-950 [&_mark]:dark:text-amber-200 [&_mark]:px-1 [&_mark]:py-0.5 [&_mark]:rounded
             [&_ul]:list-disc [&_ul]:list-inside [&_ul]:my-1.5 [&_ul]:space-y-0.5
             [&_ol]:list-decimal [&_ol]:list-inside [&_ol]:my-1.5 [&_ol]:space-y-0.5

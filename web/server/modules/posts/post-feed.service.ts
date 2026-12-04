@@ -128,12 +128,15 @@ export async function assertCanAccessPost(
   };
 }
 
-function buildPostSelectFields(safeUserId?: string, includeTranscript = false) {
+function buildPostSelectFields(safeUserId?: string, includeRichDetail = false) {
   return {
     id: posts.id,
     slug: posts.slug,
     title: posts.title,
     content: posts.content,
+    contentDoc: includeRichDetail
+      ? posts.contentDoc
+      : sql<null>`NULL`,
     postType: posts.postType,
     contentKind: posts.contentKind,
     status: posts.status,
@@ -152,7 +155,7 @@ function buildPostSelectFields(safeUserId?: string, includeTranscript = false) {
     bunnyVideoId: posts.bunnyVideoId,
     videoDurationSeconds: posts.videoDurationSeconds,
     videoChapters: posts.videoChapters,
-    transcript: includeTranscript ? posts.transcript : sql<null>`NULL`,
+    transcript: includeRichDetail ? posts.transcript : sql<null>`NULL`,
     publishedAt: posts.publishedAt,
     projectUrl: posts.projectUrl,
     projectStage: posts.projectStage,

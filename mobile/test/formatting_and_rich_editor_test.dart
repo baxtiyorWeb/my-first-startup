@@ -1,5 +1,9 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:mobile/core/rich_text/rich_text_document.dart';
 import 'package:mobile/core/utils/formatters.dart';
 import 'package:mobile/core/widgets/app_rich_content_view.dart';
 import 'package:mobile/features/feed/presentation/widgets/create_post_format_toolbar.dart';
@@ -37,13 +41,9 @@ void main() {
 
       final md = ContentUtils.htmlToMarkdown(html);
 
-      // Must not contain stray ** on an empty line
       expect(md.contains(RegExp(r'^\s*\*\*\s*$', multiLine: true)), isFalse);
-      // Must not contain nested ### **
       expect(md.contains('### **'), isFalse);
-      // Must not contain trailing **
       expect(md.contains(RegExp(r'\s+\*\*$', multiLine: true)), isFalse);
-      // Headings should be clean
       expect(md, contains('## 1. Dasturchilik o\'lyaptimi? Yo\'q, u endi voyaga yetdi'));
       expect(md, contains('### 2. AI tarjima qilsa, ingliz tilining nima keragi bor?'));
     });
@@ -55,136 +55,6 @@ void main() {
       expect(cleaned.contains(RegExp(r'^\s*\*\*\s*$', multiLine: true)), isFalse);
       expect(cleaned, contains('### Sarlavha'));
       expect(cleaned, contains('Matn'));
-    });
-  });
-
-  group('FormattedTextEditingController formatting actions', () {
-    test('applyFormat wraps selection and toggles unwrapping', () {
-      final controller = FormattedTextEditingController(text: 'Dasturchilik kelajagi');
-      controller.selection = const TextSelection(baseOffset: 0, extentOffset: 12); // "Dasturchilik"
-
-      controller.applyFormat('**', '**');
-      expect(controller.text, '**Dasturchilik** kelajagi');
-
-      // Now toggle off
-      controller.selection = const TextSelection(baseOffset: 0, extentOffset: 16); // "**Dasturchilik**"
-      controller.applyFormat('**', '**');
-      expect(controller.text, 'Dasturchilik kelajagi');
-    });
-
-    test('applyLinePrefix toggles heading and quote prefixes', () {
-      final controller = FormattedTextEditingController(text: 'Sarlavha matni');
-      controller.selection = const TextSelection.collapsed(offset: 4);
-
-      controller.applyLinePrefix('## ');
-      expect(controller.text, '## Sarlavha matni');
-
-      // Toggling again removes prefix
-      controller.selection = const TextSelection.collapsed(offset: 6);
-      controller.applyLinePrefix('## ');
-      expect(controller.text, 'Sarlavha matni');
-
-      // Applying quote prefix
-      controller.selection = const TextSelection.collapsed(offset: 0);
-      controller.applyLinePrefix('> ');
-      expect(controller.text, '> Sarlavha matni');
-    });
-
-    test('insertLink inserts link markdown snippet', () {
-      final controller = FormattedTextEditingController(text: 'Tashrif buyuring: ');
-      controller.selection = TextSelection.collapsed(offset: controller.text.length);
-
-      controller.insertLink(defaultLabel: 'Geters', defaultUrl: 'https://geters.uz');
-      expect(controller.text, 'Tashrif buyuring: [Geters](https://geters.uz)');
-    });
-  });
-
-  group('Formatting Toolbar & AppRichContentView Widgets', () {
-    testWidgets('CreatePostFormatToolbar buttons trigger formatting', (tester) async {
-      final controller = FormattedTextEditingController(text: 'Test matn');
-      controller.selection = const TextSelection(baseOffset: 0, extentOffset: 4); // "Test"
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: CreatePostFormatToolbar(
-              controller: controller,
-              isDark: false,
-            ),
-          ),
-        ),
-      );
-
-      expect(find.text('H2'), findsOneWidget);
-      expect(find.text('H3'), findsOneWidget);
-      expect(find.byIcon(Icons.format_bold_rounded), findsOneWidget);
-
-      await tester.tap(find.byIcon(Icons.format_bold_rounded));
-      await tester.pump();
-
-      expect(controller.text, '**Test** matn');
-    });
-
-    testWidgets('AppRichContentView renders headings, quotes, and paragraphs', (tester) async {
-      const content = '## Katta yangilik\n\n> Muhim fikr\n\nOddiy matn qismi.';
-
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: AppRichContentView(
-              content: content,
-              isDark: false,
-            ),
-          ),
-        ),
-      );
-
-      expect(find.text('Katta yangilik'), findsOneWidget);
-      expect(find.text('Muhim fikr'), findsOneWidget);
-      expect(find.text('Oddiy matn qismi.'), findsOneWidget);
-    });
-
-    testWidgets('FormattedTextEditingController preserves 1:1 character length and AppRichContentView updates blocks cleanly', (tester) async {
-      const sample = '## Sarlavha\n> Iqtibos\n• Element\n`kod` va [Geters](https://geters.uz)';
-      final controller = FormattedTextEditingController(text: sample);
-      addTearDown(controller.dispose);
-
-      late BuildContext capturedContext;
-      String currentContent = '<p>Birinchi <b>matn</b></p>';
-      late StateSetter setContentState;
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: StatefulBuilder(
-              builder: (context, setState) {
-                capturedContext = context;
-                setContentState = setState;
-                return AppRichContentView(
-                  content: currentContent,
-                  isDark: false,
-                );
-              },
-            ),
-          ),
-        ),
-      );
-
-      final span = controller.buildTextSpan(
-        context: capturedContext,
-        style: const TextStyle(fontSize: 15),
-        withComposing: false,
-      );
-      expect(span.toPlainText().length, sample.length);
-      expect(find.textContaining('Birinchi'), findsOneWidget);
-
-      setContentState(() => currentContent = '## Yangi blok\n\nIkkinchi matn');
-      await tester.pump();
-      expect(find.text('Yangi blok'), findsOneWidget);
-      expect(find.text('Ikkinchi matn'), findsOneWidget);
-
-      expect(ContentUtils.stripHtml('<p>Salom <b>Geters</b></p>'), 'Salom Geters');
-      expect(ContentUtils.stripHtml('<p>Salom <b>Geters</b></p>'), 'Salom Geters');
     });
 
     test('ContentUtils converts valid/schemeless links and strips broken placeholders', () {
@@ -201,8 +71,167 @@ void main() {
         '<p>Test: Havola</p>',
       );
     });
+  });
 
-    testWidgets('CreatePostFormatToolbar link button opens dialog and inserts normalized link', (tester) async {
+  group('Zero-Markdown WYSIWYG FormattedTextEditingController', () {
+    test('applyFormat toggles bold without injecting raw ** into text', () {
+      final controller = FormattedTextEditingController(text: 'Dasturchilik kelajagi');
+      addTearDown(controller.dispose);
+      controller.selection = const TextSelection(baseOffset: 0, extentOffset: 12);
+
+      controller.applyFormat('**', '**');
+      expect(controller.text, 'Dasturchilik kelajagi');
+      expect(controller.text.contains('**'), isFalse);
+      expect(controller.isMarkActive(RichInlineMark.bold), isTrue);
+      expect(controller.toHtml(), contains('<b>Dasturchilik</b> kelajagi'));
+
+      controller.applyFormat('**', '**');
+      expect(controller.isMarkActive(RichInlineMark.bold), isFalse);
+      expect(controller.text, 'Dasturchilik kelajagi');
+    });
+
+    test('applyLinePrefix toggles H2 and Quote without injecting raw ## or >', () {
+      final controller = FormattedTextEditingController(text: 'Sarlavha matni');
+      addTearDown(controller.dispose);
+      controller.selection = const TextSelection.collapsed(offset: 4);
+
+      controller.applyLinePrefix('## ');
+      expect(controller.text, 'Sarlavha matni');
+      expect(controller.currentBlockType, RichBlockType.heading2);
+      expect(controller.toHtml(), '<h2>Sarlavha matni</h2>');
+
+      // Toggle off back to paragraph
+      controller.applyLinePrefix('## ');
+      expect(controller.currentBlockType, RichBlockType.paragraph);
+
+      // Apply quote without '>' leakage
+      controller.applyLinePrefix('> ');
+      expect(controller.text, 'Sarlavha matni');
+      expect(controller.currentBlockType, RichBlockType.blockquote);
+      expect(controller.toHtml(), '<blockquote>Sarlavha matni</blockquote>');
+    });
+
+    test('insertLink inserts clean visible text with zero [label](url) syntax', () {
+      final controller = FormattedTextEditingController(text: 'Tashrif buyuring: ');
+      addTearDown(controller.dispose);
+      controller.selection = TextSelection.collapsed(offset: controller.text.length);
+
+      controller.insertLink(defaultLabel: 'Geters', defaultUrl: 'https://geters.uz');
+      expect(controller.text, 'Tashrif buyuring: Geters');
+      expect(controller.text.contains('['), isFalse);
+      expect(controller.text.contains('https://'), isFalse);
+      expect(
+        controller.toHtml(),
+        '<p>Tashrif buyuring: <a href="https://geters.uz">Geters</a></p>',
+      );
+    });
+
+    test('collapsed typing mark applies bold to newly typed characters and undo/redo restores state', () {
+      final controller = FormattedTextEditingController(text: 'Salom ');
+      addTearDown(controller.dispose);
+      controller.selection = TextSelection.collapsed(offset: controller.text.length);
+
+      controller.toggleMark(RichInlineMark.bold);
+      expect(controller.isMarkActive(RichInlineMark.bold), isTrue);
+
+      controller.value = const TextEditingValue(
+        text: 'Salom Geters',
+        selection: TextSelection.collapsed(offset: 12),
+      );
+
+      expect(controller.toHtml(), '<p>Salom <b>Geters</b></p>');
+      expect(controller.canUndo, isTrue);
+
+      controller.undo();
+      expect(controller.text, 'Salom ');
+      expect(controller.canRedo, isTrue);
+
+      controller.redo();
+      expect(controller.text, 'Salom Geters');
+      expect(controller.toHtml(), '<p>Salom <b>Geters</b></p>');
+    });
+
+    test('loadHtml strips raw markdown/HTML delimiters and preserves clean visual editor text', () {
+      final controller = FormattedTextEditingController();
+      addTearDown(controller.dispose);
+
+      controller.loadHtml('<h2>Yangilik</h2><p>Bu <b>qalin</b> va <a href="https://example.org">sayt</a></p>');
+      expect(controller.text, 'Yangilik\nBu qalin va sayt');
+      expect(controller.text.contains('##'), isFalse);
+      expect(controller.text.contains('**'), isFalse);
+      expect(controller.text.contains('[sayt]'), isFalse);
+
+      final doc = controller.toDocument();
+      expect(doc.blocks.length, 2);
+      expect(doc.blocks[0].type, RichBlockType.heading2);
+      expect(doc.blocks[1].type, RichBlockType.paragraph);
+      expect(doc.blocks[1].spans.last.href, 'https://example.org');
+    });
+  });
+
+  group('Cross-Platform RichTextDocument Parity (Shared Fixtures)', () {
+    test('round-trips shared/rich-text-fixtures.json with zero semantic loss', () {
+      final fixtureFile = File('../shared/rich-text-fixtures.json');
+      expect(fixtureFile.existsSync(), isTrue);
+
+      final fixtures = jsonDecode(fixtureFile.readAsStringSync()) as Map<String, dynamic>;
+      final richArticleJson = fixtures['richArticle'] as Map<String, dynamic>;
+      final doc = RichTextDocument.fromJson(richArticleJson);
+
+      expect(doc.version, 1);
+      expect(doc.blocks.length, 7);
+      expect(doc.toPlainText(), contains('O‘zbekistonda Go-Getters 🚀'));
+
+      final html = doc.toHtml();
+      final reparsed = RichTextDocument.fromHtml(html);
+
+      expect(reparsed.blocks.length, doc.blocks.length);
+      expect(reparsed.blocks[0].type, RichBlockType.heading2);
+      expect(reparsed.blocks[1].type, RichBlockType.heading3);
+      expect(reparsed.blocks[3].type, RichBlockType.blockquote);
+      expect(reparsed.blocks[4].type, RichBlockType.bulletList);
+      expect(reparsed.blocks[5].type, RichBlockType.orderedList);
+      expect(reparsed.blocks[6].type, RichBlockType.codeBlock);
+      expect(reparsed.toHtml(), html);
+
+      final legacyMdDoc = RichTextDocument.fromHtml(fixtures['legacyMarkdown'] as String);
+      expect(legacyMdDoc.blocks.first.type, RichBlockType.heading2);
+      expect(legacyMdDoc.toHtml(), contains('<a href="https://geters.uz"'));
+    });
+  });
+
+  group('Formatting Toolbar & AppRichContentView Widgets', () {
+    testWidgets('CreatePostFormatToolbar bold toggle updates styling without raw **', (tester) async {
+      final controller = FormattedTextEditingController(text: 'Test matn');
+      addTearDown(controller.dispose);
+      controller.selection = const TextSelection(baseOffset: 0, extentOffset: 4);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CreatePostFormatToolbar(
+              controller: controller,
+              isDark: false,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('H2'), findsOneWidget);
+      expect(find.text('H3'), findsOneWidget);
+      expect(find.byIcon(Icons.format_bold_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.format_list_numbered_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.undo_rounded), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.format_bold_rounded));
+      await tester.pump();
+
+      expect(controller.text, 'Test matn');
+      expect(controller.isMarkActive(RichInlineMark.bold), isTrue);
+      expect(controller.toHtml(), '<p><b>Test</b> matn</p>');
+    });
+
+    testWidgets('CreatePostFormatToolbar link button inserts clean visual link without raw Markdown', (tester) async {
       final controller = FormattedTextEditingController(text: 'Batafsil: ');
       addTearDown(controller.dispose);
       controller.selection = TextSelection.collapsed(offset: controller.text.length);
@@ -229,7 +258,80 @@ void main() {
       await tester.tap(find.text('Qo‘shish'));
       await tester.pumpAndSettle();
 
-      expect(controller.text, 'Batafsil: [Geters](https://geters.uz)');
+      expect(controller.text, 'Batafsil: Geters');
+      expect(controller.text.contains('['), isFalse);
+      expect(
+        controller.toHtml(),
+        '<p>Batafsil: <a href="https://geters.uz">Geters</a></p>',
+      );
+    });
+
+    testWidgets('AppRichContentView renders headings, quotes, ordered lists, and paragraphs', (tester) async {
+      const content = '<h2>Katta yangilik</h2><blockquote>Muhim fikr</blockquote><ol><li>Birinchi</li><li>Ikkinchi</li></ol><p>Oddiy matn qismi.</p>';
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: AppRichContentView(
+              content: content,
+              isDark: false,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Katta yangilik'), findsOneWidget);
+      expect(find.text('Muhim fikr'), findsOneWidget);
+      expect(find.text('1.'), findsOneWidget);
+      expect(find.text('Birinchi'), findsOneWidget);
+      expect(find.text('Oddiy matn qismi.'), findsOneWidget);
+    });
+
+    testWidgets('FormattedTextEditingController preserves 1:1 character length with IME composing & AppRichContentView updates', (tester) async {
+      final controller = FormattedTextEditingController();
+      addTearDown(controller.dispose);
+      controller.loadHtml('<h2>Sarlavha</h2><blockquote>Iqtibos</blockquote><ul><li>Element</li></ul><p><code>kod</code> va <a href="https://geters.uz">Geters</a></p>');
+
+      late BuildContext capturedContext;
+      String currentContent = '<p>Birinchi <b>matn</b></p>';
+      late StateSetter setContentState;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                capturedContext = context;
+                setContentState = setState;
+                return AppRichContentView(
+                  content: currentContent,
+                  isDark: false,
+                );
+              },
+            ),
+          ),
+        ),
+      );
+
+      controller.value = TextEditingValue(
+        text: controller.text,
+        selection: TextSelection.collapsed(offset: controller.text.length),
+        composing: const TextRange(start: 0, end: 5),
+      );
+      final span = controller.buildTextSpan(
+        context: capturedContext,
+        style: const TextStyle(fontSize: 15),
+        withComposing: true,
+      );
+      expect(span.toPlainText().length, controller.text.length);
+      expect(find.textContaining('Birinchi'), findsOneWidget);
+
+      setContentState(() => currentContent = '## Yangi blok\n\nIkkinchi matn');
+      await tester.pump();
+      expect(find.text('Yangi blok'), findsOneWidget);
+      expect(find.text('Ikkinchi matn'), findsOneWidget);
+
+      expect(ContentUtils.stripHtml('<p>Salom <b>Geters</b></p>'), 'Salom Geters');
     });
 
     testWidgets('AppRichContentView renders markdown and bare links cleanly', (tester) async {

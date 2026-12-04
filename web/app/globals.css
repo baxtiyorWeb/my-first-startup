@@ -411,10 +411,8 @@ body {
   display: block;
 }
 
-@media (prefers-color-scheme: dark) {
-  .gogetters-rich-editor:empty::before {
-    color: #71767b;
-  }
+.dark .gogetters-rich-editor:empty::before {
+  color: #71767b;
 }
 
 .gogetters-rich-editor p {
@@ -449,11 +447,9 @@ body {
   border-radius: 0 0.375rem 0.375rem 0;
 }
 
-@media (prefers-color-scheme: dark) {
-  .gogetters-rich-editor blockquote {
-    border-left-color: #e7e9ea;
-    background: rgba(22, 24, 28, 0.6);
-  }
+.dark .gogetters-rich-editor blockquote {
+  border-left-color: #e7e9ea;
+  background: rgba(22, 24, 28, 0.6);
 }
 
 .gogetters-rich-editor ul {
@@ -482,12 +478,10 @@ body {
   border-radius: 0.25rem;
 }
 
-@media (prefers-color-scheme: dark) {
-  .gogetters-rich-editor code {
-    background: #202327;
-    border-color: #2f3336;
-    color: #e7e9ea;
-  }
+.dark .gogetters-rich-editor code {
+  background: #202327;
+  border-color: #2f3336;
+  color: #e7e9ea;
 }
 
 .gogetters-rich-editor pre {
@@ -501,11 +495,9 @@ body {
   margin: 1rem 0;
 }
 
-@media (prefers-color-scheme: dark) {
-  .gogetters-rich-editor pre {
-    background: #000000;
-    border: 1px solid #2f3336;
-  }
+.dark .gogetters-rich-editor pre {
+  background: #000000;
+  border: 1px solid #2f3336;
 }
 
 .gogetters-rich-editor mark {
@@ -515,11 +507,9 @@ body {
   border-radius: 0.2rem;
 }
 
-@media (prefers-color-scheme: dark) {
-  .gogetters-rich-editor mark {
-    background: #665200;
-    color: #ffd400;
-  }
+.dark .gogetters-rich-editor mark {
+  background: #665200;
+  color: #ffd400;
 }
 
 .gogetters-rich-editor a {
@@ -528,10 +518,8 @@ body {
   text-underline-offset: 3px;
 }
 
-@media (prefers-color-scheme: dark) {
-  .gogetters-rich-editor a {
-    color: #5eead4;
-  }
+.dark .gogetters-rich-editor a {
+  color: #5eead4;
 }
 
 /* Preserve empty lines, paragraph gaps, and line breaks in posts and rich editor */

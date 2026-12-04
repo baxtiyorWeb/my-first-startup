@@ -6,6 +6,10 @@ import { successResponse, errorResponse } from "@/server/common/response";
 import { AppError } from "@/server/common/errors";
 import { enforceRateLimit } from "@/server/common/rate-limiter";
 import { isSafeHttpUrl } from "@/server/common/security";
+import {
+  RichTextDocumentSchema,
+  documentToPlainText,
+} from "@/lib/rich-text/document";
 
 const VideoChapterSchema = z.object({
   time: z.string().max(16),
@@ -31,7 +35,8 @@ const CreatePostSchema = z
   .object({
     title: z.string().optional(),
     slug: z.string().optional(),
-    content: z.string().optional().default(""),
+    content: z.string().max(100_000).optional().default(""),
+    contentDoc: RichTextDocumentSchema.optional().nullable(),
     postType: z.enum(["thought", "project"]).optional().default("thought"),
     contentKind: z.enum(["article", "video", "news", "thought"]).optional().default("thought"),
     status: z.enum(["draft", "published", "archived"]).optional().default("published"),
@@ -72,8 +77,9 @@ const CreatePostSchema = z
     const hasMedia =
       (Array.isArray(data.mediaUrls) && data.mediaUrls.length > 0) ||
       Boolean(data.videoUrl && data.videoUrl.trim());
-    const trimmed = (data.content || "").trim();
-    if (!hasMedia && trimmed.length < 5) {
+    const docPlain = data.contentDoc ? documentToPlainText(data.contentDoc) : "";
+    const effectiveLen = Math.max((data.content || "").trim().length, docPlain.trim().length);
+    if (!hasMedia && effectiveLen < 5) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["content"],

@@ -11,7 +11,7 @@ class RichInlineTextHelper {
       RegExp(r'^\[([^\[\]]+)\]\(([^\)\s]+)\)$');
   static final RegExp _trailingBarePunctRegex = RegExp(r'[.,;:!?]+$');
   static final RegExp _inlineRegex = RegExp(
-    r'(\*\*[^\*\n]+?\*\*)|(?<!\*)(\*[^\*\n]+?\*)(?!\*)|(`[^`\n]+?`)|(\[[^\[\]\n]+\]\([^\)\s\n]+\))|((?:https?:\/\/|www\.)[^\s<>\[\]]+)',
+    r'(\*\*[^\*\n]+?\*\*)|(?<!\*)(\*[^\*\n]+?\*)(?!\*)|(`[^`\n]+?`)|(~~[^~\n]+?~~)|(\[[^\[\]\n]+\]\([^\)\s\n]+\))|((?:https?:\/\/|www\.)[^\s<>\[\]]+)',
     caseSensitive: false,
   );
   static final RegExp _feedLinePrefixRegex =
@@ -61,6 +61,10 @@ class RichInlineTextHelper {
           RichInlineToken.code(matched.substring(1, matched.length - 1)),
         );
       } else if (match.group(4) != null) {
+        tokens.add(
+          RichInlineToken.strike(matched.substring(2, matched.length - 2)),
+        );
+      } else if (match.group(5) != null) {
         final linkMatch = _linkMatchRegex.firstMatch(matched);
         final label = (linkMatch?.group(1) ?? '').trim();
         final rawUrl = (linkMatch?.group(2) ?? '').trim();
@@ -70,7 +74,7 @@ class RichInlineTextHelper {
         } else {
           tokens.add(RichInlineToken.plain(label.isNotEmpty ? label : matched));
         }
-      } else if (match.group(5) != null) {
+      } else if (match.group(6) != null) {
         var bare = matched;
         var trailing = '';
         final punctMatch = _trailingBarePunctRegex.firstMatch(bare);
@@ -174,6 +178,11 @@ class RichInlineTextHelper {
                 ),
               ),
             ),
+          );
+        case RichInlineKind.strike:
+          return TextSpan(
+            text: token.text,
+            style: baseStyle.copyWith(decoration: TextDecoration.lineThrough),
           );
         case RichInlineKind.link:
           final url = token.url ?? '';
@@ -312,6 +321,7 @@ class _AppRichContentViewState extends State<AppRichContentView> {
     final blocks = <_RichBlock>[];
 
     List<String> listBuffer = [];
+    bool listOrdered = false;
     List<String> quoteBuffer = [];
     List<String> codeBuffer = [];
     bool inCodeBlock = false;
@@ -320,7 +330,7 @@ class _AppRichContentViewState extends State<AppRichContentView> {
       if (listBuffer.isNotEmpty) {
         blocks.add(
           _RichBlock(
-            type: _BlockType.list,
+            type: listOrdered ? _BlockType.orderedList : _BlockType.list,
             lineTokens: listBuffer
                 .map(RichInlineTextHelper.tokenizeInline)
                 .toList(growable: false),
@@ -402,10 +412,16 @@ class _AppRichContentViewState extends State<AppRichContentView> {
         final text =
             trimmed.startsWith('> ') ? trimmed.substring(2) : trimmed.substring(1);
         quoteBuffer.add(text.trim());
-      } else if (trimmed.startsWith('• ') ||
-          trimmed.startsWith('- ') ||
-          _orderedListPrefixRegex.hasMatch(trimmed)) {
+      } else if (trimmed.startsWith('• ') || trimmed.startsWith('- ')) {
         flushQuote();
+        if (listBuffer.isNotEmpty && listOrdered) flushList();
+        listOrdered = false;
+        final itemText = trimmed.replaceFirst(_listStripPrefixRegex, '');
+        listBuffer.add(itemText.trim());
+      } else if (_orderedListPrefixRegex.hasMatch(trimmed)) {
+        flushQuote();
+        if (listBuffer.isNotEmpty && !listOrdered) flushList();
+        listOrdered = true;
         final itemText = trimmed.replaceFirst(_listStripPrefixRegex, '');
         listBuffer.add(itemText.trim());
       } else if (trimmed.isEmpty) {
@@ -534,6 +550,43 @@ class _AppRichContentViewState extends State<AppRichContentView> {
           ),
         );
 
+      case _BlockType.orderedList:
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: List.generate(block.lineTokens.length, (idx) {
+              final itemTokens = block.lineTokens[idx];
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 24,
+                      child: Text(
+                        '${idx + 1}.',
+                        style: baseStyle.copyWith(
+                          color: AppColors.accent(widget.isDark),
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Text.rich(
+                        TextSpan(
+                          children: _buildInlineSpans(itemTokens, baseStyle),
+                        ),
+                        style: baseStyle,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ),
+        );
+
       case _BlockType.code:
         return Container(
           width: double.infinity,
@@ -591,6 +644,7 @@ enum _BlockType {
   paragraph,
   quote,
   list,
+  orderedList,
   code,
 }
 
@@ -599,6 +653,7 @@ enum RichInlineKind {
   bold,
   italic,
   code,
+  strike,
   link,
 }
 
@@ -613,6 +668,7 @@ class RichInlineToken {
   const RichInlineToken.bold(String text) : this._(RichInlineKind.bold, text);
   const RichInlineToken.italic(String text) : this._(RichInlineKind.italic, text);
   const RichInlineToken.code(String text) : this._(RichInlineKind.code, text);
+  const RichInlineToken.strike(String text) : this._(RichInlineKind.strike, text);
   const RichInlineToken.link(String title, String url)
       : this._(RichInlineKind.link, title, url);
 }

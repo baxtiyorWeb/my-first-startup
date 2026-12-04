@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "richArticle": {
+    "version": 1,
+    "blocks": [
+      {
+        "type": "heading",
+        "level": 2,
+        "spans": [
+          {
+            "text": "O‘zbekistonda Go-Getters 🚀"
+          }
+        ]
+      },
+      {
+        "type": "heading",
+        "level": 3,
+        "spans": [
+          {
+            "text": "Asosiy g‘oya va arxitektura"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "spans": [
+          { "text": "Bu " },
+          { "text": "qalin", "marks": ["bold"] },
+          { "text": ", " },
+          { "text": "qiya", "marks": ["italic"] },
+          { "text": ", " },
+          { "text": "inline_code()", "marks": ["code"] },
+          { "text": ", " },
+          { "text": "o‘chirilgan", "marks": ["strike"] },
+          { "text": " va " },
+          { "text": "muhim joy", "marks": ["highlight"] },
+          { "text": " hamda " },
+          { "text": "Geters sayti", "href": "https://geters.uz" },
+          { "text": " havolasi g‘alaba qozonadi." }
+        ]
+      },
+      {
+        "type": "blockquote",
+        "spans": [
+          { "text": "Bir xil hujjat modeli — " },
+          { "text": "veb va mobilda", "marks": ["bold"] },
+          { "text": " aynan bir xil natija." }
+        ]
+      },
+      {
+        "type": "bullet_list",
+        "items": [
+          [{ "text": "Birinchi band" }],
+          [{ "text": "Ikkinchi " }, { "text": "muhim", "marks": ["bold"] }, { "text": " band" }]
+        ]
+      },
+      {
+        "type": "ordered_list",
+        "items": [
+          [{ "text": "Qadam bir" }],
+          [{ "text": "Qadam ikki: " }, { "text": "Hujjat", "href": "https://geters.uz/explore" }]
+        ]
+      },
+      {
+        "type": "code_block",
+        "code": "const platform = \"Geters\";\nconsole.log(platform);"
+      }
+    ]
+  },
+  "legacyHtml": "<h2>Katta sarlavha</h2>\n<p>Bu <b>qalin matn</b> va <i>qiya so'z</i> hamda <a href=\"https://geters.uz\">Geters sayti</a>.</p>\n<blockquote>Dasturlash tili bu ingliz tili</blockquote>\n<ul><li>Element 1</li><li>Element 2</li></ul>\n<ol><li>Raqam 1</li><li>Raqam 2</li></ol>\n<pre><code>print(\"hello\")</code></pre>",
+  "legacyMarkdown": "## Sarlavha\n\n**Qalin** va *qiya* hamda [Geters](https://geters.uz)",
+  "xssPayloads": "<script>alert(1)</script><p><a href=\"javascript:alert(1)\">Bad</a> <mark class=\"fixed inset-0 z-50\">Hi</mark> <img src=\"//evil.com/x.png\" onerror=\"alert(1)\" /></p>"
+}

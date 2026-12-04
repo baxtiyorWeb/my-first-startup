@@ -6,6 +6,7 @@ import { enforceAdminGuard } from "@/server/common/admin-guard";
 import { errorResponse } from "@/server/common/response";
 import { AppError } from "@/server/common/errors";
 import { sanitizeRichContent } from "@/server/common/sanitizer";
+import { htmlToDocument } from "@/lib/rich-text/document";
 import { isSafeHttpUrl, isValidUuid } from "@/server/common/security";
 import { invalidateFeedCaches } from "@/server/common/server-cache";
 
@@ -28,7 +29,12 @@ export async function PATCH(
       updateData.title = body.title.trim();
     }
     if (typeof body.content === "string") {
-      updateData.content = sanitizeRichContent(body.content);
+      const sanitized = sanitizeRichContent(body.content);
+      updateData.content = sanitized;
+      updateData.contentDoc = htmlToDocument(sanitized) as unknown as Record<
+        string,
+        unknown
+      >;
     }
     if (typeof body.postType === "string") {
       updateData.postType = body.postType.trim();

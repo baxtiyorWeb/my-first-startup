@@ -31,6 +31,9 @@ interface AdminUploadPolicySummary {
   directTusEnabled: boolean;
 }
 
+
+
+
 export default function AdminPlatformSettingsPage() {
   const { openSidebar } = useAdmin();
   const { locale } = useI18n();
@@ -84,7 +87,7 @@ export default function AdminPlatformSettingsPage() {
       setCopiedUri(true);
       toast.success("Callback URL nusxalandi");
       setTimeout(() => setCopiedUri(false), 1800);
-    } catch {}
+    } catch { }
   };
 
   const pageTitle =
@@ -194,11 +197,10 @@ export default function AdminPlatformSettingsPage() {
                 <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-zinc-950/60 p-3.5 space-y-2.5 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
                     <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium ${
-                        yulemdo.hasClientId
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium ${yulemdo.hasClientId
                           ? "bg-emerald-100/80 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
                           : "bg-amber-100/80 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
-                      }`}
+                        }`}
                     >
                       {yulemdo.hasClientId ? (
                         <Check className="h-3.5 w-3.5" />
@@ -209,11 +211,10 @@ export default function AdminPlatformSettingsPage() {
                     </span>
 
                     <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium ${
-                        yulemdo.hasClientSecret
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium ${yulemdo.hasClientSecret
                           ? "bg-emerald-100/80 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
                           : "bg-amber-100/80 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
-                      }`}
+                        }`}
                     >
                       {yulemdo.hasClientSecret ? (
                         <Check className="h-3.5 w-3.5" />
@@ -276,11 +277,10 @@ export default function AdminPlatformSettingsPage() {
             </div>
 
             <span
-              className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                uploadPolicy?.directTusEnabled
+              className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${uploadPolicy?.directTusEnabled
                   ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
                   : "bg-slate-100 text-slate-600 dark:bg-zinc-800 dark:text-zinc-400"
-              }`}
+                }`}
             >
               {uploadPolicy?.directTusEnabled
                 ? "Direct TUS · Faol"

@@ -1,3 +1,4 @@
+import '../../../core/rich_text/rich_text_document.dart';
 import '../../tags/models/tag_item.dart';
 import 'author.dart';
 
@@ -6,6 +7,7 @@ class Post {
   final Author author;
   final String? title;
   final String content;
+  final RichTextDocument? contentDoc;
   final String postType; // 'thought' | 'project'
   final String contentKind; // 'thought' | 'article' | 'video' | 'news'
   final String? videoUrl;
@@ -32,6 +34,7 @@ class Post {
     required this.author,
     this.title,
     required this.content,
+    this.contentDoc,
     this.postType = 'thought',
     this.contentKind = 'thought',
     this.videoUrl,
@@ -64,6 +67,9 @@ class Post {
           : const Author(id: '', name: 'Noma\'lum', handle: 'user', role: ''),
       title: json['title'] as String?,
       content: json['content'] as String? ?? '',
+      contentDoc: json['contentDoc'] is Map<String, dynamic>
+          ? RichTextDocument.fromJson(json['contentDoc'] as Map<String, dynamic>)
+          : null,
       postType: json['postType'] as String? ?? 'thought',
       contentKind: json['contentKind'] as String? ?? 'thought',
       videoUrl: json['videoUrl'] as String?,
@@ -113,6 +119,7 @@ class Post {
       'author': author.toJson(),
       'title': title,
       'content': content,
+      if (contentDoc != null) 'contentDoc': contentDoc!.toJson(),
       'postType': postType,
       'contentKind': contentKind,
       'videoUrl': videoUrl,

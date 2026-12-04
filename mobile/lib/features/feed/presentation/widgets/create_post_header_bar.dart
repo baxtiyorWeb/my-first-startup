@@ -132,6 +132,7 @@ Future<void> submitCreateOrEditPost({
   required UploadService uploadService,
   required Post? editingPost,
   required String content,
+  Map<String, dynamic>? contentDoc,
   required List<TagItem> selectedTags,
   required List<DraftMediaItem> mediaItems,
 }) async {
@@ -183,22 +184,25 @@ Future<void> submitCreateOrEditPost({
   final uploadedImageUrls =
       uploadedImageSlots.whereType<String>().toList(growable: false);
 
-  final resolvedContent = (editingPost != null ||
-          content.contains('##') ||
-          content.contains('**') ||
-          content.contains('*') ||
-          content.contains('> ') ||
-          content.contains('• ') ||
-          content.contains('`') ||
-          content.contains('['))
-      ? ContentUtils.markdownToHtml(content)
-      : content;
+  final resolvedContent = (contentDoc != null)
+      ? content
+      : ((editingPost != null ||
+              content.contains('##') ||
+              content.contains('**') ||
+              content.contains('*') ||
+              content.contains('> ') ||
+              content.contains('• ') ||
+              content.contains('`') ||
+              content.contains('['))
+          ? ContentUtils.markdownToHtml(content)
+          : content);
 
   if (editingPost != null) {
     await feedController.updatePost(
       editingPost.id,
       title: editingPost.title,
       content: resolvedContent,
+      contentDoc: contentDoc,
       tags: tagNames,
       tagIds: tagIds,
       mediaUrls: uploadedImageUrls,
@@ -209,6 +213,7 @@ Future<void> submitCreateOrEditPost({
   await feedController.createPost(
     author: authController.currentAuthor,
     content: resolvedContent,
+    contentDoc: contentDoc,
     postType: 'thought',
     contentKind: uploadedVideoUrl != null ? 'video' : 'thought',
     topic: tagNames.isNotEmpty ? tagNames.first : null,

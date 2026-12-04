@@ -565,9 +565,10 @@ export function PostCard({
                   </div>
                 </div>
 
-                {/* Read more toggle if long content (calculated on clean text, not raw tags) */}
+                {/* Read more toggle if long content (calculated on clean text + block boundaries) */}
                 {(stripHtml(currentContent).length > 220 ||
-                  (stripHtml(currentContent).match(/\n/g) || []).length >= 3) && (
+                  (currentContent.match(/<\/(?:p|div|h[1-6]|li|blockquote)>|<br\s*\/?>|\n/gi) || [])
+                    .length >= 3) && (
                   <button
                     type="button"
                     onClick={(e) => {

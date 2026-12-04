@@ -128,6 +128,7 @@ class FakeFeedRepo implements FeedRepository {
   Future<Post> createPost({
     required Author author,
     required String content,
+    Map<String, dynamic>? contentDoc,
     String? title,
     String postType = 'thought',
     String? contentKind,
@@ -158,6 +159,7 @@ class FakeFeedRepo implements FeedRepository {
     String postId, {
     String? title,
     required String content,
+    Map<String, dynamic>? contentDoc,
     List<String>? tags,
     List<String>? tagIds,
     List<String>? mediaUrls,

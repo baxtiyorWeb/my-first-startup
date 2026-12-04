@@ -36,6 +36,7 @@ abstract class FeedRepository {
   Future<Post> createPost({
     required Author author,
     required String content,
+    Map<String, dynamic>? contentDoc,
     String? title,
     String postType = 'thought',
     String? contentKind,
@@ -53,6 +54,7 @@ abstract class FeedRepository {
     String postId, {
     String? title,
     required String content,
+    Map<String, dynamic>? contentDoc,
     List<String>? tags,
     List<String>? tagIds,
     List<String>? mediaUrls,
@@ -218,6 +220,7 @@ class FeedRepositoryImpl implements FeedRepository {
   Future<Post> createPost({
     required Author author,
     required String content,
+    Map<String, dynamic>? contentDoc,
     String? title,
     String postType = 'thought',
     String? contentKind,
@@ -233,6 +236,7 @@ class FeedRepositoryImpl implements FeedRepository {
   }) async {
     final payload = <String, dynamic>{
       'content': content,
+      'contentDoc': ?contentDoc,
       'postType': postType,
       'contentKind': contentKind ?? (videoUrl != null ? 'video' : 'thought'),
       if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
@@ -257,6 +261,7 @@ class FeedRepositoryImpl implements FeedRepository {
     String postId, {
     String? title,
     required String content,
+    Map<String, dynamic>? contentDoc,
     List<String>? tags,
     List<String>? tagIds,
     List<String>? mediaUrls,
@@ -265,6 +270,7 @@ class FeedRepositoryImpl implements FeedRepository {
       '${ApiConstants.postsEndpoint}/$postId',
       body: {
         'content': content,
+        'contentDoc': ?contentDoc,
         'title': ?title,
         'tags': ?tags,
         'tagIds': ?tagIds,

@@ -76,6 +76,7 @@ export const posts = pgTable(
     slug: varchar("slug", { length: 340 }),
     title: varchar("title", { length: 300 }),
     content: text("content").notNull(),
+    contentDoc: jsonb("content_doc").$type<Record<string, unknown> | null>(),
     postType: varchar("post_type", { length: 30 }).default("thought").notNull(),
     contentKind: varchar("content_kind", { length: 24 }).default("article").notNull(), // 'article' | 'video' | 'news' | 'thought'
     status: varchar("status", { length: 20 }).default("published").notNull(), // 'draft' | 'published' | 'archived'

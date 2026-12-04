@@ -10,6 +10,7 @@ import {
 } from "@/lib/seo/slugify";
 import { pingIndexNow } from "@/server/modules/seo/indexnow";
 import type { TagSummary } from "@/server/modules/tags/tags.types";
+import type { RichTextDocumentV1 } from "@/lib/rich-text/document";
 
 export const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -29,6 +30,7 @@ export interface PostResponse {
   };
   title?: string | null;
   content: string;
+  contentDoc?: RichTextDocumentV1 | null;
   postType: string;
   contentKind?: string;
   status?: string;
@@ -69,7 +71,8 @@ export interface PostResponse {
 export interface PostEditorialInput {
   title?: string | null;
   slug?: string | null;
-  content: string;
+  content?: string;
+  contentDoc?: RichTextDocumentV1 | null;
   postType?: string;
   contentKind?: string;
   status?: string;
@@ -140,6 +143,7 @@ export interface RawPostFeedRow {
   slug: string | null;
   title: string | null;
   content: string;
+  contentDoc?: Record<string, unknown> | RichTextDocumentV1 | null;
   postType: string;
   contentKind: string;
   status: string;
@@ -199,6 +203,9 @@ export function mapPostRowToResponse(
     slug: r.slug,
     title: r.title,
     content: r.content,
+    ...(r.contentDoc
+      ? { contentDoc: r.contentDoc as RichTextDocumentV1 }
+      : {}),
     postType: r.postType || "thought",
     contentKind: r.contentKind || fallbackKind,
     status: r.status || "published",

@@ -3,6 +3,8 @@
  * Designed for seamless future backend (REST/GraphQL/Server Actions) integration.
  */
 
+import type { RichTextDocumentV1 } from "@/lib/rich-text/document";
+
 export type UserIntent =
   | "none"
   | "looking_for_cofounder"
@@ -56,6 +58,7 @@ export interface Post {
   author: Author;
   title?: string;
   content: string;
+  contentDoc?: RichTextDocumentV1 | null;
   postType?: PostType;
   contentKind?: ContentKind;
   status?: ContentStatus;
@@ -105,6 +108,7 @@ export interface Comment {
 export interface CreatePostInput {
   title?: string;
   content: string;
+  contentDoc?: RichTextDocumentV1 | null;
   postType?: PostType;
   projectUrl?: string;
   projectStage?: ProjectStage;

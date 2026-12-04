@@ -21,12 +21,17 @@ abstract class ContentUtils {
   static final RegExp _brRegex = RegExp(r'<br\s*/?>', caseSensitive: false);
   static final RegExp _blockEndRegex =
       RegExp(r'</(?:p|div|h[1-6]|blockquote)>', caseSensitive: false);
+  static final RegExp _olBlockRegex =
+      RegExp(r'<ol[^>]*>(.*?)</ol>', caseSensitive: false, dotAll: true);
+  static final RegExp _liExtractRegex =
+      RegExp(r'<li[^>]*>(.*?)</li>', caseSensitive: false, dotAll: true);
   static final RegExp _liEndRegex = RegExp(r'</li>', caseSensitive: false);
   static final RegExp _liStartRegex = RegExp(r'<li[^>]*>', caseSensitive: false);
   static final RegExp _h12Regex = RegExp(r'<h[12][^>]*>(.*?)</h[12]>', caseSensitive: false, dotAll: true);
   static final RegExp _h36Regex = RegExp(r'<h[3-6][^>]*>(.*?)</h[3-6]>', caseSensitive: false, dotAll: true);
   static final RegExp _boldRegex = RegExp(r'<(?:b|strong)[^>]*>(.*?)</(?:b|strong)>', caseSensitive: false, dotAll: true);
   static final RegExp _italicRegex = RegExp(r'<(?:i|em)[^>]*>(.*?)</(?:i|em)>', caseSensitive: false, dotAll: true);
+  static final RegExp _strikeRegex = RegExp(r'<(?:s|del)[^>]*>(.*?)</(?:s|del)>', caseSensitive: false, dotAll: true);
   static final RegExp _quoteRegex = RegExp(r'<blockquote[^>]*>(.*?)</blockquote>', caseSensitive: false, dotAll: true);
   static final RegExp _preCodeRegex = RegExp(r'<pre[^>]*><code[^>]*>(.*?)</code></pre>', caseSensitive: false, dotAll: true);
   static final RegExp _codeRegex = RegExp(r'<code[^>]*>(.*?)</code>', caseSensitive: false, dotAll: true);
@@ -142,7 +147,19 @@ abstract class ContentUtils {
       return lines.isNotEmpty ? '\n\n$lines\n\n' : '';
     });
 
-    // 5. Convert lists
+    // 5. Convert lists (<ol> -> numbered, <ul> -> bulleted)
+    text = text.replaceAllMapped(_olBlockRegex, (m) {
+      final inner = m.group(1) ?? '';
+      final items = <String>[];
+      int index = 1;
+      for (final li in _liExtractRegex.allMatches(inner)) {
+        final item = (li.group(1) ?? '').trim();
+        if (item.isNotEmpty) {
+          items.add('${index++}. $item');
+        }
+      }
+      return items.isNotEmpty ? '\n${items.join('\n')}\n' : '';
+    });
     text = text.replaceAllMapped(_liStartRegex, (_) => '\n• ');
     text = text.replaceAll(_liEndRegex, '\n');
 
@@ -153,7 +170,14 @@ abstract class ContentUtils {
       return '[$label]($url)';
     });
 
-    // 7. Convert bold and italic: ONLY format non-empty inline text (not whole paragraphs or multiline blocks)
+    // 7. Convert bold, italic, and strikethrough: ONLY format non-empty inline text
+    text = text.replaceAllMapped(_strikeRegex, (m) {
+      final inner = (m.group(1) ?? '').replaceAll(_htmlTagRegex, '').trim();
+      if (inner.isEmpty || inner.contains('\n') || inner.length > 180) {
+        return inner;
+      }
+      return '~~$inner~~';
+    });
     text = text.replaceAllMapped(_boldRegex, (m) {
       final inner = (m.group(1) ?? '').replaceAll(_htmlTagRegex, '').trim();
       if (inner.isEmpty || inner == '<br />') return '';
@@ -349,6 +373,26 @@ abstract class ContentUtils {
       return null;
     }
     return uri.toString();
+  }
+
+  /// Validates http(s), mailto, internal `/path` (excluding `//`), and `#anchor` hrefs.
+  static String? normalizeSafeHref(String? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed.startsWith('#')) {
+      return RegExp(r'^#[a-zA-Z0-9_-]{1,120}$').hasMatch(trimmed) ? trimmed : null;
+    }
+    if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+      return trimmed.contains(RegExp(r'\s')) ? null : trimmed;
+    }
+    if (trimmed.toLowerCase().startsWith('mailto:')) {
+      final email = trimmed.substring(7).trim();
+      return RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email)
+          ? 'mailto:$email'
+          : null;
+    }
+    return normalizeExternalUrl(trimmed);
   }
 
   static String _escapeHtml(String text) {

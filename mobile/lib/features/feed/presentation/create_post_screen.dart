@@ -6,7 +6,6 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/network/upload_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
-import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/keyboard_inset_padding.dart';
 import '../../auth/data/auth_controller.dart';
 import '../../tags/data/tags_controller.dart';
@@ -119,7 +118,11 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     }
     final edit = widget.editingPost;
     if (edit != null) {
-      _contentController.text = ContentUtils.htmlToCleanEditableText(edit.content);
+      if (edit.contentDoc != null) {
+        _contentController.loadDocument(edit.contentDoc!);
+      } else {
+        _contentController.loadHtml(edit.content);
+      }
       _selectedTagsNotifier.value = List<TagItem>.unmodifiable(initialTagsForPost(edit));
       _mediaItemsNotifier.value = List<DraftMediaItem>.unmodifiable(
         edit.mediaUrls.take(AppConstants.maxPostMediaCount).map((u) => DraftMediaItem(source: u)),
@@ -286,12 +289,16 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     _tagFocusNode.unfocus();
     _isSubmittingNotifier.value = true;
     try {
+      final doc = _contentController.toDocument();
+      final serializedContent =
+          _contentController.hasFormatting ? _contentController.toHtml() : content;
       await submitCreateOrEditPost(
         feedController: widget.feedController,
         authController: widget.authController,
         uploadService: _uploadService,
         editingPost: widget.editingPost,
-        content: content,
+        content: serializedContent,
+        contentDoc: doc.blocks.isNotEmpty ? doc.toJson() : null,
         selectedTags: _selectedTags,
         mediaItems: _mediaItems,
       );
@@ -494,6 +501,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                 CreatePostFormatToolbar(
                   controller: _contentController,
                   isDark: isDark,
+                  editorFocusNode: _contentFocusNode,
                 ),
                 ValueListenableBuilder<bool>(
                   valueListenable: _isSubmittingNotifier,
